@@ -177,6 +177,21 @@ ASTNode *parse_macro_call(ParserContext *ctx, Lexer *l, char *macro_name)
         }
     }
 
+    // Expanding runs the plugin's code: a mode that only reads the program keeps the call.
+    if (config_is_analysis_only(ctx->config))
+    {
+        ASTNode *n = ast_create(NODE_PLUGIN);
+        n->plugin_stmt.plugin_name = xstrdup(plugin_name);
+        n->plugin_stmt.body = body;
+        n->plugin_stmt.start_line = start_line;
+        n->plugin_stmt.start_col = start_col;
+        n->plugin_stmt.end_line = end_line;
+        n->plugin_stmt.end_col = end_col;
+        n->line = start_tok.line;
+        n->token = start_tok;
+        return n;
+    }
+
     ZPlugin *found = ctx->hook_find_plugin ? (ZPlugin *)ctx->hook_find_plugin(plugin_name) : NULL;
 
     if (!found)
@@ -228,19 +243,6 @@ ASTNode *parse_macro_call(ParserContext *ctx, Lexer *l, char *macro_name)
     }
     expanded_code[len] = 0;
     fclose(capture);
-    if (ctx->config->mode_lsp)
-    {
-        ASTNode *n = ast_create(NODE_PLUGIN);
-        n->plugin_stmt.plugin_name = xstrdup(plugin_name);
-        n->plugin_stmt.body = body;
-        n->plugin_stmt.start_line = start_line;
-        n->plugin_stmt.start_col = start_col;
-        n->plugin_stmt.end_line = end_line;
-        n->plugin_stmt.end_col = end_col;
-        n->line = start_tok.line;
-        n->token = start_tok;
-        return n;
-    }
 
     zfree(body);
 
