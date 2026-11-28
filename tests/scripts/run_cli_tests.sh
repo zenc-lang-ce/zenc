@@ -660,28 +660,34 @@ fi
 
 # --incremental: the C split by module in <output>.zc-cache. A change inside a function body
 # compiles one unit again, and the program sees it; a change to what other modules see compiles
-# them all.
+# them all, and zc generates again only the modules that see it. The warnings of a module not
+# checked again are repeated.
 mkdir -p "$workdir/incremental"
-printf 'import "std/io.zc"\nimport "./part.zc"\nfn main() {\n    println(f"{value()}");\n}\n' > "$workdir/incremental/main.zc"
+printf 'import "std/io.zc"\nimport "./part.zc"\nimport "./other.zc"\nfn main() {\n    println(f"{value() + other()}");\n}\n' > "$workdir/incremental/main.zc"
 printf 'fn value() -> int { return 1; }\n' > "$workdir/incremental/part.zc"
+printf 'fn other() -> int {\n    return 0;\n    return 9;\n}\n' > "$workdir/incremental/other.zc"
+# Prints "<units compiled> <units> <units not generated again> <warnings repeated>".
 inc_build() {
-    "$ZC" -v build -w --incremental "$workdir/incremental/main.zc" -o "$workdir/incremental/main" 2>&1 |
-        sed -n 's/.*Compiling \([0-9]*\) of \([0-9]*\) units.*/\1 \2/p'
+    local out
+    out=$("$ZC" -v build -w --incremental "$workdir/incremental/main.zc" -o "$workdir/incremental/main" 2>&1)
+    echo "$(echo "$out" | sed -n 's/.*Compiling \([0-9]*\) of \([0-9]*\) units.*(\([0-9]*\) not.*/\1 \2 \3/p') $(echo "$out" | grep -c "Unreachable code")"
 }
-first=$(inc_build)
+read -r c1 total k1 w1 <<< "$(inc_build)"
 out1=$("$workdir/incremental/main" 2>&1)
 printf 'fn value() -> int { return 2; }\n' > "$workdir/incremental/part.zc"
-second=$(inc_build)
+read -r c2 _ k2 w2 <<< "$(inc_build)"
 out2=$("$workdir/incremental/main" 2>&1)
-printf 'fn value() -> int { return 3; }\nfn other() -> int { return 4; }\n' > "$workdir/incremental/part.zc"
-third=$(inc_build)
+printf 'fn value() -> int { return 3; }\nfn extra() -> int { return 4; }\n' > "$workdir/incremental/part.zc"
+read -r c3 _ k3 w3 <<< "$(inc_build)"
 out3=$("$workdir/incremental/main" 2>&1)
-total=${first#* }
-if [ "$out1" = "1" ] && [ "$out2" = "2" ] && [ "$out3" = "3" ] && [ "${first% *}" = "$total" ] &&
-    [ "$second" = "1 $total" ] && [ "$third" = "$total $total" ]; then
+if [ "$out1" = "1" ] && [ "$out2" = "2" ] && [ "$out3" = "3" ] &&
+    [ "$c1" = "$total" ] && [ "$k1" = "0" ] &&
+    [ "$c2" = "1" ] && [ "$k2" = "$((total - 1))" ] &&
+    [ "$c3" = "$total" ] && [ "$k3" -gt 0 ] && [ "$k3" -lt "$((total - 1))" ] &&
+    [ "$w1" = "1" ] && [ "$w2" = "1" ] && [ "$w3" = "1" ]; then
     check "--incremental compiles again only the module whose body changed" 1
 else
-    echo "    builds: '$first' '$second' '$third', outputs: '$out1' '$out2' '$out3'"
+    echo "    builds: '$c1 $total $k1' '$c2 $k2' '$c3 $k3', outputs: '$out1' '$out2' '$out3', warnings: $w1 $w2 $w3"
     check "--incremental compiles again only the module whose body changed" 0
 fi
 # --prune-unused reports how many functions it left out, and -v which ones.

@@ -280,10 +280,8 @@ static int compile_program(ZenCompiler *compiler)
             planned_output = z_strip_ext(base);
         }
         incremental_choose_clean_units(compiler, &ctx, planned_output);
-        if (ctx.cg.clean_unit_count > 0)
-        {
-            ctx.skips_declaration = cg_declaration_is_clean;
-        }
+        ctx.skips_declaration = incremental_skips_declaration;
+        incremental_start_recording(compiler, &ctx);
     }
 
     // `zc check` and `zc build` run the same analysis; in 0.5 a build reports type errors as

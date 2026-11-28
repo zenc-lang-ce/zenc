@@ -17,7 +17,10 @@
 //   modules.txt     per module: its unit, the hash of its text and of its interface (its text
 //                   without the bodies of its functions and tests, BodyExtent)
 //   instances.txt   per unit of instances: the hash of the instances it holds
-//   identity.txt    the compiler (version, size and date of its binary) and its command
+//   identity.txt    the compiler (version, size and date of its binary), its command and what
+//                   changes its diagnostics (--json, -W...)
+//   <unit>.warnings the warnings the analysis and codegen gave for that unit, printed again
+//                   when the unit is clean (the first line counts them)
 // A module's unit is clean when its text did not change; an instance unit, when its instances
 // are the same. Nothing is clean when an interface changed (a body may use what changed), a
 // module came or went, or the identity changed. Both files are written after a build succeeds.
@@ -28,6 +31,7 @@
 #include "../utils/cmd.h"
 #include "../utils/colors.h"
 #include "../platform/os.h"
+#include "../diagnostics/diagnostics.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -258,9 +262,12 @@ static char *compiler_identity(ZenCompiler *compiler)
         mtime = (long long)st.st_mtime;
     }
     char *command = unit_command_text(compiler);
-    size_t len = strlen(command) + 128;
+    size_t len = strlen(command) + 192;
     char *identity = xmalloc(len);
-    snprintf(identity, len, "%s %lld %lld\n%s", ZEN_VERSION, size, mtime, command);
+    CompilerConfig *cfg = &compiler->config;
+    snprintf(identity, len, "%s %lld %lld\njson=%d mask=%llx werror=%d quiet=%d\n%s", ZEN_VERSION,
+             size, mtime, compiler->diag_consumer == diag_render_json,
+             (unsigned long long)cfg->diag_mask, cfg->warn_as_errors, cfg->quiet, command);
     return identity;
 }
 
@@ -305,14 +312,156 @@ static int manifest_has(const char *table, const char *line)
     return 0;
 }
 
-static int count_lines(const char *text)
+// The warnings of this build, by unit.
+typedef struct RecordedWarnings
 {
-    int n = 0;
-    for (const char *p = text; p && *p; p++)
+    char *unit;
+    char *text;
+    size_t len;
+    int count;
+    struct RecordedWarnings *next;
+} RecordedWarnings;
+
+static RecordedWarnings *recorded;
+static ParserContext *recording_ctx;
+static ZenCompiler *recording_compiler;
+static DiagConsumer outer_consumer;
+static void *outer_data;
+static const char *checking_instance_unit; ///< The instance unit being analyzed, or NULL.
+
+static RecordedWarnings *recorded_for(const char *unit)
+{
+    for (RecordedWarnings *r = recorded; r; r = r->next)
     {
-        n += *p == '\n';
+        if (strcmp(r->unit, unit) == 0)
+        {
+            return r;
+        }
     }
-    return n;
+    RecordedWarnings *r = xcalloc(1, sizeof(RecordedWarnings));
+    r->unit = xstrdup(unit);
+    r->next = recorded;
+    recorded = r;
+    return r;
+}
+
+// Prints `d` as the build prints it, and keeps the text for its unit: the one codegen writes,
+// the instance unit being analyzed, or else the module of its file.
+static void record_diagnostic(void *data, const ZenDiagnostic *d)
+{
+    (void)data;
+    FILE *tmp = z_tmpfile();
+    DiagConsumer render = outer_consumer ? outer_consumer : diag_render_text;
+    if (!tmp)
+    {
+        render(outer_data, d);
+        return;
+    }
+    render(tmp, d);
+    long size = ftell(tmp);
+    rewind(tmp);
+    char *text = xmalloc((size_t)size + 1);
+    size_t n = fread(text, 1, (size_t)size, tmp);
+    fclose(tmp);
+    fwrite(text, 1, n, stderr);
+    if (d->is_error)
+    {
+        return; // a build with errors saves nothing
+    }
+    ParserContext *ctx = recording_ctx;
+    const char *unit = ctx->cg.current_unit     ? ctx->cg.current_unit
+                       : checking_instance_unit ? checking_instance_unit
+                                                : module_unit(ctx, d->token.file);
+    RecordedWarnings *r = recorded_for(unit);
+    r->text = xrealloc(r->text, r->len + n + 1);
+    memcpy(r->text + r->len, text, n);
+    r->len += n;
+    r->text[r->len] = '\0';
+    r->count++;
+}
+
+void incremental_start_recording(ZenCompiler *compiler, ParserContext *ctx)
+{
+    // Only a renderer (JSON or text) is wrapped: another consumer (the REPL's) counts by itself.
+    if (compiler->diag_consumer && compiler->diag_consumer != diag_render_json)
+    {
+        return;
+    }
+    recording_ctx = ctx;
+    recording_compiler = compiler;
+    outer_consumer = compiler->diag_consumer;
+    outer_data = compiler->diag_consumer_data;
+    compiler->diag_consumer = record_diagnostic;
+    compiler->diag_consumer_data = NULL;
+}
+
+static void stop_recording(void)
+{
+    if (recording_compiler)
+    {
+        recording_compiler->diag_consumer = outer_consumer;
+        recording_compiler->diag_consumer_data = outer_data;
+    }
+}
+
+int incremental_skips_declaration(ParserContext *ctx, ASTNode *node)
+{
+    const char *unit = declaration_unit(ctx, node);
+    checking_instance_unit = strncmp(unit, "zc-inst-", 8) == 0 ? unit : NULL;
+    return cg_unit_is_clean(ctx, unit);
+}
+
+// Prints again the warnings the last build gave for the clean units.
+static void replay_warnings(ZenCompiler *compiler, ParserContext *ctx, const char *cache)
+{
+    for (int i = 0; i < ctx->cg.clean_unit_count; i++)
+    {
+        size_t len = 0;
+        char *text = read_whole_file(path_in(cache, ctx->cg.clean_units[i], ".warnings"), &len);
+        if (!text || len == 0)
+        {
+            continue;
+        }
+        text = xrealloc(text, len + 1);
+        text[len] = '\0';
+        char *body = strchr(text, '\n');
+        if (!body)
+        {
+            continue;
+        }
+        compiler->warning_count += atoi(text);
+        fputs(body + 1, stderr);
+    }
+}
+
+// Saves the warnings of each unit this build wrote, for a later build that finds it clean.
+static void save_warnings(ParserContext *ctx, const char *cache)
+{
+    for (CodegenUnit *unit = ctx->cg.split_units; unit; unit = unit->next)
+    {
+        if (unit->clean)
+        {
+            continue;
+        }
+        char *path = path_in(cache, unit->name, ".warnings");
+        RecordedWarnings *r = NULL;
+        for (RecordedWarnings *w = recorded; w && !r; w = w->next)
+        {
+            r = strcmp(w->unit, unit->name) == 0 ? w : NULL;
+        }
+        if (!r)
+        {
+            remove(path);
+            continue;
+        }
+        FILE *f = fopen(path, "wb");
+        if (f)
+        {
+            fprintf(f, "%d\n", r->count);
+            fwrite(r->text, 1, r->len, f);
+            fclose(f);
+        }
+    }
 }
 
 void incremental_choose_clean_units(ZenCompiler *compiler, ParserContext *ctx, const char *outfile)
@@ -333,6 +482,7 @@ void incremental_choose_clean_units(ZenCompiler *compiler, ParserContext *ctx, c
     modules[0] = '\0';
     char **module_lines = xmalloc(sizeof(char *) * (size_t)(module_count + 1));
     char **module_units = xmalloc(sizeof(char *) * (size_t)(module_count + 1));
+    const char **module_paths = xmalloc(sizeof(char *) * (size_t)(module_count + 1));
     int m = 0;
     for (ParsedSource *s = ctx->parsed_sources; s; s = s->next, m++)
     {
@@ -342,6 +492,7 @@ void incremental_choose_clean_units(ZenCompiler *compiler, ParserContext *ctx, c
                  (unsigned long long)interface_hash(ctx, s));
         module_lines[m] = xstrdup(line);
         module_units[m] = xstrdup(module_unit(ctx, s->path));
+        module_paths[m] = s->path;
         strcat(modules, line);
         strcat(modules, "\n");
     }
@@ -402,16 +553,34 @@ void incremental_choose_clean_units(ZenCompiler *compiler, ParserContext *ctx, c
         old_instances[len] = '\0';
     }
     if (!old_identity || !old_modules || !old_instances ||
-        strcmp(old_identity, pending_identity) != 0 || count_lines(old_modules) != module_count ||
-        ctx->config->extra_files.length > 0)
+        strcmp(old_identity, pending_identity) != 0 || ctx->config->extra_files.length > 0)
     {
         return;
     }
 
-    // Every module must have the same interface; then a module whose text is the same, and an
-    // instance unit with the same instances, need not be written again.
-    char **clean = xmalloc(sizeof(char *) * (size_t)(module_count + inst_count + 1));
-    int clean_count = 0;
+    // A module that is gone may have been seen by any other: everything is written.
+    for (const char *p = old_modules; *p;)
+    {
+        char old_unit[512];
+        if (sscanf(p, "%511s", old_unit) == 1)
+        {
+            int still = 0;
+            for (int i = 0; i < module_count && !still; i++)
+            {
+                still = strcmp(module_units[i], old_unit) == 0;
+            }
+            if (!still)
+            {
+                return;
+            }
+        }
+        const char *end = strchr(p, '\n');
+        p = end ? end + 1 : p + strlen(p);
+    }
+
+    // The modules whose interface changed (or that are new).
+    int *interface_changed = xcalloc((size_t)module_count + 1, sizeof(int));
+    int any_interface_changed = 0;
     for (int i = 0; i < module_count; i++)
     {
         char unit[512];
@@ -431,12 +600,51 @@ void incremental_choose_clean_units(ZenCompiler *compiler, ParserContext *ctx, c
             const char *end = strchr(p, '\n');
             p = end ? end + 1 : p + strlen(p);
         }
-        if (!same_interface)
+        interface_changed[i] = !same_interface;
+        any_interface_changed |= !same_interface;
+    }
+
+    // An impl for a type of another module acts where nothing imports it (a method, a trait
+    // conversion): when its module's interface changed, everything is written.
+    for (StructRef *ref = ctx->parsed_impls_list; ref && any_interface_changed; ref = ref->next)
+    {
+        ASTNode *impl = ref->node;
+        if (!impl || (impl->kind != NODE_IMPL && impl->kind != NODE_IMPL_TRAIT))
         {
-            return; // an interface changed, or a module is new: everything is written
+            continue;
         }
-        if (manifest_has(old_modules, module_lines[i]) &&
-            file_exists(path_in(cache, module_units[i], ".c")))
+        Type *target = impl->kind == NODE_IMPL ? impl->impl.target : impl->impl_trait.target;
+        const char *file = impl->kind == NODE_IMPL ? impl->impl.target_token.file
+                                                   : impl->impl_trait.target_token.file;
+        ASTNode *type_decl = target ? find_struct_def(ctx, type_impl_name(target)) : NULL;
+        const char *unit = module_unit(ctx, file);
+        if (type_decl && strcmp(module_unit(ctx, type_decl->token.file), unit) == 0)
+        {
+            continue; // an impl beside its type
+        }
+        for (int i = 0; i < module_count; i++)
+        {
+            if (interface_changed[i] && strcmp(module_units[i], unit) == 0)
+            {
+                return;
+            }
+        }
+    }
+
+    // Clean: a module with the same text that sees no module whose interface changed (imports
+    // are transitive: file_sees follows them), and an instance unit with the same instances when
+    // no interface changed.
+    char **clean = xmalloc(sizeof(char *) * (size_t)(module_count + inst_count + 1));
+    int clean_count = 0;
+    for (int i = 0; i < module_count; i++)
+    {
+        int dirty = interface_changed[i] || !manifest_has(old_modules, module_lines[i]) ||
+                    !file_exists(path_in(cache, module_units[i], ".c"));
+        for (int j = 0; j < module_count && !dirty; j++)
+        {
+            dirty = interface_changed[j] && file_sees(ctx, module_paths[i], module_paths[j]);
+        }
+        if (!dirty)
         {
             clean[clean_count++] = module_units[i];
         }
@@ -446,17 +654,20 @@ void incremental_choose_clean_units(ZenCompiler *compiler, ParserContext *ctx, c
         char line[128];
         snprintf(line, sizeof(line), "%s %016llx", inst_units[i],
                  (unsigned long long)(inst_hashes[i] + tuples));
-        if (manifest_has(old_instances, line) && file_exists(path_in(cache, inst_units[i], ".c")))
+        if (!any_interface_changed && manifest_has(old_instances, line) &&
+            file_exists(path_in(cache, inst_units[i], ".c")))
         {
             clean[clean_count++] = inst_units[i];
         }
     }
     ctx->cg.clean_units = clean;
     ctx->cg.clean_unit_count = clean_count;
+    replay_warnings(compiler, ctx, cache);
 }
 
 int incremental_build(ZenCompiler *compiler, ParserContext *ctx, const char *outfile)
 {
+    stop_recording();
     char *cache = incremental_cache_dir(outfile);
     char *fresh_dir = path_in(cache, "new", "");
     int header_changed = replace_if_different(path_in(fresh_dir, "zc-program", ".h"),
@@ -566,6 +777,7 @@ int incremental_build(ZenCompiler *compiler, ParserContext *ctx, const char *out
     }
     if (pending_identity)
     {
+        save_warnings(ctx, cache);
         write_whole_file(path_in(cache, "modules", ".txt"), pending_modules);
         write_whole_file(path_in(cache, "instances", ".txt"), pending_instances);
         write_whole_file(path_in(cache, "identity", ".txt"), pending_identity);

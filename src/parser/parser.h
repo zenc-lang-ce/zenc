@@ -616,7 +616,8 @@ struct ParserContext
         /// and every module's interface did not change (incremental_choose_clean_units).
         char **clean_units;
         int clean_unit_count;
-        FILE *split_sink; ///< Where what is written for a clean unit goes.
+        FILE *split_sink;         ///< Where what is written for a clean unit goes.
+        const char *current_unit; ///< The unit written to now; NULL for the header.
     } cg;
 
     // Type Validation

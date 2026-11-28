@@ -34,6 +34,7 @@ int driver_compile(ZenCompiler *compiler);
 int driver_transpile(ZenCompiler *compiler);
 
 struct ParserContext;
+struct ASTNode;
 
 /**
  * @brief With --incremental, why this build cannot split its C (another backend, MISRA...);
@@ -52,6 +53,19 @@ char *incremental_cache_dir(const char *outfile);
  */
 void incremental_choose_clean_units(ZenCompiler *compiler, struct ParserContext *ctx,
                                     const char *outfile);
+
+/**
+ * @brief --incremental: whether the analysis skips `node` (its unit is clean). The analysis asks
+ *        before each function, impl and test (ctx->skips_declaration), which also tells which
+ *        unit the warnings that follow belong to.
+ */
+int incremental_skips_declaration(struct ParserContext *ctx, struct ASTNode *node);
+
+/**
+ * @brief --incremental: from the analysis to the end of codegen, prints each diagnostic as
+ *        before and keeps its text for the unit it belongs to, for incremental_build to save.
+ */
+void incremental_start_recording(ZenCompiler *compiler, struct ParserContext *ctx);
 
 /**
  * @brief After codegen wrote the units in `<cache>/new` (--incremental): keeps the units whose

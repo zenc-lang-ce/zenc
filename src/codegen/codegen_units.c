@@ -50,6 +50,7 @@ void cg_use_header(ParserContext *ctx)
     if (cg_is_split(ctx))
     {
         cg_write_to(ctx, ctx->cg.split_header);
+        ctx->cg.current_unit = NULL;
     }
 }
 
@@ -59,6 +60,7 @@ void cg_use_unit(ParserContext *ctx, const char *unit)
     {
         return;
     }
+    ctx->cg.current_unit = unit;
     CodegenUnit *found = ctx->cg.split_units;
     while (found && strcmp(found->name, unit) != 0)
     {
@@ -109,6 +111,7 @@ void cg_end_split(ParserContext *ctx)
         return;
     }
     cg_write_to(ctx, ctx->cg.split_header);
+    ctx->cg.current_unit = NULL;
     for (CodegenUnit *unit = ctx->cg.split_units; unit; unit = unit->next)
     {
         if (unit->file)
