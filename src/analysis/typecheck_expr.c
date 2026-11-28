@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "typecheck_internal.h"
 #include "../utils/utils.h"
+#include "const_fold.h"
 
 int check_match_binding_move(TypeChecker *tc, ASTNode *rvalue)
 {
@@ -1113,22 +1114,34 @@ static int check_array_as_slice(TypeChecker *tc, Type *target, Type *value, Toke
     return 1;
 }
 
-// Whether the integer constant `value` keeps its value in the integer type `t`.
-// A type of 64 bits or more, or of unknown width, takes any constant: the folded
-// value is a long long, which cannot tell -1 from 0xFFFFFFFFFFFFFFFF.
-static int integer_constant_fits(long long value, Type *t)
+// Whether the integer constant `value`, the folded value of `node`, keeps its value in the integer
+// type `t` (of unknown width: any constant).
+static int integer_constant_fits(long long value, ASTNode *node, Type *t)
 {
     int width = integer_type_width(t);
-    if (width <= 0 || width >= 64)
+    if (width <= 0)
     {
         return 1;
     }
+    int huge = const_int_is_huge(node, value);
     if (is_signed_type(t))
     {
+        if (huge)
+        {
+            return width > 64;
+        }
+        if (width >= 64)
+        {
+            return 1;
+        }
         long long limit = 1LL << (width - 1);
         return value >= -limit && value < limit;
     }
-    return value >= 0 && value < (1LL << width);
+    if (value < 0)
+    {
+        return huge && width >= 64;
+    }
+    return width >= 64 || value < (1LL << width);
 }
 
 // An integer `value` converted to the integer or float type `target`: it keeps its value when
@@ -1152,7 +1165,7 @@ static void check_integer_conversion(TypeChecker *tc, Type *target, Type *value,
         to_float
             ? (is_constant ? float_holds_integer(target, constant)
                            : float_holds_integer_type(target, value))
-            : (is_constant ? integer_constant_fits(constant, to)
+            : (is_constant ? integer_constant_fits(constant, value_node, to)
                            : !(target_width > 0 && value_width > 0 && target_width < value_width));
     if (keeps)
     {
@@ -1169,8 +1182,17 @@ static void check_integer_conversion(TypeChecker *tc, Type *target, Type *value,
     }
     else if (is_constant)
     {
-        snprintf(msg, sizeof(msg), "Integer constant %lld does not fit in '%s' (%d-bit)", constant,
-                 t_str, target_width);
+        // A value of 2^63 or more by its value, not by its bits as a long long.
+        if (const_int_is_huge(value_node, constant))
+        {
+            snprintf(msg, sizeof(msg), "Integer constant %llu does not fit in '%s' (%d-bit)",
+                     (unsigned long long)constant, t_str, target_width);
+        }
+        else
+        {
+            snprintf(msg, sizeof(msg), "Integer constant %lld does not fit in '%s' (%d-bit)",
+                     constant, t_str, target_width);
+        }
     }
     else
     {

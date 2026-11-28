@@ -1,0 +1,32 @@
+   Compiling tests/compiler/diagnostics_output/integer_constant_range_wide.zc...
+warning: Integer constant -5 does not fit in 'u64' (64-bit)
+  --> tests/compiler/diagnostics_output/integer_constant_range_wide.zc:7:9
+   |
+7  |     let _a: u64 = -5;
+   |         ^ here
+   |
+warning: Integer constant 100000000 does not fit in 'i24' (24-bit)
+  --> tests/compiler/diagnostics_output/integer_constant_range_wide.zc:8:9
+   |
+8  |     let _b: i24 = 100000000;
+   |         ^ here
+   |
+warning: Integer constant -1 does not fit in 'u24' (24-bit)
+  --> tests/compiler/diagnostics_output/integer_constant_range_wide.zc:9:9
+   |
+9  |     let _c: u24 = -1;
+   |         ^ here
+   |
+warning: Integer constant 18446744073709551615 does not fit in 'i64' (64-bit)
+  --> tests/compiler/diagnostics_output/integer_constant_range_wide.zc:10:9
+   |
+10 |     let _d: i64 = 0xFFFFFFFFFFFFFFFF;
+   |         ^ here
+   |
+warning: Integer constant 9223372036854775808 does not fit in 'i64' (64-bit)
+  --> tests/compiler/diagnostics_output/integer_constant_range_wide.zc:11:9
+   |
+11 |     let _e: i64 = BIG;
+   |         ^ here
+   |
+[exit 0]
