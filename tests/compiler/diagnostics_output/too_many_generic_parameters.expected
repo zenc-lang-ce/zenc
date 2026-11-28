@@ -1,0 +1,8 @@
+   Compiling tests/compiler/diagnostics_output/too_many_generic_parameters.zc...
+error: Too many generic parameters at once: at most 1024
+  --> tests/compiler/diagnostics_output/too_many_generic_parameters.zc:1029:5
+   |
+1029|     T1024
+   |     ^ here
+   |
+[exit 1]

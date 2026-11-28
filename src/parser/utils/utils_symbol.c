@@ -259,6 +259,11 @@ void register_generic(ParserContext *ctx, Token name)
     {
         return;
     }
+    if (ctx->known_generics_count == MAX_KNOWN_GENERICS)
+    {
+        zpanic_at(name, "Too many generic parameters at once: at most %d", MAX_KNOWN_GENERICS);
+        return;
+    }
     GenericParameter *param = &ctx->known_generics[ctx->known_generics_count++];
     param->name = token_strdup(name);
     param->token = name;

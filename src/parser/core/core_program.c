@@ -109,6 +109,7 @@ void parse_pending_declarations(ParserContext *ctx)
     char *saved_prefix = ctx->imports.current_module_prefix;
     const char *saved_filename = ctx->current_filename;
     Scope *saved_scope = ctx->current_scope;
+    int generics_before = ctx->known_generics_count;
     // A parse_program_nodes inside one (an import) does not start another round.
     ctx->parse_depth++;
     // The impls first, then the derives, which read them (a field's `clone`); each in the order
@@ -128,6 +129,7 @@ void parse_pending_declarations(ParserContext *ctx)
             ctx->imports.current_module_prefix = pending->module_prefix;
             ctx->current_filename = pending->filename;
             ctx->current_scope = pending->scope;
+            ctx->known_generics_count = generics_before;
             ctx->had_error = 0;
             if (pending->is_impl)
             {
@@ -148,6 +150,7 @@ void parse_pending_declarations(ParserContext *ctx)
     ctx->imports.current_module_prefix = saved_prefix;
     ctx->current_filename = saved_filename;
     ctx->current_scope = saved_scope;
+    ctx->known_generics_count = generics_before;
 }
 
 // Notes the first function or variable a top-level `raw` block defines with external linkage
@@ -169,8 +172,13 @@ static void note_raw_external_definition(ParserContext *ctx, Token raw, const ch
 static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
 {
     ASTNode *h = 0, *tl = 0;
+    int generics_before = ctx->known_generics_count;
     while (1)
     {
+        // The generic parameters a declaration registers are known only inside it, also when it
+        // returns early: a forward declaration (`struct Node<T>;`), or an error the language
+        // server recovers from.
+        ctx->known_generics_count = generics_before;
         skip_comments(l);
 
         // Fault-tolerant recovery: if a sub-parser encountered an error and
@@ -688,9 +696,12 @@ void parser_context_init(ParserContext *ctx, ZenCompiler *compiler, const char *
 
 ASTNode *parse_program_nodes(ParserContext *ctx, Lexer *l)
 {
+    int generics_before = ctx->known_generics_count;
     ctx->parse_depth++;
     ASTNode *nodes = parse_top_level_nodes(ctx, l);
     ctx->parse_depth--;
+    // Also when the parse stopped inside a declaration.
+    ctx->known_generics_count = generics_before;
 
     // Back at the outermost level: every declaration has been read, imports
     // included, so the deferred bodies can see all of them.
