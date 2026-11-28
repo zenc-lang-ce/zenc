@@ -102,6 +102,9 @@ typedef struct
     int emit_comments;      ///< 1 if comments should be emitted as tokens.
     CompilerConfig *config; ///< Compiler config (for MISRA mode checks).
     const char *filename;   ///< Name of file being lexed (for token attribution).
+    /// Where the errors of this text have been reported up to. The copies the parser makes of a
+    /// lexer to look ahead share it, so an error is reported once however often its token is read.
+    const char **reported_until;
 } Lexer;
 
 #ifdef __cplusplus
