@@ -378,11 +378,7 @@ ASTNode *parse_statement(ParserContext *ctx, Lexer *l)
                 Token label_tok = lexer_next(l);
                 if (label_tok.kind == TOK_CHAR)
                 {
-                    // Extract label name (strip quotes)
-                    char *label = xmalloc(label_tok.len);
-                    strncpy(label, label_tok.start + 1, label_tok.len - 2);
-                    label[label_tok.len - 2] = 0;
-                    n->break_stmt.target_label = label;
+                    n->break_stmt.target_label = token_get_string_content(label_tok);
                 }
                 else
                 {
@@ -420,10 +416,7 @@ ASTNode *parse_statement(ParserContext *ctx, Lexer *l)
                 Token label_tok = lexer_next(l);
                 if (label_tok.kind == TOK_CHAR)
                 {
-                    char *label = xmalloc(label_tok.len);
-                    strncpy(label, label_tok.start + 1, label_tok.len - 2);
-                    label[label_tok.len - 2] = 0;
-                    n->continue_stmt.target_label = label;
+                    n->continue_stmt.target_label = token_get_string_content(label_tok);
                 }
                 else
                 {

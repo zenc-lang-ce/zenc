@@ -1,0 +1,4 @@
+// ARGS: check
+// The text ends just after the quote that opens a character literal.
+fn main() {
+    let _c = '

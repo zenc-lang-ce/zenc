@@ -51,20 +51,24 @@ static int lexer_scan_string_internal(Lexer *l, const char *s, char quote, int i
     }
 
     int len = prefix_len + (is_multi ? 3 : 1);
+    int closed = 0;
     while (s[len])
     {
         if (is_multi && s[len] == quote && s[len + 1] == quote && s[len + 2] == quote)
         {
             len += 3;
+            closed = 1;
             break;
         }
         else if (!is_multi && s[len] == quote)
         {
             len++;
+            closed = 1;
             break;
         }
 
-        if (s[len] == '\\' && !is_multi)
+        // An escape takes the character after the backslash, unless the text ends there.
+        if (s[len] == '\\' && !is_multi && s[len + 1])
         {
             if (is_raw)
             {
@@ -79,6 +83,12 @@ static int lexer_scan_string_internal(Lexer *l, const char *s, char quote, int i
             }
         }
         len++;
+    }
+
+    if (!closed)
+    {
+        lexer_error(l, (Token){TOK_STRING, s, (size_t)len, l->line, l->col, l->filename},
+                    "unterminated string literal");
     }
 
     // Update lexer line/col
@@ -411,7 +421,7 @@ Token lexer_next(Lexer *l)
     if (*s == '\'')
     {
         int len = 1;
-        if (s[len] == '\\')
+        if (s[len] == '\\' && s[len + 1])
         {
             len++;
             if ((s[len] == 'u' || s[len] == 'U') && s[len + 1] == '{')
@@ -432,26 +442,12 @@ Token lexer_next(Lexer *l)
                 len++;
             }
         }
-        else
+        else if (s[len])
         {
-            unsigned char first = (unsigned char)s[len];
-            if ((first & 0x80) == 0)
-            {
-                len++;
-            }
-            else if ((first & 0xE0) == 0xC0)
-            {
-                len += 2;
-            }
-            else if ((first & 0xF0) == 0xE0)
-            {
-                len += 3;
-            }
-            else if ((first & 0xF8) == 0xF0)
-            {
-                len += 4;
-            }
-            else
+            // A character of up to four bytes in UTF-8: its first byte, then the bytes that
+            // continue it.
+            len++;
+            for (int i = 1; i < 4 && ((unsigned char)s[len] & 0xC0) == 0x80; i++)
             {
                 len++;
             }
@@ -459,6 +455,13 @@ Token lexer_next(Lexer *l)
         if (s[len] == '\'')
         {
             len++;
+        }
+        else if (!s[len])
+        {
+            // The text ends inside the literal. (A quote that is not closed before, as an
+            // apostrophe in a plugin's body, is read as it was.)
+            lexer_error(l, (Token){TOK_CHAR, s, (size_t)len, start_line, start_col, l->filename},
+                        "unterminated character literal");
         }
 
         l->pos += len;
