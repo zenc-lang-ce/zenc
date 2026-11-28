@@ -71,34 +71,6 @@ static ASTNode *read_var_value(ParserContext *ctx, Lexer *l, char **type_io, Typ
         ctx->cg.expected_init_type = NULL;
     }
 
-    if (init && type)
-    {
-        char *rhs_type = init->type_info ? type_mangle_spelling(init->type_info) : NULL;
-
-        if (rhs_type && strchr(type, '*') && strchr(rhs_type, '*'))
-        {
-            // Strip stars to get struct names
-            char target_struct[MAX_TYPE_NAME_LEN];
-            strcpy(target_struct, type);
-            target_struct[strlen(target_struct) - 1] = 0;
-            char source_struct[MAX_TYPE_NAME_LEN];
-            strcpy(source_struct, rhs_type);
-            source_struct[strlen(source_struct) - 1] = 0;
-
-            ASTNode *def = find_struct_def(ctx, source_struct);
-
-            if (def && def->strct.parent && strcmp(def->strct.parent, target_struct) == 0)
-            {
-                // Create Cast Node
-                ASTNode *cast = ast_create(NODE_EXPR_CAST);
-                cast->cast.expr = init;
-                cast->type_info = type_obj; // Inherit formal type
-
-                init = cast; // Replace init with cast
-            }
-        }
-    }
-
     // ** Type Inference Logic **
     if (!type && init)
     {

@@ -1879,13 +1879,13 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
                                          operator_spelling(bin->binary.op));
 
                                 char suggestion[MAX_MANGLED_NAME_LEN];
-                                sprintf(/* safe */
-                                        suggestion,
-                                        "Left operand has type '%s', right operand has type '%s'\n "
-                                        "  = "
-                                        "note: Consider casting one operand to match the other",
-                                        zen_c_type_spelling(ctx, lhs->type_info),
-                                        zen_c_type_spelling(ctx, rhs->type_info));
+                                snprintf(
+                                    suggestion, sizeof(suggestion),
+                                    "Left operand has type '%s', right operand has type '%s'\n "
+                                    "  = "
+                                    "note: Consider casting one operand to match the other",
+                                    zen_c_type_spelling(ctx, lhs->type_info),
+                                    zen_c_type_spelling(ctx, rhs->type_info));
 
                                 zpanic_with_suggestion(op, msg, suggestion);
                             }
