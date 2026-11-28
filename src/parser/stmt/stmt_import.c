@@ -543,6 +543,10 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
     }
 
     char *src = load_file(fn, ctx->current_filename, ctx->config);
+    if (src)
+    {
+        record_parsed_source(ctx, fn, src);
+    }
     if (!src)
     {
         if (!src)

@@ -7,6 +7,7 @@
 
 #include "codegen.h"
 #include "../parser/parser.h"
+#include "../platform/os.h"
 #include <stdint.h>
 #include <string.h>
 
@@ -63,6 +64,24 @@ void cg_use_unit(ParserContext *ctx, const char *unit)
     {
         found = found->next;
     }
+    if (!found && cg_unit_is_clean(ctx, unit))
+    {
+        found = xcalloc(1, sizeof(CodegenUnit));
+        found->name = xstrdup(unit);
+        found->clean = 1;
+        found->next = ctx->cg.split_units;
+        ctx->cg.split_units = found;
+    }
+    if (found && found->clean)
+    {
+        // Its cached C serves: what is written for it goes nowhere.
+        if (!ctx->cg.split_sink)
+        {
+            ctx->cg.split_sink = fopen(z_is_windows() ? "NUL" : "/dev/null", "wb");
+        }
+        cg_write_to(ctx, ctx->cg.split_sink);
+        return;
+    }
     if (!found)
     {
         size_t size = strlen(ctx->config->split_dir) + strlen(unit) + 4;
@@ -92,8 +111,16 @@ void cg_end_split(ParserContext *ctx)
     cg_write_to(ctx, ctx->cg.split_header);
     for (CodegenUnit *unit = ctx->cg.split_units; unit; unit = unit->next)
     {
-        fclose(unit->file);
+        if (unit->file)
+        {
+            fclose(unit->file);
+        }
         unit->file = NULL;
+    }
+    if (ctx->cg.split_sink)
+    {
+        fclose(ctx->cg.split_sink);
+        ctx->cg.split_sink = NULL;
     }
 }
 
@@ -164,4 +191,21 @@ const char *declaration_unit(ParserContext *ctx, ASTNode *node)
     default:
         return module_unit(ctx, node->token.file);
     }
+}
+
+int cg_unit_is_clean(ParserContext *ctx, const char *unit)
+{
+    for (int i = 0; i < ctx->cg.clean_unit_count; i++)
+    {
+        if (strcmp(ctx->cg.clean_units[i], unit) == 0)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int cg_declaration_is_clean(ParserContext *ctx, ASTNode *node)
+{
+    return ctx->cg.clean_unit_count > 0 && cg_unit_is_clean(ctx, declaration_unit(ctx, node));
 }

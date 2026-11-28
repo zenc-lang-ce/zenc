@@ -14,6 +14,31 @@
 
 // Appends a body to the end of ctx's pending list (parsed in declaration order); a template's
 // body to the list of template bodies, which are parsed first.
+void record_parsed_source(ParserContext *ctx, const char *path, const char *text)
+{
+    ParsedSource *source = xcalloc(1, sizeof(ParsedSource));
+    source->path = path;
+    source->text = text;
+    source->next = ctx->parsed_sources;
+    ctx->parsed_sources = source;
+}
+
+int skip_module_private_body(ParserContext *ctx, Lexer *l)
+{
+    int start = l->pos;
+    if (!skip_braced_block(l))
+    {
+        return 0;
+    }
+    BodyExtent *extent = xcalloc(1, sizeof(BodyExtent));
+    extent->text = l->src;
+    extent->start = start;
+    extent->end = l->pos;
+    extent->next = ctx->body_extents;
+    ctx->body_extents = extent;
+    return 1;
+}
+
 void push_pending_body(ParserContext *ctx, PendingBody *pending)
 {
     PendingBody **head =
@@ -222,7 +247,9 @@ ASTNode *parse_function(ParserContext *ctx, Lexer *l, int is_extern, const char 
         // Restore previous state
         ctx->in_method_with_self = prev_in_method;
 
-        if (!skip_braced_block(l))
+        // A template's body is read by the modules that instantiate it; another body only by
+        // its module's code.
+        if (!(is_template ? skip_braced_block(l) : skip_module_private_body(ctx, l)))
         {
             return NULL;
         }

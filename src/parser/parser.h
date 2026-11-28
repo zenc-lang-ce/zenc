@@ -351,6 +351,26 @@ typedef struct GenericParameterUse
 /**
  * @brief A function body whose parsing is postponed until all declarations are known.
  */
+/** @brief A file the parser read (--incremental fingerprints it). */
+typedef struct ParsedSource
+{
+    const char *path; ///< As the parser names it (`current_filename`).
+    const char *text; ///< Its whole text.
+    struct ParsedSource *next;
+} ParsedSource;
+
+/**
+ * @brief Where the body of a function or a test is, `text[start..end)`, braces included. Only the
+ *        bodies nothing outside their module reads: not those of generic templates.
+ */
+typedef struct BodyExtent
+{
+    const char *text; ///< The text of its file (ParsedSource.text).
+    int start;
+    int end;
+    struct BodyExtent *next;
+} BodyExtent;
+
 typedef struct PendingBody
 {
     ASTNode *node;           ///< Function or test whose body is still missing.
@@ -448,6 +468,13 @@ struct ParserContext
 
     // Lambdas
     LambdaRef *global_lambdas; ///< All lambdas generated during parsing, in creation order.
+
+    // What --incremental needs to know which modules changed and how (driver_incremental.c).
+    ParsedSource *parsed_sources;
+    BodyExtent *body_extents;
+    /// --incremental: whether the analysis can skip a function, impl or test, whose code the
+    /// last build already compiled unchanged (cg_declaration_is_clean); NULL checks everything.
+    int (*skips_declaration)(struct ParserContext *ctx, ASTNode *node);
 
 // Generics
 #define MAX_KNOWN_GENERICS 1024
@@ -585,6 +612,11 @@ struct ParserContext
         /// the units opened (struct CodegenUnit, codegen.h).
         FILE *split_header;
         struct CodegenUnit *split_units;
+        /// With --incremental, the units this build does not write again: their module's text
+        /// and every module's interface did not change (incremental_choose_clean_units).
+        char **clean_units;
+        int clean_unit_count;
+        FILE *split_sink; ///< Where what is written for a clean unit goes.
     } cg;
 
     // Type Validation
@@ -1208,6 +1240,13 @@ ASTNode *find_struct_field(ParserContext *ctx, Type *struct_type, const char *fi
 ASTNode *parse_function(ParserContext *ctx, Lexer *l, int is_extern, const char *link_name,
                         int is_export);
 void push_pending_body(ParserContext *ctx, PendingBody *pending);
+/** @brief Records that the parser read `text` as the file `path` (ParsedSource). */
+void record_parsed_source(ParserContext *ctx, const char *path, const char *text);
+/**
+ * @brief Skips the braced body at `l`, as skip_braced_block, and records where it is
+ *        (BodyExtent): a body that only its module's code depends on.
+ */
+int skip_module_private_body(ParserContext *ctx, Lexer *l);
 void check_unused_parameters(ParserContext *ctx, Scope *scope, const char *func_name);
 void parse_pending_bodies(ParserContext *ctx);
 /**

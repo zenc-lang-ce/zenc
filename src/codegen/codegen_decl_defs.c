@@ -428,9 +428,15 @@ void emit_lambda_defs(ParserContext *ctx)
         char *name = lambda_c_name(ctx, node);
         // Split, it goes with the code that holds it: only that code names it.
         ASTNode *owner = node->lambda.owner;
-        cg_use_unit(ctx, !owner                         ? program_unit(ctx)
-                         : owner->kind == NODE_FUNCTION ? declaration_unit(ctx, owner)
-                                                        : module_unit(ctx, owner->token.file));
+        const char *unit = !owner                         ? program_unit(ctx)
+                           : owner->kind == NODE_FUNCTION ? declaration_unit(ctx, owner)
+                                                          : module_unit(ctx, owner->token.file);
+        cg_use_unit(ctx, unit);
+        if (cg_unit_is_clean(ctx, unit))
+        {
+            cur = cur->next; // --incremental: the cached C of its unit has it
+            continue;
+        }
         int saved_defer = ctx->cg.defer_count;
         ctx->cg.defer_count = 0;
 

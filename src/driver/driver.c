@@ -147,6 +147,7 @@ static int compile_program(ZenCompiler *compiler)
                 compiler->config.input_file);
         return 1;
     }
+    record_parsed_source(&ctx, compiler->config.input_file, src);
 
     scan_build_directives(&ctx, src);
 
@@ -214,6 +215,10 @@ static int compile_program(ZenCompiler *compiler)
             mark_file_imported(&ctx, path);
 
             char *extra_src = load_file(path, ctx.current_filename, &compiler->config);
+            if (extra_src)
+            {
+                record_parsed_source(&ctx, path, extra_src);
+            }
             if (!extra_src)
             {
                 zerror_at(TOKEN_UNKNOWN, "could not read file '%s'", extra_path);
@@ -260,6 +265,26 @@ static int compile_program(ZenCompiler *compiler)
 
     // Process @link directives
     // (Handled during parsing phase — NODE_LINK is collected there)
+
+    // --incremental: the units the last build compiled from modules that did not change; the
+    // analysis and codegen skip their code (driver_incremental.c).
+    const CodegenBackend *planned_backend = codegen_get_backend(compiler->config.backend_name);
+    if (compiler->config.incremental && !compiler->config.mode_transpile &&
+        !compiler->config.mode_check && (!planned_backend || planned_backend->needs_cc) &&
+        !incremental_obstacle(compiler))
+    {
+        const char *planned_output = compiler->config.output_file;
+        if (!planned_output)
+        {
+            char *base = z_basename(compiler->config.input_file);
+            planned_output = z_strip_ext(base);
+        }
+        incremental_choose_clean_units(compiler, &ctx, planned_output);
+        if (ctx.cg.clean_unit_count > 0)
+        {
+            ctx.skips_declaration = cg_declaration_is_clean;
+        }
+    }
 
     // `zc check` and `zc build` run the same analysis; in 0.5 a build reports type errors as
     // warnings (check_program).

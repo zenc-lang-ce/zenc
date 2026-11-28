@@ -45,6 +45,15 @@ const char *incremental_obstacle(ZenCompiler *compiler);
 char *incremental_cache_dir(const char *outfile);
 
 /**
+ * @brief Before the analysis (--incremental): compares each module with the last build of
+ *        `outfile` and lists in ctx->cg.clean_units the units this build need not write again.
+ *        All of them are written when an interface changed, a module came or went, or the
+ *        compiler or its command changed.
+ */
+void incremental_choose_clean_units(ZenCompiler *compiler, struct ParserContext *ctx,
+                                    const char *outfile);
+
+/**
  * @brief After codegen wrote the units in `<cache>/new` (--incremental): keeps the units whose
  *        text did not change, compiles the others in parallel, and links them into `outfile`.
  * @return 0 on success; 1 when the C compiler or the linker failed.

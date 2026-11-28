@@ -657,6 +657,33 @@ if [ -f "$workdir/linkage/whole.c" ] && grep -q 'never_called' "$workdir/linkage
 else
     check "a build without --prune-unused keeps unused functions in its C" 0
 fi
+
+# --incremental: the C split by module in <output>.zc-cache. A change inside a function body
+# compiles one unit again, and the program sees it; a change to what other modules see compiles
+# them all.
+mkdir -p "$workdir/incremental"
+printf 'import "std/io.zc"\nimport "./part.zc"\nfn main() {\n    println(f"{value()}");\n}\n' > "$workdir/incremental/main.zc"
+printf 'fn value() -> int { return 1; }\n' > "$workdir/incremental/part.zc"
+inc_build() {
+    "$ZC" -v build -w --incremental "$workdir/incremental/main.zc" -o "$workdir/incremental/main" 2>&1 |
+        sed -n 's/.*Compiling \([0-9]*\) of \([0-9]*\) units.*/\1 \2/p'
+}
+first=$(inc_build)
+out1=$("$workdir/incremental/main" 2>&1)
+printf 'fn value() -> int { return 2; }\n' > "$workdir/incremental/part.zc"
+second=$(inc_build)
+out2=$("$workdir/incremental/main" 2>&1)
+printf 'fn value() -> int { return 3; }\nfn other() -> int { return 4; }\n' > "$workdir/incremental/part.zc"
+third=$(inc_build)
+out3=$("$workdir/incremental/main" 2>&1)
+total=${first#* }
+if [ "$out1" = "1" ] && [ "$out2" = "2" ] && [ "$out3" = "3" ] && [ "${first% *}" = "$total" ] &&
+    [ "$second" = "1 $total" ] && [ "$third" = "$total $total" ]; then
+    check "--incremental compiles again only the module whose body changed" 1
+else
+    echo "    builds: '$first' '$second' '$third', outputs: '$out1' '$out2' '$out3'"
+    check "--incremental compiles again only the module whose body changed" 0
+fi
 # --prune-unused reports how many functions it left out, and -v which ones.
 out=$("$ZC" build -w --prune-unused -v "$workdir/linkage/whole.zc" -o "$workdir/linkage/whole" 2>&1)
 if echo "$out" | grep -Eq 'Pruned [0-9]+ of [0-9]+ functions \([0-9]+%\)' &&

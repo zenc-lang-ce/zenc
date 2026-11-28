@@ -240,7 +240,8 @@ void emit_globals(ParserContext *ctx, ASTNode *node, VisitedModules **visited);
 typedef struct CodegenUnit
 {
     char *name;
-    FILE *file; ///< NULL once codegen has finished (cg_end_split).
+    FILE *file; ///< NULL once codegen has finished (cg_end_split), and for a clean unit.
+    int clean;  ///< Not written again (--incremental): its cached C serves.
     struct CodegenUnit *next;
 } CodegenUnit;
 
@@ -262,6 +263,13 @@ void cg_use_unit(ParserContext *ctx, const char *unit);
  *        writes to the header again.
  */
 void cg_end_split(ParserContext *ctx);
+/**
+ * @brief Whether the unit `unit` is clean (--incremental): its cached C serves, and codegen does
+ *        not write it again.
+ */
+int cg_unit_is_clean(ParserContext *ctx, const char *unit);
+/** @brief Whether the unit of `node` (declaration_unit) is clean. */
+int cg_declaration_is_clean(ParserContext *ctx, ASTNode *node);
 /** @brief The unit of the module in `file`: its module_tag. */
 const char *module_unit(ParserContext *ctx, const char *file);
 /** @brief The unit of the file the program starts in. */
