@@ -396,7 +396,7 @@ static int compile_program(ZenCompiler *compiler)
             sprintf(fresh_dir, "%s.zc-cache/new", outfile); /* safe */
             z_make_directories(fresh_dir);
             compiler->config.split_dir = fresh_dir;
-            snprintf(temp_source_buf, sizeof(temp_source_buf), "%s/zc-program.h", fresh_dir);
+            snprintf(temp_source_buf, sizeof(temp_source_buf), "%s/zc-types.h", fresh_dir);
         }
     }
     ctx.cg.emit_reached_only = whole_program;
@@ -413,7 +413,7 @@ static int compile_program(ZenCompiler *compiler)
             return 1;
         }
         z_make_directories(split_dir);
-        snprintf(temp_source_buf, sizeof(temp_source_buf), "%s/zc-program.h", split_dir);
+        snprintf(temp_source_buf, sizeof(temp_source_buf), "%s/zc-types.h", split_dir);
     }
 
     // Readable too: emit_function_bodies reads back what it has written, at the offsets ftell
@@ -441,6 +441,7 @@ static int compile_program(ZenCompiler *compiler)
     {
         if (split_dir)
         {
+            cg_save_split_files(&ctx);
             return 0;
         }
         if (z_rename_replace(temp_source_buf, compiler->config.output_file) != 0)

@@ -659,9 +659,9 @@ else
 fi
 
 # --incremental: the C split by module in <output>.zc-cache. A change inside a function body
-# compiles one unit again, and the program sees it; a change to what other modules see compiles
-# them all, and zc generates again only the modules that see it. The warnings of a module not
-# checked again are repeated.
+# compiles one unit again, and the program sees it; a change to what other modules see generates
+# and compiles again only the modules that see it (other.zc does not). The warnings of a module
+# not checked again are repeated.
 mkdir -p "$workdir/incremental"
 printf 'import "std/io.zc"\nimport "./part.zc"\nimport "./other.zc"\nfn main() {\n    println(f"{value() + other()}");\n}\n' > "$workdir/incremental/main.zc"
 printf 'fn value() -> int { return 1; }\n' > "$workdir/incremental/part.zc"
@@ -683,7 +683,7 @@ out3=$("$workdir/incremental/main" 2>&1)
 if [ "$out1" = "1" ] && [ "$out2" = "2" ] && [ "$out3" = "3" ] &&
     [ "$c1" = "$total" ] && [ "$k1" = "0" ] &&
     [ "$c2" = "1" ] && [ "$k2" = "$((total - 1))" ] &&
-    [ "$c3" = "$total" ] && [ "$k3" -gt 0 ] && [ "$k3" -lt "$((total - 1))" ] &&
+    [ "$c3" -gt 1 ] && [ "$c3" -lt "$total" ] && [ "$k3" -gt 0 ] && [ "$k3" -lt "$((total - 1))" ] &&
     [ "$w1" = "1" ] && [ "$w2" = "1" ] && [ "$w3" = "1" ]; then
     check "--incremental compiles again only the module whose body changed" 1
 else

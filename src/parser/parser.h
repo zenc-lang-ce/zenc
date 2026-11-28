@@ -616,7 +616,11 @@ struct ParserContext
         /// and every module's interface did not change (incremental_choose_clean_units).
         char **clean_units;
         int clean_unit_count;
-        FILE *split_sink;         ///< Where what is written for a clean unit goes.
+        FILE *split_sink;                    ///< Where what is written for a clean unit goes.
+        struct CodegenHeader *split_headers; ///< The headers of prototypes (codegen.h).
+        char **foreign_impl_units;           ///< cg_has_foreign_impl, computed once.
+        int foreign_impl_unit_count;
+        int foreign_impls_known;
         const char *current_unit; ///< The unit written to now; NULL for the header.
     } cg;
 
@@ -1449,6 +1453,11 @@ void record_file_dependency(ParserContext *ctx, const char *importer, const char
  *        imports it, directly or through the modules it imports.
  */
 int file_sees(ParserContext *ctx, const char *from, const char *to);
+/**
+ * @brief Every file `from` sees (file_sees), itself included, in one walk of the imports: for
+ *        many questions about one file. Returns how many it put in `*files`.
+ */
+int files_seen_from(ParserContext *ctx, const char *from, const char ***files);
 void mark_file_imported(ParserContext *ctx, const char *path);
 /**
  * @brief Records `path` as the file the program starts in, being read: a module that imports it

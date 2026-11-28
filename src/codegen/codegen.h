@@ -242,8 +242,24 @@ typedef struct CodegenUnit
     char *name;
     FILE *file; ///< NULL once codegen has finished (cg_end_split), and for a clean unit.
     int clean;  ///< Not written again (--incremental): its cached C serves.
+    /// The headers it includes, by name (`<split dir>/<name>.h`): zc-types, then the prototypes
+    /// of the modules it may call and of the instances.
+    char **includes;
+    int include_count;
+    char *text; ///< What codegen wrote, once it has finished; NULL for a clean unit.
+    size_t length;
     struct CodegenUnit *next;
 } CodegenUnit;
+
+/** @brief A header of prototypes of a split C: one per module and per instance unit. */
+typedef struct CodegenHeader
+{
+    char *name;
+    FILE *file; ///< NULL once codegen has finished.
+    char *text; ///< What codegen wrote, once it has finished.
+    size_t length;
+    struct CodegenHeader *next;
+} CodegenHeader;
 
 /** @brief Whether the C is split into units (--split-c). */
 int cg_is_split(ParserContext *ctx);
@@ -254,8 +270,18 @@ int cg_is_split(ParserContext *ctx);
 const char *header_definition_prefix(ParserContext *ctx);
 /** @brief At the start of the program: the file the emitter writes to is the header. */
 void cg_begin_split(ParserContext *ctx);
-/** @brief What is written from now on goes to the header. */
+/** @brief What is written from now on goes to the header of types (zc-types.h). */
 void cg_use_header(ParserContext *ctx);
+/**
+ * @brief What is written from now on goes to the header of prototypes of the unit `unit`
+ *        (`<unit>.h`): the prototypes, `extern` globals and vtables that other units call.
+ */
+void cg_use_prototypes(ParserContext *ctx, const char *unit);
+/**
+ * @brief Whether the module of the unit `unit` has an impl for a type of another module: it acts
+ *        where nothing imports it, so every unit includes its prototypes.
+ */
+int cg_has_foreign_impl(ParserContext *ctx, const char *unit);
 /** @brief What is written from now on goes to the unit `unit` (`<split dir>/<unit>.c`). */
 void cg_use_unit(ParserContext *ctx, const char *unit);
 /**
@@ -270,10 +296,17 @@ void cg_end_split(ParserContext *ctx);
 int cg_unit_is_clean(ParserContext *ctx, const char *unit);
 /** @brief Whether the unit of `node` (declaration_unit) is clean. */
 int cg_declaration_is_clean(ParserContext *ctx, ASTNode *node);
+/**
+ * @brief Writes every unit and header of prototypes codegen made in memory to the split
+ *        directory (--split-c; --incremental writes only those that changed).
+ */
+void cg_save_split_files(ParserContext *ctx);
 /** @brief The unit of the module in `file`: its module_tag. */
 const char *module_unit(ParserContext *ctx, const char *file);
 /** @brief The unit of the file the program starts in. */
 const char *program_unit(ParserContext *ctx);
+/** @brief The name of the instance unit number `index` (`zc-inst-<index>`). */
+const char *instance_unit_name(int index);
 /** @brief The unit of the generic instance named `instance_c_name` (one of a few, by its name). */
 const char *instance_unit(const char *instance_c_name);
 /**

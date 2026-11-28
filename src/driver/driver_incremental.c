@@ -3,14 +3,18 @@
 // the output, and only the units whose text changed compiled again.
 //
 //   <output>.zc-cache/
-//     zc-program.h, <unit>.c   the C of the last build, one file per unit
+//     zc-types.h, <unit>.h,    the C of the last build: the header of types, the header of
+//     <unit>.c                 prototypes and the file of each unit (codegen_units.c)
 //     <unit>.o                 their objects
 //     units.txt                the units of the last build: one that is gone is deleted
 //     command.txt              the command that compiled them: another one compiles them all
-//     new/                     where codegen writes; a file replaces the cached one if it differs
+//     files.txt                the hash of each unit and header of prototypes: codegen writes them
+//                              in memory, and only those whose hash changed are written here
+//     new/                     where codegen writes the header of types; it replaces the cached
+//                              one if it differs
 //
-// A unit is compiled again when its text changed, when the header changed (every unit includes
-// it), when the command changed, or when its object is missing (its last compilation failed).
+// A unit is compiled again when its text changed, when a header it includes changed, when the
+// command changed, or when its object is missing (its last compilation failed).
 //
 // Before the analysis, incremental_choose_clean_units decides which units codegen need not write
 // again (their cached C serves), from what modules.txt and instances.txt say of the last build:
@@ -183,6 +187,91 @@ static char *unit_command_text(ZenCompiler *compiler)
     return text;
 }
 
+static uint64_t hash_bytes(const char *data, size_t len, uint64_t hash)
+{
+    for (size_t i = 0; i < len; i++)
+    {
+        hash = (hash ^ (unsigned char)data[i]) * 1099511628211ULL; // FNV-1a
+    }
+    return hash;
+}
+
+// Appends `line` and a newline to the growing text `*out`.
+static void append_line(char **out, size_t *cap, const char *line)
+{
+    size_t need = strlen(*out) + strlen(line) + 2;
+    if (need > *cap)
+    {
+        while (*cap < need)
+        {
+            *cap *= 2;
+        }
+        *out = xrealloc(*out, *cap);
+    }
+    strcat(*out, line);
+    strcat(*out, "\n");
+}
+
+// The line of `files.txt` for `name` + `ext` in `table`, or NULL.
+static const char *file_line(const char *table, const char *name, const char *ext)
+{
+    size_t name_len = strlen(name);
+    size_t ext_len = strlen(ext);
+    for (const char *p = table; p && *p;)
+    {
+        const char *end = strchr(p, '\n');
+        if (strncmp(p, name, name_len) == 0 && strncmp(p + name_len, ext, ext_len) == 0 &&
+            p[name_len + ext_len] == ' ')
+        {
+            return p;
+        }
+        p = end ? end + 1 : p + strlen(p);
+    }
+    return NULL;
+}
+
+// A clean unit keeps the line its file had.
+static void keep_file_line(const char *name, const char *ext, const char *old_files, char **files,
+                           size_t *cap)
+{
+    const char *line = file_line(old_files, name, ext);
+    if (line)
+    {
+        const char *end = strchr(line, '\n');
+        size_t n = end ? (size_t)(end - line) : strlen(line);
+        char *copy = xmalloc(n + 1);
+        memcpy(copy, line, n);
+        copy[n] = '\0';
+        append_line(files, cap, copy);
+    }
+}
+
+// Writes `text` to `<cache>/<name><ext>` unless the last build wrote the same (its hash in
+// `old_files`, and the file is there). 1 when it wrote it.
+static int save_if_changed(const char *cache, const char *name, const char *ext, const char *text,
+                           size_t length, const char *old_files, char **files, size_t *cap)
+{
+    char line[600];
+    snprintf(line, sizeof(line), "%s%s %016llx", name, ext,
+             (unsigned long long)hash_bytes(text ? text : "", length, 14695981039346656037ULL));
+    append_line(files, cap, line);
+    const char *old = file_line(old_files, name, ext);
+    size_t line_len = strlen(line);
+    char *path = path_in(cache, name, ext);
+    if (old && strncmp(old, line, line_len) == 0 && (old[line_len] == '\n' || !old[line_len]) &&
+        file_exists(path))
+    {
+        return 0;
+    }
+    FILE *f = fopen(path, "wb");
+    if (f)
+    {
+        fwrite(text, 1, length, f);
+        fclose(f);
+    }
+    return 1;
+}
+
 static void print_command(ArgList *args)
 {
     printf(COLOR_BOLD COLOR_BLUE "     Command" COLOR_RESET);
@@ -191,15 +280,6 @@ static void print_command(ArgList *args)
         printf(" %s", args->args[k]);
     }
     printf("\n");
-}
-
-static uint64_t hash_bytes(const char *data, size_t len, uint64_t hash)
-{
-    for (size_t i = 0; i < len; i++)
-    {
-        hash = (hash ^ (unsigned char)data[i]) * 1099511628211ULL; // FNV-1a
-    }
-    return hash;
 }
 
 static uint64_t hash_text(const char *text)
@@ -640,9 +720,17 @@ void incremental_choose_clean_units(ZenCompiler *compiler, ParserContext *ctx, c
     {
         int dirty = interface_changed[i] || !manifest_has(old_modules, module_lines[i]) ||
                     !file_exists(path_in(cache, module_units[i], ".c"));
-        for (int j = 0; j < module_count && !dirty; j++)
+        if (!dirty && any_interface_changed)
         {
-            dirty = interface_changed[j] && file_sees(ctx, module_paths[i], module_paths[j]);
+            const char **seen = NULL;
+            int seen_count = files_seen_from(ctx, module_paths[i], &seen);
+            for (int j = 0; j < module_count && !dirty; j++)
+            {
+                for (int k = 0; k < seen_count && interface_changed[j] && !dirty; k++)
+                {
+                    dirty = strcmp(seen[k], module_paths[j]) == 0;
+                }
+            }
         }
         if (!dirty)
         {
@@ -670,8 +758,38 @@ int incremental_build(ZenCompiler *compiler, ParserContext *ctx, const char *out
     stop_recording();
     char *cache = incremental_cache_dir(outfile);
     char *fresh_dir = path_in(cache, "new", "");
-    int header_changed = replace_if_different(path_in(fresh_dir, "zc-program", ".h"),
-                                              path_in(cache, "zc-program", ".h"));
+    // The headers whose text changed: the units that include one are compiled again.
+    int header_count = 1;
+    for (CodegenHeader *h = ctx->cg.split_headers; h; h = h->next)
+    {
+        header_count++;
+    }
+    const char **changed_headers = xmalloc(sizeof(char *) * (size_t)(header_count + 1));
+    int changed_header_count = 0;
+    if (replace_if_different(path_in(fresh_dir, "zc-types", ".h"),
+                             path_in(cache, "zc-types", ".h")))
+    {
+        changed_headers[changed_header_count++] = "zc-types";
+    }
+    // The units and headers of prototypes are in memory: written when their hash changed.
+    size_t files_len = 0;
+    char *old_files = read_whole_file(path_in(cache, "files", ".txt"), &files_len);
+    if (old_files)
+    {
+        old_files = xrealloc(old_files, files_len + 1);
+        old_files[files_len] = '\0';
+    }
+    size_t files_cap = 256;
+    char *files = xmalloc(files_cap);
+    files[0] = '\0';
+    for (CodegenHeader *h = ctx->cg.split_headers; h; h = h->next)
+    {
+        if (save_if_changed(cache, h->name, ".h", h->text, h->length, old_files, &files,
+                            &files_cap))
+        {
+            changed_headers[changed_header_count++] = h->name;
+        }
+    }
 
     char *command = unit_command_text(compiler);
     size_t old_len = 0;
@@ -697,6 +815,8 @@ int incremental_build(ZenCompiler *compiler, ParserContext *ctx, const char *out
             {
                 remove(path_in(cache, line, ".c"));
                 remove(path_in(cache, line, ".c.o"));
+                remove(path_in(cache, line, ".h"));
+                remove(path_in(cache, line, ".warnings"));
             }
         }
     }
@@ -717,10 +837,20 @@ int incremental_build(ZenCompiler *compiler, ParserContext *ctx, const char *out
         char *source = path_in(cache, unit->name, ".c");
         objects[u] = path_in(cache, unit->name, ".c.o");
         // A clean unit was not written again: its cached C serves.
-        int changed =
-            !unit->clean && replace_if_different(path_in(fresh_dir, unit->name, ".c"), source);
+        int changed = unit->clean
+                          ? (keep_file_line(unit->name, ".c", old_files, &files, &files_cap), 0)
+                          : save_if_changed(cache, unit->name, ".c", unit->text, unit->length,
+                                            old_files, &files, &files_cap);
         names_size += strlen(unit->name) + 1;
-        if (changed || header_changed || command_changed || !file_exists(objects[u]))
+        int sees_change = 0;
+        for (int i = 0; i < unit->include_count && !sees_change; i++)
+        {
+            for (int k = 0; k < changed_header_count && !sees_change; k++)
+            {
+                sees_change = strcmp(unit->includes[i], changed_headers[k]) == 0;
+            }
+        }
+        if (changed || sees_change || command_changed || !file_exists(objects[u]))
         {
             remove(objects[u]); // a failed compilation must not leave the old object
             arg_list_init(&command_lists[stale]);
@@ -738,6 +868,7 @@ int incremental_build(ZenCompiler *compiler, ParserContext *ctx, const char *out
         strcat(names, "\n");
     }
     write_whole_file(path_in(cache, "units", ".txt"), names);
+    write_whole_file(path_in(cache, "files", ".txt"), files);
     write_whole_file(path_in(cache, "command", ".txt"), command);
 
     if (compiler->config.verbose)

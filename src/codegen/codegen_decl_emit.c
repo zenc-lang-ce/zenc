@@ -195,6 +195,7 @@ static void emit_globals_internal(ParserContext *ctx, ASTNode *node, VisitedModu
             // `static` one too: the instances of its module's generics are in other units.
             if (cg_is_split(ctx))
             {
+                cg_use_prototypes(ctx, module_unit(ctx, node->token.file));
                 emit_global(ctx, node, 1);
                 cg_use_unit(ctx, module_unit(ctx, node->token.file));
             }
@@ -248,6 +249,12 @@ static void emit_protos_internal(ParserContext *ctx, ASTNode *node, VisitedModul
             }
             f = f->next;
             continue;
+        }
+
+        // Split, each prototype goes to the header of its unit.
+        if (f->kind == NODE_FUNCTION || f->kind == NODE_IMPL || f->kind == NODE_IMPL_TRAIT)
+        {
+            cg_use_prototypes(ctx, declaration_unit(ctx, f));
         }
 
         if (f->kind == NODE_FUNCTION)
@@ -406,6 +413,7 @@ void emit_protos(ParserContext *ctx, ASTNode *node, VisitedModules **visited)
         VisitedModules *local_visited = NULL;
         emit_protos_internal(ctx, node, &local_visited, &emitted, 0);
     }
+    cg_use_header(ctx);
     while (emitted)
     {
         EmittedProto *next = emitted->next;
@@ -491,6 +499,7 @@ void emit_impl_vtables(ParserContext *ctx)
             // Split, its impl's unit defines it and the header declares it.
             if (cg_is_split(ctx))
             {
+                cg_use_prototypes(ctx, declaration_unit(ctx, node));
                 EMIT(ctx, "extern %s_VTable %s;\n", trait, mangle_vtable_symbol(strct, trait));
                 cg_use_unit(ctx, declaration_unit(ctx, node));
             }

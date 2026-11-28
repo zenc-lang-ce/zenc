@@ -1383,6 +1383,41 @@ int file_sees(ParserContext *ctx, const char *from, const char *to)
     return file_reaches(ctx, from, to, &seen);
 }
 
+int files_seen_from(ParserContext *ctx, const char *from, const char ***files)
+{
+    int count = 0;
+    int capacity = 16;
+    const char **seen = xmalloc(sizeof(char *) * (size_t)capacity);
+    seen[count++] = from;
+    // `seen` is also the queue: the files from `next` on have not been followed yet.
+    for (int next = 0; next < count; next++)
+    {
+        for (FileDependency *d = ctx->file_dependencies; d; d = d->next)
+        {
+            if (strcmp(d->importer, seen[next]) != 0)
+            {
+                continue;
+            }
+            int known = 0;
+            for (int i = 0; i < count && !known; i++)
+            {
+                known = strcmp(seen[i], d->imported) == 0;
+            }
+            if (!known)
+            {
+                if (count == capacity)
+                {
+                    capacity *= 2;
+                    seen = xrealloc(seen, sizeof(char *) * (size_t)capacity);
+                }
+                seen[count++] = d->imported;
+            }
+        }
+    }
+    *files = seen;
+    return count;
+}
+
 void begin_primary_file(ParserContext *ctx, const char *path)
 {
     // An absolute path is resolved as an import of the file is: the same real path.
