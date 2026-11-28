@@ -25,9 +25,11 @@
 //                   changes its diagnostics (--json, -W...)
 //   <unit>.warnings the warnings the analysis and codegen gave for that unit, printed again
 //                   when the unit is clean (the first line counts them)
-// A module's unit is clean when its text did not change; an instance unit, when its instances
-// are the same. Nothing is clean when an interface changed (a body may use what changed), a
-// module came or went, or the identity changed. Both files are written after a build succeeds.
+// A module's unit is clean when its text did not change and it sees no module whose interface
+// changed (a body may use what changed); an instance unit, when its instances are the same and
+// no interface changed. Nothing is clean when a module is gone, when a module with an impl for
+// a type of another module changed its interface, or when the identity changed. The manifest
+// files are written after a build succeeds.
 
 #include "driver.h"
 #include "../parser/parser.h"
@@ -42,9 +44,23 @@
 #include <string.h>
 #include <sys/stat.h>
 
-const char *incremental_obstacle(ZenCompiler *compiler)
+const char *incremental_obstacle(ZenCompiler *compiler, ParserContext *ctx)
 {
     CompilerConfig *cfg = &compiler->config;
+    // The C of `raw` blocks and included headers goes to every unit: one definition with
+    // external linkage there would be defined once per unit.
+    if (ctx->c_external_definition)
+    {
+        size_t size =
+            strlen(ctx->c_external_definition) + strlen(ctx->c_external_definition_file) + 128;
+        char *reason = xmalloc(size);
+        snprintf(reason, size,
+                 "`%s`, which C code defines with external linkage at %s:%d (make it static, or "
+                 "move it to a .c file)",
+                 ctx->c_external_definition, ctx->c_external_definition_file,
+                 ctx->c_external_definition_line);
+        return reason;
+    }
     if (cfg->use_cpp || cfg->use_cuda || cfg->use_objc)
     {
         return "the C++, CUDA and Objective-C backends";

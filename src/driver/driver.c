@@ -271,7 +271,7 @@ static int compile_program(ZenCompiler *compiler)
     const CodegenBackend *planned_backend = codegen_get_backend(compiler->config.backend_name);
     if (compiler->config.incremental && !compiler->config.mode_transpile &&
         !compiler->config.mode_check && (!planned_backend || planned_backend->needs_cc) &&
-        !incremental_obstacle(compiler))
+        !incremental_obstacle(compiler, &ctx))
     {
         const char *planned_output = compiler->config.output_file;
         if (!planned_output)
@@ -379,7 +379,7 @@ static int compile_program(ZenCompiler *compiler)
     int incremental = 0;
     if (compiler->config.incremental && compiles_c)
     {
-        const char *obstacle = incremental_obstacle(compiler);
+        const char *obstacle = incremental_obstacle(compiler, &ctx);
         if (obstacle)
         {
             zwarn("--incremental has no effect with %s", obstacle);

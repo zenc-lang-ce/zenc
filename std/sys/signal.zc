@@ -14,7 +14,7 @@ def Z_SIGTERM = 15; // Termination signal
 raw {
     typedef void (*_z_sig_handler_t)(int);
     
-    void* _z_signal(int sig, void* handler) {
+    static void* _z_signal(int sig, void* handler) {
         return (void*)signal(sig, (_z_sig_handler_t)handler);
     }
 }

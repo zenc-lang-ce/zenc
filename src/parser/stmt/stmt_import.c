@@ -34,6 +34,12 @@ static void scan_c_header_contents(ParserContext *ctx, const char *path, int dep
         return;
     }
 
+    if (header->external_definition && !ctx->c_external_definition)
+    {
+        ctx->c_external_definition = xstrdup(header->external_definition);
+        ctx->c_external_definition_file = xstrdup(path);
+        ctx->c_external_definition_line = header->external_definition_line + 1;
+    }
     register_c_header_types(ctx, header);
     for (int i = 0; i < header->symbol_count; i++)
     {

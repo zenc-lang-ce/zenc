@@ -568,10 +568,16 @@ struct ParserContext
     zmap_FileSet c_typedef_types;  ///< C typedef name -> the type it names as C text.
     zmap_FileSet c_variable_types; ///< C variable name -> its type as C text.
     zmap_FileSet c_macro_names;    ///< C macro that is only another name -> that name.
-    StringList c_system_includes;  ///< The headers of `include <x.h>`, as written.
-    int c_system_headers_read;     ///< Those and the preamble's are in the maps above.
-    char **extern_symbols;         ///< Explicitly declared extern symbols.
-    int extern_symbol_count;       ///< Count of external symbols.
+    /// The first function or variable that C code of the program (a top-level `raw` block or
+    /// a header included with `include "..."`) defines with external linkage, and where:
+    /// --incremental cannot put that code in more than one unit. NULL when there is none.
+    const char *c_external_definition;
+    const char *c_external_definition_file;
+    int c_external_definition_line; ///< 1-based.
+    StringList c_system_includes;   ///< The headers of `include <x.h>`, as written.
+    int c_system_headers_read;      ///< Those and the preamble's are in the maps above.
+    char **extern_symbols;          ///< Explicitly declared extern symbols.
+    int extern_symbol_count;        ///< Count of external symbols.
 
     // Codegen context (mutable state during code generation):
     struct

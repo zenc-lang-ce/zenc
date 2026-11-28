@@ -37,10 +37,11 @@ struct ParserContext;
 struct ASTNode;
 
 /**
- * @brief With --incremental, why this build cannot split its C (another backend, MISRA...);
+ * @brief With --incremental, why this build cannot split its C (another backend, MISRA, C
+ *        code that defines a function or variable with external linkage...);
  *        NULL when it can.
  */
-const char *incremental_obstacle(ZenCompiler *compiler);
+const char *incremental_obstacle(ZenCompiler *compiler, struct ParserContext *ctx);
 
 /** @brief The directory of the split C and its objects: `<outfile>.zc-cache`. */
 char *incremental_cache_dir(const char *outfile);

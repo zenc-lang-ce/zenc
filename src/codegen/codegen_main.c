@@ -405,12 +405,6 @@ static void emit_raw_statements_internal(ParserContext *ctx, ASTNode *node,
             {
                 if (!is_content_emitted(*emitted_raw, node->raw_stmt.content))
                 {
-                    // Split, a block that is not only directives may define functions and
-                    // variables: its module's unit.
-                    if (!preproc_only)
-                    {
-                        cg_use_unit(ctx, module_unit(ctx, node->token.file));
-                    }
                     EMIT(ctx, "%s\n", node->raw_stmt.content);
                     mark_content_emitted(emitted_raw, node->raw_stmt.content);
                 }
@@ -874,10 +868,12 @@ void codegen_c_program(ParserContext *ctx, ASTNode *node)
             emit_struct_defs(ctx, sorted, &visited);
         }
 
-        // Second pass: emit non-preprocessor raw statements after struct defs
+        // Second pass: emit non-preprocessor raw statements after struct defs. Split, every unit
+        // sees them, as it sees the types: a definition with external linkage there makes
+        // --incremental build one unit (incremental_obstacle).
+        cg_use_header(ctx);
         VisitedModules *raw_visited_2 = NULL;
         emit_raw_statements_internal(ctx, kids, &raw_visited_2, 0, 0, &emitted_raw);
-        cg_use_header(ctx);
 
         // Emit type aliases was here (moved up)
 
