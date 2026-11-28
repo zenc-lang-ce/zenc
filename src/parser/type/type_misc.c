@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include "analysis/const_fold.h"
 #include "utils/utils.h"
 #include "ast/primitives.h"
@@ -65,17 +66,33 @@ ASTNode *parse_embed(ParserContext *ctx, Lexer *l)
 
     // A file that cannot be read is an error; in fault-tolerant mode (the language server),
     // where zpanic_at returns, the embed stays, without bytes.
-    FILE *f = fopen(fn, "rb");
-    if (!f)
+    struct stat st;
+    if (stat(fn, &st) != 0)
     {
         zpanic_at(t, "404: %s", fn);
         return n;
     }
-    fseek(f, 0, SEEK_END);
-    long len = ftell(f);
-    rewind(f);
-    unsigned char *b = len > 0 ? xmalloc((size_t)(len)) : NULL;
-    if (len < 0 || (len > 0 && fread(b, 1, (size_t)(len), f) != (size_t)(len)))
+    // A device or a pipe (`/dev/zero`, a FIFO) has no end to read up to.
+    if (!S_ISREG(st.st_mode))
+    {
+        zpanic_at(t, "embed needs a regular file: %s", fn);
+        return n;
+    }
+    // Only the generated C holds the bytes: a mode that only reads the program never reads them.
+    if (config_is_analysis_only(ctx->config))
+    {
+        return n;
+    }
+
+    FILE *f = fopen(fn, "rb");
+    if (!f)
+    {
+        zpanic_at(t, "cannot read %s", fn);
+        return n;
+    }
+    size_t len = (size_t)st.st_size;
+    unsigned char *b = len > 0 ? xmalloc(len) : NULL;
+    if (len > 0 && fread(b, 1, len, f) != len)
     {
         fclose(f);
         zpanic_at(t, "cannot read %s", fn);
@@ -84,6 +101,6 @@ ASTNode *parse_embed(ParserContext *ctx, Lexer *l)
     fclose(f);
 
     n->embed.bytes = b;
-    n->embed.len = (size_t)len;
+    n->embed.len = len;
     return n;
 }
