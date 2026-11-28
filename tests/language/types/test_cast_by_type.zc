@@ -26,3 +26,18 @@ test "a variable in parentheses followed by a binary operator" {
     assert(((x)&y) == 0, "(x)&y");
     assert((x)-y == 3, "(x)-y");
 }
+
+test "a cast of sizeof" {
+    let bytes = (int)sizeof(P);
+    assert(bytes == 8, "(int)sizeof(P)");
+    let doubled = (int)sizeof(i32) * 2;
+    assert(doubled == 8, "(int)sizeof(i32) * 2");
+    let pointer = (usize)sizeof(int*);
+    assert(pointer == sizeof(void*), "(usize)sizeof(int*)");
+}
+
+test "a cast of an expression starting with not" {
+    let off = false;
+    let one = (int) not off;
+    assert(one == 1, "(int) not off");
+}
