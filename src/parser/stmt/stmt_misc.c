@@ -161,8 +161,6 @@ ASTNode *parse_macro_call(ParserContext *ctx, Lexer *l, char *macro_name)
         snprintf(err, sizeof(err), "Unknown plugin: %s (did you forget 'import plugin \"%s\"'?)",
                  macro_name, macro_name);
         zpanic_at(start_tok, "%s", err);
-        return NULL;
-
         if (ctx->config->mode_lsp)
         {
             zfree(body);
@@ -175,6 +173,7 @@ ASTNode *parse_macro_call(ParserContext *ctx, Lexer *l, char *macro_name)
             n->plugin_stmt.end_col = end_col;
             return n;
         }
+        return NULL;
     }
 
     // Expanding runs the plugin's code: a mode that only reads the program keeps the call.
@@ -199,8 +198,6 @@ ASTNode *parse_macro_call(ParserContext *ctx, Lexer *l, char *macro_name)
         char err[MAX_SHORT_MSG_LEN];
         snprintf(err, sizeof(err), "Plugin implementation not found: %s", plugin_name);
         zpanic_at(start_tok, "%s", err);
-        return NULL;
-
         return NULL;
     }
 
