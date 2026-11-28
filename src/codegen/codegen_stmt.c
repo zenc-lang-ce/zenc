@@ -161,6 +161,29 @@ static char *discarded_drop_type(ParserContext *ctx, ASTNode *node)
     return value_drop_struct(ctx, node);
 }
 
+// The index of the operand an asm block names with the `len` characters at `name` (the text
+// between the braces of `{x}`): its outputs first, then its inputs; -1 when it names none.
+static int asm_operand_index(ASTNode *node, const char *name, size_t len)
+{
+    for (int i = 0; i < node->asm_stmt.output_count; i++)
+    {
+        const char *output = node->asm_stmt.outputs[i];
+        if (strncmp(output, name, len) == 0 && output[len] == 0)
+        {
+            return i;
+        }
+    }
+    for (int i = 0; i < node->asm_stmt.input_count; i++)
+    {
+        const char *input = node->asm_stmt.inputs[i];
+        if (strncmp(input, name, len) == 0 && input[len] == 0)
+        {
+            return node->asm_stmt.output_count + i;
+        }
+    }
+    return -1;
+}
+
 void codegen_node_single(ParserContext *ctx, ASTNode *node)
 {
     if (!node)
@@ -391,37 +414,9 @@ void codegen_node_single(ParserContext *ctx, ASTNode *node)
                 char *end = (char *)strchr(p + 1, '}');
                 if (end)
                 {
-                    // Extract variable name
-                    ptrdiff_t var_len = end - p - 1;
-                    char var_name[64];
-                    strncpy(var_name, p + 1, (size_t)(var_len));
-                    var_name[var_len] = 0;
-
-                    // Find variable index
-                    int idx = -1;
-
-                    // Check outputs first
-                    for (int i = 0; i < node->asm_stmt.output_count; i++)
-                    {
-                        if (strcmp(node->asm_stmt.outputs[i], var_name) == 0)
-                        {
-                            idx = i;
-                            break;
-                        }
-                    }
-
-                    // Then check inputs
-                    if (idx == -1)
-                    {
-                        for (int i = 0; i < node->asm_stmt.input_count; i++)
-                        {
-                            if (strcmp(node->asm_stmt.inputs[i], var_name) == 0)
-                            {
-                                idx = node->asm_stmt.output_count + i;
-                                break;
-                            }
-                        }
-                    }
+                    // The operand the name between the braces names.
+                    size_t var_len = (size_t)(end - p - 1);
+                    int idx = asm_operand_index(node, p + 1, var_len);
 
                     size_t rem = transformed_sz - (size_t)(dst - transformed);
                     if (idx >= 0)
@@ -448,7 +443,7 @@ void codegen_node_single(ParserContext *ctx, ASTNode *node)
                     else
                     {
                         // Variable not found - error or keep as-is?
-                        int _n = snprintf(dst, rem, "{%s}", var_name);
+                        int _n = snprintf(dst, rem, "{%.*s}", (int)var_len, p + 1);
                         dst += (_n > 0 && (size_t)_n < rem) ? (size_t)_n : rem > 1 ? rem - 1 : 0;
                     }
 
