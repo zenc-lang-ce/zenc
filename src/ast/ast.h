@@ -1040,6 +1040,12 @@ int is_composite_expression(ASTNode *node);
  *        drops it at once if it needs dropping.
  */
 int is_discard(ASTNode *node);
+
+/**
+ * @brief Whether the range loop `node` (`for i in a..b step s`) counts down: its step is written
+ *        negated (`step -1`). It ends when its variable reaches `b` from above.
+ */
+int for_range_counts_down(ASTNode *node);
 /**
  * @brief The spelling of a type inside a C name (`Vec__int32_t`, `Tuple__int32_t__bool`):
  * primitives by their C name, structs and enums by the name the program gives them. The names

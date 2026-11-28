@@ -333,7 +333,7 @@ void codegen_node_single(ParserContext *ctx, ASTNode *node)
         const char *var =
             local_decl_c_name(ctx, node->for_range.var_token, node->for_range.var_name);
         ASTNode *step = node->for_range.step;
-        int counts_down = step && step->kind == NODE_EXPR_UNARY && step->unary.op == OP_NEG;
+        int counts_down = for_range_counts_down(node);
 
         codegen_loop_enter(ctx, node->for_range.loop_label);
         EMIT(ctx, "for (");
