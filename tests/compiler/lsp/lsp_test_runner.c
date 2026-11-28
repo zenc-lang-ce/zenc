@@ -1020,6 +1020,29 @@ static void test_position_off_the_line_keeps_server_alive(void)
     printf("PASS: test_position_off_the_line_keeps_server_alive\n");
 }
 
+static void test_unfinished_import_keeps_server_alive(void)
+{
+    printf("Running test_unfinished_import_keeps_server_alive...\n");
+    // `import { Vector as` at the end of the text, as it is while it is being typed: the error
+    // path freed the aliases of every name read, but the one being read has none yet, and the
+    // list was read past its end (the server died).
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"textDocument/didOpen\", \"params\": "
+                 "{\"textDocument\": {\"uri\": \"file:///tmp/test_unfinished_import.zc\", "
+                 "\"languageId\": \"zenc\", \"version\": 1, \"text\": "
+                 "\"import { Vector as\"}}}");
+    usleep(100000);
+    send_request(
+        "{\"jsonrpc\": \"2.0\", \"id\": 621, \"method\": \"textDocument/documentSymbol\", "
+        "\"params\": {\"textDocument\": {\"uri\": \"file:///tmp/test_unfinished_import.zc\"}}}");
+    char *resp = wait_for_response(621);
+    if (!resp)
+    {
+        fail("The server must still answer after a document with an unfinished import");
+    }
+    free(resp);
+    printf("PASS: test_unfinished_import_keeps_server_alive\n");
+}
+
 static void test_generic_impls_keep_server_alive(void)
 {
     printf("Running test_generic_impls_keep_server_alive...\n");
@@ -4675,6 +4698,7 @@ int main(void)
     test_hover_signature();
     test_unclosed_include_keeps_server_alive();
     test_position_off_the_line_keeps_server_alive();
+    test_unfinished_import_keeps_server_alive();
     test_fstring_interpolation_lookup();
     test_hover_parameters();
     test_method_reference();
