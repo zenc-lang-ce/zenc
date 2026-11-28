@@ -308,6 +308,7 @@ typedef struct ModuleState
     zmap_FileSet file_wildcard_imports;
     zmap_FileSet module_prefixes; ///< Map: module file path → its symbol prefix.
     zmap_FileSet prefix_owners;   ///< Map: symbol prefix → the file path that owns it.
+    zmap_FileSet module_tags;     ///< Map: file path as written → its module_tag.
 } ModuleState;
 
 /* * Initialize all maps in a ModuleState. Call once after zeroing the struct. */
@@ -321,6 +322,7 @@ static inline void module_state_init(ModuleState *ms)
     ms->wildcard_imports = zmap_init(FileSet, zmap_hash_cstr, zmap_cmp_cstr);
     ms->module_prefixes = zmap_init(FileSet, zmap_hash_cstr, zmap_cmp_cstr);
     ms->prefix_owners = zmap_init(FileSet, zmap_hash_cstr, zmap_cmp_cstr);
+    ms->module_tags = zmap_init(FileSet, zmap_hash_cstr, zmap_cmp_cstr);
     ms->file_modules = zmap_init(ModMap, zmap_hash_cstr, zmap_cmp_cstr);
     ms->file_selective_imports = zmap_init(SelMap, zmap_hash_cstr, zmap_cmp_cstr);
     ms->file_wildcard_imports = zmap_init(FileSet, zmap_hash_cstr, zmap_cmp_cstr);
@@ -578,6 +580,11 @@ struct ParserContext
         int written_body_count;
         const char **left_out_bodies; ///< Sorted C names of the bodies it left out.
         int left_out_body_count;
+
+        /// With --split-c (codegen_units.c): the header, the file the emitter started with, and
+        /// the units opened (struct CodegenUnit, codegen.h).
+        FILE *split_header;
+        struct CodegenUnit *split_units;
     } cg;
 
     // Type Validation

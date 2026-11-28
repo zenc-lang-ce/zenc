@@ -350,7 +350,48 @@ static int compile_program(ZenCompiler *compiler)
     }
     int whole_program =
         compiles_c && build_compile_arg_list(&compile_args, outfile, temp_source_buf, compiler);
+
+    // --incremental: the C split into units in a cache beside the output (driver_incremental.c).
+    // The units call each other's functions, so it is not one whole program.
+    int incremental = 0;
+    if (compiler->config.incremental && compiles_c)
+    {
+        const char *obstacle = incremental_obstacle(compiler);
+        if (obstacle)
+        {
+            zwarn("--incremental has no effect with %s", obstacle);
+        }
+        else
+        {
+            if (whole_program)
+            {
+                zwarn("--prune-unused has no effect with --incremental");
+            }
+            incremental = 1;
+            whole_program = 0;
+            char *fresh_dir = xmalloc(strlen(outfile) + 32);
+            sprintf(fresh_dir, "%s.zc-cache/new", outfile); /* safe */
+            z_make_directories(fresh_dir);
+            compiler->config.split_dir = fresh_dir;
+            snprintf(temp_source_buf, sizeof(temp_source_buf), "%s/zc-program.h", fresh_dir);
+        }
+    }
     ctx.cg.emit_reached_only = whole_program;
+
+    // --split-c DIR: the header is the file written; codegen opens the units beside it.
+    const char *split_dir = incremental ? NULL : compiler->config.split_dir;
+    if (split_dir)
+    {
+        if (!compiler->config.mode_transpile || compiler->config.use_cpp ||
+            compiler->config.use_cuda || compiler->config.use_objc || compiler->config.misra_mode ||
+            (backend && !backend->needs_cc))
+        {
+            zerror_at(TOKEN_UNKNOWN, "--split-c works only with `zc transpile` and the C backend");
+            return 1;
+        }
+        z_make_directories(split_dir);
+        snprintf(temp_source_buf, sizeof(temp_source_buf), "%s/zc-program.h", split_dir);
+    }
 
     // Readable too: emit_function_bodies reads back what it has written, at the offsets ftell
     // gave while writing. Binary, so that those offsets are the bytes fread returns: in text
@@ -375,6 +416,10 @@ static int compile_program(ZenCompiler *compiler)
 
     if (compiler->config.mode_transpile)
     {
+        if (split_dir)
+        {
+            return 0;
+        }
         if (z_rename_replace(temp_source_buf, compiler->config.output_file) != 0)
         {
             perror("rename output");
@@ -399,32 +444,43 @@ static int compile_program(ZenCompiler *compiler)
     }
 
     // Compile C
-    if (whole_program)
+    if (incremental)
     {
-        remove_unused_prototypes(&ctx, temp_source_buf);
-        report_pruned_functions(compiler, &ctx);
-    }
-
-    if (compiler->config.verbose)
-    {
-        printf(COLOR_BOLD COLOR_BLUE "     Command" COLOR_RESET);
-        for (size_t k = 0; k < compile_args.count; k++)
+        arg_list_free(&compile_args);
+        if (incremental_build(compiler, &ctx, outfile) != 0)
         {
-            printf(" %s", compile_args.args[k]);
+            return 1;
         }
-        printf("\n");
     }
-
-    int ret = arg_run(&compile_args);
-    arg_list_free(&compile_args);
-
-    if (!compiler->config.emit_c)
+    else
     {
-        remove(temp_source_buf);
-    }
-    if (ret != 0)
-    {
-        return 1;
+        if (whole_program)
+        {
+            remove_unused_prototypes(&ctx, temp_source_buf);
+            report_pruned_functions(compiler, &ctx);
+        }
+
+        if (compiler->config.verbose)
+        {
+            printf(COLOR_BOLD COLOR_BLUE "     Command" COLOR_RESET);
+            for (size_t k = 0; k < compile_args.count; k++)
+            {
+                printf(" %s", compile_args.args[k]);
+            }
+            printf("\n");
+        }
+
+        int ret = arg_run(&compile_args);
+        arg_list_free(&compile_args);
+
+        if (!compiler->config.emit_c)
+        {
+            remove(temp_source_buf);
+        }
+        if (ret != 0)
+        {
+            return 1;
+        }
     }
 
     // Run if needed

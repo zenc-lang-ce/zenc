@@ -1194,7 +1194,8 @@ static const char *path_below(const char *path, const char *dir, size_t dir_len)
     return is_path_sep(path[dir_len]) ? path + dir_len + 1 : NULL;
 }
 
-char *module_tag(ParserContext *ctx, const char *path)
+// module_tag without its cache.
+static char *compute_module_tag(ParserContext *ctx, const char *path)
 {
     char *absolute = path ? realpath(path, NULL) : NULL;
     char *real = xstrdup(absolute ? absolute : (path ? path : "?"));
@@ -1277,6 +1278,20 @@ char *module_tag(ParserContext *ctx, const char *path)
         }
     }
     *out = '\0';
+    return tag;
+}
+
+char *module_tag(ParserContext *ctx, const char *path)
+{
+    // Asked for each declaration codegen writes: realpath once per file.
+    const char *key = path ? path : "";
+    const char **known = zmap_get(&ctx->imports.module_tags, key);
+    if (known)
+    {
+        return (char *)*known;
+    }
+    char *tag = compute_module_tag(ctx, path);
+    zmap_put(&ctx->imports.module_tags, xstrdup(key), tag);
     return tag;
 }
 

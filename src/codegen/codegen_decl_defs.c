@@ -203,14 +203,14 @@ void emit_enum_protos(ParserContext *ctx, ASTNode *node)
                         Type *pt = v->variant.payload;
                         if (pt->kind == TYPE_TUPLE)
                         {
-                            EMIT(ctx, "%s %s(", final_name,
+                            EMIT(ctx, "%s%s %s(", header_definition_prefix(ctx), final_name,
                                  mangle_variant_symbol(final_name, v->variant.name));
                             emit_variant_constructor_params(ctx, pt);
                             EMIT(ctx, ");\n");
                         }
                         else
                         {
-                            EMIT(ctx, "%s %s(", final_name,
+                            EMIT(ctx, "%s%s %s(", header_definition_prefix(ctx), final_name,
                                  mangle_variant_symbol(final_name, v->variant.name));
                             emit_c_decl(ctx, v->variant.payload, "v");
                             EMIT(ctx, ");\n");
@@ -218,7 +218,7 @@ void emit_enum_protos(ParserContext *ctx, ASTNode *node)
                     }
                     else
                     {
-                        EMIT(ctx, "%s %s();\n", final_name,
+                        EMIT(ctx, "%s%s %s();\n", header_definition_prefix(ctx), final_name,
                              mangle_variant_symbol(final_name, v->variant.name));
                     }
                     v = v->next;
@@ -426,6 +426,11 @@ void emit_lambda_defs(ParserContext *ctx)
     {
         ASTNode *node = cur->node;
         char *name = lambda_c_name(ctx, node);
+        // Split, it goes with the code that holds it: only that code names it.
+        ASTNode *owner = node->lambda.owner;
+        cg_use_unit(ctx, !owner                         ? program_unit(ctx)
+                         : owner->kind == NODE_FUNCTION ? declaration_unit(ctx, owner)
+                                                        : module_unit(ctx, owner->token.file));
         int saved_defer = ctx->cg.defer_count;
         ctx->cg.defer_count = 0;
 
@@ -559,4 +564,5 @@ void emit_lambda_defs(ParserContext *ctx)
         ctx->cg.defer_count = saved_defer;
         cur = cur->next;
     }
+    cg_use_header(ctx);
 }

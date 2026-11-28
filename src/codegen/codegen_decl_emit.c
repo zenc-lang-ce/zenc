@@ -13,6 +13,163 @@
 #include "../platform/misra.h"
 #include "codegen_internal.h"
 
+// Writes the global `let` or `def` `node`: its definition, or, with `as_extern`, the `extern`
+// declaration the header of a split C gives the other units.
+static void emit_global(ParserContext *ctx, ASTNode *node, int as_extern)
+{
+    if (node->cfg_condition)
+    {
+        EMIT(ctx, "#if %s\n", node->cfg_condition);
+    }
+    // `static` replaces ZC_GLOBAL, which is already `static` with ZC_STATIC_PLUGIN.
+    if (as_extern)
+    {
+        EMIT(ctx, "extern ");
+    }
+    else if (node->var_decl.is_static && !cg_is_split(ctx))
+    {
+        EMIT(ctx, "static ");
+    }
+    else
+    {
+        EMIT(ctx, "ZC_GLOBAL ");
+    }
+    if (node->var_decl.is_thread_local)
+    {
+        EMIT(ctx, "_Thread_local ");
+    }
+    char *declared = node_c_type(ctx, node);
+    if (node->kind == NODE_CONST)
+    {
+        // A `def` is const. The type it is written with may say so already: a value that
+        // names another `def` (`LATE * 2`) has that `def`'s const type, and C++ rejects
+        // `const const`. A pointer's const is its target's, not the `def`'s.
+        Type *written = declared                   ? node->type_info
+                        : node->var_decl.init_expr ? node->var_decl.init_expr->type_info
+                                                   : NULL;
+        int already_const = written && written->is_const && written->kind != TYPE_POINTER;
+        EMIT(ctx, "__attribute__((unused)) %s", already_const ? "" : "const ");
+    }
+    if (declared)
+    {
+        emit_var_decl_type(ctx, node->type_info, node->var_decl.name);
+    }
+    else
+    {
+        char *inferred = NULL;
+        if (node->var_decl.init_expr)
+        {
+            inferred = node_c_type(ctx, node->var_decl.init_expr);
+        }
+
+        if (inferred)
+        {
+            emit_var_decl_type(ctx, node->var_decl.init_expr->type_info, node->var_decl.name);
+        }
+        else if (as_extern && node->var_decl.init_expr)
+        {
+            // An `extern` cannot be `__auto_type`: the type of its value, without its value.
+            EMIT(ctx, "__typeof__((");
+            codegen_expression(ctx, node->var_decl.init_expr);
+            EMIT(ctx, ")) %s", c_name(ctx, node->var_decl.name));
+        }
+        else
+        {
+            emit_auto_declaration(ctx, node->var_decl.init_expr, c_name(ctx, node->var_decl.name));
+        }
+        if (inferred)
+        {
+            zfree(inferred);
+        }
+    }
+    // A `def` of an integer type is its value: the C does not depend on the order of the
+    // constants it names (`def M = N * 2;` before `def N = 4;`).
+    ZenSymbol *constant =
+        node->kind == NODE_CONST ? find_symbol_entry(ctx, node->var_decl.name) : NULL;
+    // The type the C declares it with: the written one, or its value's.
+    Type *c_type = declared                   ? node->type_info
+                   : node->var_decl.init_expr ? node->var_decl.init_expr->type_info
+                                              : NULL;
+    if (as_extern)
+    {
+        // The header declares it; its module's unit gives the value.
+    }
+    else if (constant && constant->is_def && constant->is_const_value && c_type &&
+             is_integer_type(c_type) && !is_boolean_type(c_type))
+    {
+        long long value = constant->const_int_val;
+        if (value < 0 && is_unsigned_type(c_type))
+        {
+            EMIT(ctx, " = %lluULL", (unsigned long long)value); // Above LLONG_MAX.
+        }
+        else if (value == LLONG_MIN)
+        {
+            EMIT(ctx, " = (-9223372036854775807LL - 1)"); // No literal is LLONG_MIN.
+        }
+        else
+        {
+            EMIT(ctx, " = %lld", value);
+        }
+    }
+    else if (node->var_decl.init_expr)
+    {
+        EMIT(ctx, " = ");
+        char *tname =
+            declared
+                ? declared
+                : (node->var_decl.init_expr ? node_c_type(ctx, node->var_decl.init_expr) : NULL);
+        Type *init_type = declared ? node->type_info : node->var_decl.init_expr->type_info;
+        if (ctx->config->use_cpp && tname && init_type &&
+            (get_inner_type(init_type)->kind == TYPE_POINTER || is_enum_type(ctx, init_type)))
+        {
+            EMIT(ctx, "(%s)(", tname);
+            codegen_expression(ctx, node->var_decl.init_expr);
+            EMIT(ctx, ")");
+        }
+        else
+        {
+            codegen_expression(ctx, node->var_decl.init_expr);
+        }
+        if (tname)
+        {
+            zfree(tname);
+        }
+    }
+    else
+    {
+        // A global without a value is zeroed explicitly. Without an initializer it is a
+        // tentative definition, which some C compilers emit as a common symbol, with an
+        // alignment the linker derives from its size (Apple's clang and ld).
+        const char *zero = zero_initializer(ctx, node->type_info);
+        EMIT(ctx, " = %s", zero ? zero : (ctx->config->use_cpp ? "{}" : "{0}"));
+    }
+    EMIT(ctx, ";\n");
+    // A global with Drop has a drop flag: assigning to it drops the old value.
+    if (node->kind == NODE_VAR_DECL)
+    {
+        Type *t = node->type_info            ? node->type_info
+                  : node->var_decl.init_expr ? node->var_decl.init_expr->type_info
+                                             : NULL;
+        ASTNode *def = named_type_def(ctx, t);
+        if (def && def->type_info && def->type_info->traits.has_drop)
+        {
+            if (as_extern)
+            {
+                EMIT(ctx, "extern int __z_drop_flag_%s;\n", node->var_decl.name);
+            }
+            else
+            {
+                EMIT(ctx, "int __z_drop_flag_%s = %d;\n", node->var_decl.name,
+                     node->var_decl.init_expr ? 1 : 0);
+            }
+        }
+    }
+    if (node->cfg_condition)
+    {
+        EMIT(ctx, "#endif\n");
+    }
+}
+
 static void emit_globals_internal(ParserContext *ctx, ASTNode *node, VisitedModules **visited,
                                   int depth)
 {
@@ -34,138 +191,15 @@ static void emit_globals_internal(ParserContext *ctx, ASTNode *node, VisitedModu
         }
         if (node->kind == NODE_VAR_DECL || node->kind == NODE_CONST)
         {
-            if (node->cfg_condition)
+            // Split, the definition goes to its module's unit and the header declares it. A
+            // `static` one too: the instances of its module's generics are in other units.
+            if (cg_is_split(ctx))
             {
-                EMIT(ctx, "#if %s\n", node->cfg_condition);
+                emit_global(ctx, node, 1);
+                cg_use_unit(ctx, module_unit(ctx, node->token.file));
             }
-            // `static` replaces ZC_GLOBAL, which is already `static` with ZC_STATIC_PLUGIN.
-            if (node->var_decl.is_static)
-            {
-                EMIT(ctx, "static ");
-            }
-            else
-            {
-                EMIT(ctx, "ZC_GLOBAL ");
-            }
-            if (node->var_decl.is_thread_local)
-            {
-                EMIT(ctx, "_Thread_local ");
-            }
-            char *declared = node_c_type(ctx, node);
-            if (node->kind == NODE_CONST)
-            {
-                // A `def` is const. The type it is written with may say so already: a value that
-                // names another `def` (`LATE * 2`) has that `def`'s const type, and C++ rejects
-                // `const const`. A pointer's const is its target's, not the `def`'s.
-                Type *written = declared                   ? node->type_info
-                                : node->var_decl.init_expr ? node->var_decl.init_expr->type_info
-                                                           : NULL;
-                int already_const = written && written->is_const && written->kind != TYPE_POINTER;
-                EMIT(ctx, "__attribute__((unused)) %s", already_const ? "" : "const ");
-            }
-            if (declared)
-            {
-                emit_var_decl_type(ctx, node->type_info, node->var_decl.name);
-            }
-            else
-            {
-                char *inferred = NULL;
-                if (node->var_decl.init_expr)
-                {
-                    inferred = node_c_type(ctx, node->var_decl.init_expr);
-                }
-
-                if (inferred)
-                {
-                    emit_var_decl_type(ctx, node->var_decl.init_expr->type_info,
-                                       node->var_decl.name);
-                }
-                else
-                {
-                    emit_auto_declaration(ctx, node->var_decl.init_expr,
-                                          c_name(ctx, node->var_decl.name));
-                }
-                if (inferred)
-                {
-                    zfree(inferred);
-                }
-            }
-            // A `def` of an integer type is its value: the C does not depend on the order of the
-            // constants it names (`def M = N * 2;` before `def N = 4;`).
-            ZenSymbol *constant =
-                node->kind == NODE_CONST ? find_symbol_entry(ctx, node->var_decl.name) : NULL;
-            // The type the C declares it with: the written one, or its value's.
-            Type *c_type = declared                   ? node->type_info
-                           : node->var_decl.init_expr ? node->var_decl.init_expr->type_info
-                                                      : NULL;
-            if (constant && constant->is_def && constant->is_const_value && c_type &&
-                is_integer_type(c_type) && !is_boolean_type(c_type))
-            {
-                long long value = constant->const_int_val;
-                if (value < 0 && is_unsigned_type(c_type))
-                {
-                    EMIT(ctx, " = %lluULL", (unsigned long long)value); // Above LLONG_MAX.
-                }
-                else if (value == LLONG_MIN)
-                {
-                    EMIT(ctx, " = (-9223372036854775807LL - 1)"); // No literal is LLONG_MIN.
-                }
-                else
-                {
-                    EMIT(ctx, " = %lld", value);
-                }
-            }
-            else if (node->var_decl.init_expr)
-            {
-                EMIT(ctx, " = ");
-                char *tname = declared ? declared
-                                       : (node->var_decl.init_expr
-                                              ? node_c_type(ctx, node->var_decl.init_expr)
-                                              : NULL);
-                Type *init_type = declared ? node->type_info : node->var_decl.init_expr->type_info;
-                if (ctx->config->use_cpp && tname && init_type &&
-                    (get_inner_type(init_type)->kind == TYPE_POINTER ||
-                     is_enum_type(ctx, init_type)))
-                {
-                    EMIT(ctx, "(%s)(", tname);
-                    codegen_expression(ctx, node->var_decl.init_expr);
-                    EMIT(ctx, ")");
-                }
-                else
-                {
-                    codegen_expression(ctx, node->var_decl.init_expr);
-                }
-                if (tname)
-                {
-                    zfree(tname);
-                }
-            }
-            else
-            {
-                // A global without a value is zeroed explicitly. Without an initializer it is a
-                // tentative definition, which some C compilers emit as a common symbol, with an
-                // alignment the linker derives from its size (Apple's clang and ld).
-                const char *zero = zero_initializer(ctx, node->type_info);
-                EMIT(ctx, " = %s", zero ? zero : (ctx->config->use_cpp ? "{}" : "{0}"));
-            }
-            EMIT(ctx, ";\n");
-            // A global with Drop has a drop flag: assigning to it drops the old value.
-            if (node->kind == NODE_VAR_DECL)
-            {
-                Type *t = node->type_info            ? node->type_info
-                          : node->var_decl.init_expr ? node->var_decl.init_expr->type_info
-                                                     : NULL;
-                ASTNode *def = named_type_def(ctx, t);
-                if (def && def->type_info && def->type_info->traits.has_drop)
-                {
-                    EMIT(ctx, "int __z_drop_flag_%s = %d;\n", node->var_decl.name,
-                         node->var_decl.init_expr ? 1 : 0);
-                }
-            }
-            if (node->cfg_condition)
-            {
-                EMIT(ctx, "#endif\n");
-            }
+            emit_global(ctx, node, 0);
+            cg_use_header(ctx);
         }
         node = node->next;
     }
@@ -454,6 +488,12 @@ void emit_impl_vtables(ParserContext *ctx)
                 continue;
             }
 
+            // Split, its impl's unit defines it and the header declares it.
+            if (cg_is_split(ctx))
+            {
+                EMIT(ctx, "extern %s_VTable %s;\n", trait, mangle_vtable_symbol(strct, trait));
+                cg_use_unit(ctx, declaration_unit(ctx, node));
+            }
             EMIT(ctx, "%s_VTable %s = {", trait, mangle_vtable_symbol(strct, trait));
 
             ASTNode *m = node->impl_trait.methods;
@@ -469,6 +509,7 @@ void emit_impl_vtables(ParserContext *ctx)
                 m = m->next;
             }
             EMIT(ctx, "};\n");
+            cg_use_header(ctx);
         }
         ref = ref->next;
     }
@@ -479,6 +520,7 @@ int emit_tests_and_runner(ParserContext *ctx, ASTNode *node)
 {
     ASTNode *cur = node;
     int test_count = 0;
+    cg_use_unit(ctx, program_unit(ctx));
     while (cur)
     {
         if (cur->kind == NODE_TEST)
@@ -539,6 +581,7 @@ int emit_tests_and_runner(ParserContext *ctx, ASTNode *node)
         emitter_dedent(&ctx->cg.emitter);
         EMIT(ctx, "}\n\n");
     }
+    cg_use_header(ctx);
     return test_count;
 }
 

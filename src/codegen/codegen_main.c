@@ -405,6 +405,12 @@ static void emit_raw_statements_internal(ParserContext *ctx, ASTNode *node,
             {
                 if (!is_content_emitted(*emitted_raw, node->raw_stmt.content))
                 {
+                    // Split, a block that is not only directives may define functions and
+                    // variables: its module's unit.
+                    if (!preproc_only)
+                    {
+                        cg_use_unit(ctx, module_unit(ctx, node->token.file));
+                    }
                     EMIT(ctx, "%s\n", node->raw_stmt.content);
                     mark_content_emitted(emitted_raw, node->raw_stmt.content);
                 }
@@ -452,12 +458,25 @@ static void emit_auto_drop_glues(ParserContext *ctx, ASTNode *structs)
     {
         if (struct_has_drop_glue(ctx, s))
         {
+            const char *sname = type_node_name(s);
+            // Split, its type's unit defines it and the header declares it (_z_drop names it).
+            if (cg_is_split(ctx))
+            {
+                if (s->cfg_condition)
+                {
+                    EMIT(ctx, "#if %s\n", s->cfg_condition);
+                }
+                EMIT(ctx, "void %s__Drop__glue(%s *self);\n", sname, struct_c_type(s));
+                if (s->cfg_condition)
+                {
+                    EMIT(ctx, "#endif\n");
+                }
+                cg_use_unit(ctx, declaration_unit(ctx, s));
+            }
             if (s->cfg_condition)
             {
                 EMIT(ctx, "#if %s\n", s->cfg_condition);
             }
-
-            const char *sname = type_node_name(s);
             EMIT(ctx, "// Auto-Generated RAII Glue for %s\n", sname);
             EMIT(ctx, "void %s__Drop__glue(%s *self) {\n", sname, struct_c_type(s));
 
@@ -517,6 +536,7 @@ static void emit_auto_drop_glues(ParserContext *ctx, ASTNode *structs)
                 EMIT(ctx, "#endif\n");
             }
             EMIT(ctx, "\n");
+            cg_use_header(ctx);
         }
         s = s->next;
     }
@@ -648,6 +668,7 @@ void codegen_c_program(ParserContext *ctx, ASTNode *node)
         ctx->cg.current_func_ret_type_info = NULL;
         ctx->cg.current_lambda = NULL;
         VisitedModules *visited = NULL;
+        cg_begin_split(ctx);
 
         if (!ctx->cg.skip_preamble)
         {
@@ -856,6 +877,7 @@ void codegen_c_program(ParserContext *ctx, ASTNode *node)
         // Second pass: emit non-preprocessor raw statements after struct defs
         VisitedModules *raw_visited_2 = NULL;
         emit_raw_statements_internal(ctx, kids, &raw_visited_2, 0, 0, &emitted_raw);
+        cg_use_header(ctx);
 
         // Emit type aliases was here (moved up)
 
@@ -1004,6 +1026,11 @@ void codegen_c_program(ParserContext *ctx, ASTNode *node)
             chk = chk->next;
         }
 
+        cg_use_unit(ctx, program_unit(ctx));
+        if (cg_is_split(ctx))
+        {
+            EMIT(ctx, "\nint _zc_test_failures = 0;\nint _zc_in_test = 0;\n");
+        }
         if (!has_user_main && test_count > 0)
         {
             EMIT(ctx, "\nint main() { return _z_run_tests(); }\n");
@@ -1013,6 +1040,8 @@ void codegen_c_program(ParserContext *ctx, ASTNode *node)
         {
             EMIT(ctx, "\n#ifdef __cplusplus\n}\n#endif\n");
         }
+
+        cg_end_split(ctx);
 
         // Clean up emitted content tracking list
         free_emitted_list(emitted_raw);

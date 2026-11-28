@@ -117,6 +117,8 @@ void print_usage(void)
     print_help_item(COLOR_CYAN "--cpp, --cuda" COLOR_RESET, "C++ or CUDA compatibility modes");
     print_help_item(COLOR_CYAN "--prune-unused" COLOR_RESET,
                     "Leave out of the C the functions nothing calls");
+    print_help_item(COLOR_CYAN "--incremental" COLOR_RESET,
+                    "Compile again only the modules whose C changed");
     print_help_item(COLOR_CYAN "-S, -E, -shared" COLOR_RESET,
                     "To the C compiler: assembly / preprocess only / shared library");
 
@@ -136,6 +138,9 @@ void print_command_help(const char *command)
         print_help_item("--release", "Release mode (equivalent to -O3 -g0)");
         print_help_item("-shared", "Build a shared library (.so, .dll)");
         print_help_item("--prune-unused", "Leave out the functions nothing calls (-v lists them)");
+        print_help_item("--incremental",
+                        "Split the C by module in <output>.zc-cache and compile again only what "
+                        "changed");
         print_help_item("-v, --verbose", "Show all granular compilation phases");
         print_help_item("-q, --quiet", "Suppress non-essential status messages");
     }
@@ -228,8 +233,8 @@ static const char *whole_program_obstacle(const ArgList *list, const char *temp_
     return NULL;
 }
 
-int build_compile_arg_list(ArgList *list, const char *outfile, const char *temp_source_file,
-                           ZenCompiler *compiler)
+// The C compiler and the flags it takes for any input, compiled or linked.
+static void add_compiler_and_flags(ArgList *list, ZenCompiler *compiler)
 {
     CompilerConfig *cfg = &compiler->config;
 
@@ -286,13 +291,23 @@ int build_compile_arg_list(ArgList *list, const char *outfile, const char *temp_
         arg_list_add(list, "objective-c");
         arg_list_add(list, "-std=gnu11");
     }
+}
+
+// `-o outfile`, the inputs (`sources`, then the program's C files) and what the linker takes.
+static void add_inputs_and_libraries(ArgList *list, const char *outfile, const char *const *sources,
+                                     size_t source_count, ZenCompiler *compiler)
+{
+    CompilerConfig *cfg = &compiler->config;
 
     // Output file
     arg_list_add(list, "-o");
     arg_list_add(list, outfile);
 
     // Input files
-    arg_list_add(list, temp_source_file);
+    for (size_t i = 0; i < source_count; i++)
+    {
+        arg_list_add(list, sources[i]);
+    }
     for (size_t i = 0; i < cfg->c_files.length; i++)
     {
         const char *file = cfg->c_files.data[i];
@@ -322,6 +337,12 @@ int build_compile_arg_list(ArgList *list, const char *outfile, const char *temp_
     {
         arg_list_add(list, "-lws2_32");
     }
+}
+
+// The include paths the generated C needs.
+static void add_include_paths(ArgList *list, ZenCompiler *compiler)
+{
+    CompilerConfig *cfg = &compiler->config;
 
     // Include paths
     if (cfg->root_path && cfg->root_path[0])
@@ -437,6 +458,15 @@ int build_compile_arg_list(ArgList *list, const char *outfile, const char *temp_
             arg_list_add(list, abs_input_dir);
         }
     }
+}
+
+int build_compile_arg_list(ArgList *list, const char *outfile, const char *temp_source_file,
+                           ZenCompiler *compiler)
+{
+    CompilerConfig *cfg = &compiler->config;
+    add_compiler_and_flags(list, compiler);
+    add_inputs_and_libraries(list, outfile, &temp_source_file, 1, compiler);
+    add_include_paths(list, compiler);
 
     if (!cfg->prune_unused)
     {
@@ -450,6 +480,25 @@ int build_compile_arg_list(ArgList *list, const char *outfile, const char *temp_
     }
     arg_list_add(list, "-DZC_WHOLE_PROGRAM");
     return 1;
+}
+
+void build_unit_compile_arg_list(ArgList *list, const char *object, const char *unit,
+                                 ZenCompiler *compiler)
+{
+    add_compiler_and_flags(list, compiler);
+    arg_list_add(list, "-c");
+    arg_list_add(list, "-o");
+    arg_list_add(list, object);
+    arg_list_add(list, unit);
+    add_include_paths(list, compiler);
+}
+
+void build_link_arg_list(ArgList *list, const char *outfile, const char *const *objects,
+                         size_t object_count, ZenCompiler *compiler)
+{
+    add_compiler_and_flags(list, compiler);
+    add_inputs_and_libraries(list, outfile, objects, object_count, compiler);
+    add_include_paths(list, compiler); // for the program's own C files
 }
 
 void arg_list_init(ArgList *list)

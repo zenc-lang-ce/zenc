@@ -234,6 +234,46 @@ void emit_trait_defs(ParserContext *ctx, ASTNode *node, VisitedModules **visited
 void emit_trait_wrappers(ParserContext *ctx, ASTNode *node, VisitedModules **visited);
 void emit_enum_protos(ParserContext *ctx, ASTNode *node);
 void emit_globals(ParserContext *ctx, ASTNode *node, VisitedModules **visited);
+// The C split into units (--split-c; codegen_units.c). Without it, these do nothing and the
+// unit names are not used.
+/** @brief A unit of a split C, `<split dir>/<name>.c`; ctx->cg.split_units lists them. */
+typedef struct CodegenUnit
+{
+    char *name;
+    FILE *file; ///< NULL once codegen has finished (cg_end_split).
+    struct CodegenUnit *next;
+} CodegenUnit;
+
+/** @brief Whether the C is split into units (--split-c). */
+int cg_is_split(ParserContext *ctx);
+/**
+ * @brief Before a function defined in the header so every unit has it (an enum's constructors,
+ *        a trait's dispatch, an @inline function): `static inline ` when the C is split.
+ */
+const char *header_definition_prefix(ParserContext *ctx);
+/** @brief At the start of the program: the file the emitter writes to is the header. */
+void cg_begin_split(ParserContext *ctx);
+/** @brief What is written from now on goes to the header. */
+void cg_use_header(ParserContext *ctx);
+/** @brief What is written from now on goes to the unit `unit` (`<split dir>/<unit>.c`). */
+void cg_use_unit(ParserContext *ctx, const char *unit);
+/**
+ * @brief At the end of the program: closes the units (ctx->cg.split_units keeps their names) and
+ *        writes to the header again.
+ */
+void cg_end_split(ParserContext *ctx);
+/** @brief The unit of the module in `file`: its module_tag. */
+const char *module_unit(ParserContext *ctx, const char *file);
+/** @brief The unit of the file the program starts in. */
+const char *program_unit(ParserContext *ctx);
+/** @brief The unit of the generic instance named `instance_c_name` (one of a few, by its name). */
+const char *instance_unit(const char *instance_c_name);
+/**
+ * @brief The unit a function, impl, struct or enum goes to: its instance's, if it is one, or its
+ *        module's.
+ */
+const char *declaration_unit(ParserContext *ctx, ASTNode *node);
+
 /**
  * @brief Gives every lambda its owner and its number (lambda_c_name), and every test of `nodes`
  *        its number in its file (test_c_name), before any of them is written. The owner of a lambda

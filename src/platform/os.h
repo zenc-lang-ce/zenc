@@ -247,6 +247,17 @@ int z_path_has_extension(const char *path, const char *ext);
  */
 int z_run_command(char *const argv[]);
 
+/** @brief The number of processors online (at least 1). */
+int z_cpu_count(void);
+
+/**
+ * @brief Runs the `count` commands `argvs` (each NULL-terminated, no shell), up to `jobs` at a
+ *        time (one after another on Windows), and waits for all of them.
+ * @param failed Set, for each command, to 1 when it did not exit with 0 (may be NULL).
+ * @return 0 when every command exited with 0; otherwise 1.
+ */
+int z_run_commands(char *const *const argvs[], int count, int jobs, int *failed);
+
 /**
  * @brief Run a command securely and capture its stdout.
  * @param argv NULL-terminated array of arguments.

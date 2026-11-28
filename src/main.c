@@ -391,6 +391,19 @@ int main(int argc, char **argv)
         {
             cfg->prune_unused = 1;
         }
+        else if (strcmp(arg, "--incremental") == 0)
+        {
+            cfg->incremental = 1;
+        }
+        else if (strcmp(arg, "--split-c") == 0)
+        {
+            if (i + 1 >= argc)
+            {
+                report_missing_option_value(arg, "directory");
+                return 1;
+            }
+            cfg->split_dir = argv[++i];
+        }
         else if (strcmp(arg, "--cpp") == 0)
         {
             if (z_is_windows())
