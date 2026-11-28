@@ -258,7 +258,8 @@ impl String {
     
     /// Returns a new String of `len` bytes starting at `start`.
     fn substring(self, start: usize, len: usize) -> String {
-        if (start + len > self.length()) {
+        // `start + len` could wrap around past the length: compare with what is left.
+        if (start > self.length() || len > self.length() - start) {
             panic("substring out of bounds");
         }
         let v = Vec<char>::with_capacity(len + 1);
