@@ -569,6 +569,10 @@ impl String {
 
     /// Inserts a rune at byte index `idx`.
     fn insert_rune(self, idx: usize, r: rune) {
+        // A zeroed String (`String {}`) has no terminator yet: the bytes go before the one it gets.
+        if (self.vec.len == 0) {
+            self.vec.push(0);
+        }
         let i: usize = 0;
         let count: usize = 0;
         let len = self.length();
