@@ -1,0 +1,41 @@
+   Compiling tests/compiler/diagnostics_output/lambda_passed_to_itself.zc...
+warning: Unused parameter 'x' in lambda
+  --> tests/compiler/diagnostics_output/lambda_passed_to_itself.zc:6:13
+   |
+6  |     let f = x => 0;
+   |             ^ here
+   |
+   = note: Consider prefixing with '_' if intentionally unused
+warning: Lambda parameter 'x' has no type
+  --> tests/compiler/diagnostics_output/lambda_passed_to_itself.zc:6:13
+   |
+6  |     let f = x => 0;
+   |             ^ here
+   |
+   = note: Write the type of each parameter, as in '(x: int) => x * 2', or give the lambda a function type, as in 'let f: fn(int) -> int = ...'
+   = note: this will be an error from 0.6
+error: Use of moved value 'f'
+  --> tests/compiler/diagnostics_output/lambda_passed_to_itself.zc:8:19
+   |
+8  |     let _s: int = f;
+   |                   ^ here
+   |
+note: 'f' was moved here
+  --> tests/compiler/diagnostics_output/lambda_passed_to_itself.zc:7:16
+   |
+7  |     let _r = f(f);
+   |                ^ here
+   |
+   = help: This type owns resources and cannot be implicitly copied
+   = help: Consider using a reference ('&') to borrow the value instead
+error: Type mismatch: expected 'i32', but found 'fn(unknown) -> i32'
+  --> tests/compiler/diagnostics_output/lambda_passed_to_itself.zc:8:9
+   |
+8  |     let _s: int = f;
+   |         ^ here
+   |
+   = help: Check if you need an explicit cast
+   = help: Ensure the types match exactly (no implicit conversions for strict types)
+     error: semantic analysis found 2 errors
+       Check failed with 2 errors
+[exit 1]

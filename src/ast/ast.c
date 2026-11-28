@@ -468,6 +468,26 @@ int type_is_generic_param(Type *t, const char *param)
            strcmp(t->name, param) == 0;
 }
 
+int type_refers_to(Type *t, Type *part)
+{
+    if (!t)
+    {
+        return 0;
+    }
+    if (t == part || type_refers_to(t->inner, part))
+    {
+        return 1;
+    }
+    for (int i = 0; t->args && i < t->count; i++)
+    {
+        if (type_refers_to(t->args[i], part))
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int type_names_param(Type *t, const char *param)
 {
     if (!t)

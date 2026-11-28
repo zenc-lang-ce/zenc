@@ -321,6 +321,18 @@ static void check_format_string(TypeChecker *tc, ASTNode *call)
     }
 }
 
+// Backward inference: the unknown type `unknown` (a lambda's parameter without a type) becomes
+// `known`, in place, for every node that shares it. Not when `known` holds `unknown` itself (a
+// lambda passed to itself, `f(f)`): the type would contain itself, and every walk of it (its
+// spelling in a message) would never end; it stays unknown.
+static void infer_unknown(Type *unknown, Type *known)
+{
+    if (!type_refers_to(known, unknown))
+    {
+        *unknown = *known;
+    }
+}
+
 void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
 {
     int prev_callee = tc->is_callee;
@@ -625,7 +637,7 @@ void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
             if (e_resolved->kind == TYPE_UNKNOWN && a_resolved->kind != TYPE_UNKNOWN)
             {
                 // Backward type inference: we passed an actual type to a lambda taking unknown
-                *e_resolved = *a_resolved;
+                infer_unknown(e_resolved, a_resolved);
             }
             else if (e_resolved->kind == TYPE_FUNCTION && a_resolved->kind == TYPE_FUNCTION)
             {
@@ -635,13 +647,13 @@ void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
                         a_resolved->args[j]->kind == TYPE_UNKNOWN && e_resolved->args &&
                         e_resolved->args[j] && e_resolved->args[j]->kind != TYPE_UNKNOWN)
                     {
-                        *a_resolved->args[j] = *e_resolved->args[j];
+                        infer_unknown(a_resolved->args[j], e_resolved->args[j]);
                     }
                 }
                 if (a_resolved->inner && a_resolved->inner->kind == TYPE_UNKNOWN &&
                     e_resolved->inner)
                 {
-                    *a_resolved->inner = *e_resolved->inner;
+                    infer_unknown(a_resolved->inner, e_resolved->inner);
                 }
             }
 
