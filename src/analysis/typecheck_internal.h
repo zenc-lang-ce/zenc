@@ -11,6 +11,7 @@
 #include "typecheck.h"
 #include "move_check.h"
 #include "platform/misra.h"
+#include "const_fold.h"
 
 // Symbol set for side-effect collision detection
 typedef struct
@@ -19,7 +20,6 @@ typedef struct
     int count;
 } SymbolSet;
 
-int eval_const_int_expr(ASTNode *node, ParserContext *ctx, long long *out_val);
 int is_expression_invariant(TypeChecker *tc, ASTNode *node, int *val);
 
 // Main dispatch + program-level (defined in typecheck.c)

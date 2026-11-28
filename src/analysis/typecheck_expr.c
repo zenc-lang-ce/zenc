@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "typecheck_internal.h"
 #include "../utils/utils.h"
-#include "const_fold.h"
 
 int check_match_binding_move(TypeChecker *tc, ASTNode *rvalue)
 {
