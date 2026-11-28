@@ -1,0 +1,10 @@
+   Compiling tests/compiler/diagnostics_output/comptime_nested_step_limit.zc...
+error: comptime: step limit exceeded (possible infinite loop)
+  --> tests/compiler/diagnostics_output/comptime_nested_step_limit.zc:1:48
+   |
+1  | comptime { let n = 0; for i in 0..120000 { n = n + 1; } yield("comptime { let n = 0; for i in 0..120000 { n = n + 1; } }"); }
+   |                                                ^ here
+   |
+     error: semantic analysis found 1 error
+       Check failed with 1 errors
+[exit 1]

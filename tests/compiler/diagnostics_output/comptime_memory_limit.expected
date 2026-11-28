@@ -1,0 +1,10 @@
+   Compiling tests/compiler/diagnostics_output/comptime_memory_limit.zc...
+error: comptime: memory limit exceeded (64 MiB)
+  --> tests/compiler/diagnostics_output/comptime_memory_limit.zc:5:9
+   |
+5  |     let _a: i64[50000000];
+   |         ^ here
+   |
+     error: semantic analysis found 1 error
+       Check failed with 1 errors
+[exit 1]
