@@ -1024,13 +1024,13 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
             }
         }
 
-        // A bare `helper` names the function imported so, or the own one of a module parsed
-        // with a prefix.
-        char *own_function = (!variant.member && !owner) ? module_function_name(ctx, acc) : NULL;
-        if (own_function)
+        // A bare `helper` or `count` names the function or the global imported so, or the own
+        // one of a module parsed with a prefix.
+        char *own_value = (!variant.member && !owner) ? module_value_name(ctx, acc) : NULL;
+        if (own_value)
         {
             zfree(acc);
-            acc = own_function;
+            acc = own_value;
         }
 
         FuncSig *sig = find_func(ctx, acc);

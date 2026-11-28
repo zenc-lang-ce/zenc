@@ -1767,6 +1767,15 @@ char *function_c_name(ASTNode *fn)
     return mangle_generic_name(base, args, fn->func.instance_arg_count);
 }
 
+char *variable_c_name(ASTNode *decl)
+{
+    if (!decl || !decl->var_decl.name || !decl->var_decl.is_module_prefixed)
+    {
+        return decl ? decl->var_decl.name : NULL;
+    }
+    return mangle_module_symbol(decl->var_decl.module_prefix, decl->var_decl.name);
+}
+
 char *method_c_name(ASTNode *fn)
 {
     if (!fn || !fn->func.is_method || !fn->func.impl_target)

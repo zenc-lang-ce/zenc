@@ -15,6 +15,7 @@ source declarations map to distinct symbols).
 |:---|:---|:---|
 | Global function | `Name` | `fib` |
 | Module-qualified function | `Module__Name` | `math__sqrt` |
+| Module-qualified global or `def` | `Module__Name` | `geo__count` |
 | Struct method | `Struct__Method` | `String__free` |
 | Trait method | `Struct__Trait__Method` | `Vec__Drop__drop` |
 | Generic instance | `Base__TypeArgs` | `Vec__int32_t` |

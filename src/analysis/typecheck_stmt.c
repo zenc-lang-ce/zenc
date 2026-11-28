@@ -190,8 +190,10 @@ void check_var_decl(TypeChecker *tc, ASTNode *node, int depth)
     }
     misra_check_reserved_identifier(tc->pctx, node->var_decl.name, node->token);
     ASTNode *initializer = node->var_decl.init_expr;
-    tc_declare_local(tc, node->var_decl.name, t, node->token, 0, &initializer, 1);
-    ZenSymbol *new_sym = tc_lookup(tc, node->var_decl.name);
+    // Symbols go by the C name: a global of a module has its prefix.
+    const char *symbol_name = variable_c_name(node);
+    tc_declare_local(tc, symbol_name, t, node->token, 0, &initializer, 1);
+    ZenSymbol *new_sym = tc_lookup(tc, symbol_name);
     if (new_sym)
     {
         new_sym->is_static = node->var_decl.is_static;
@@ -201,7 +203,7 @@ void check_var_decl(TypeChecker *tc, ASTNode *node, int depth)
     if (tc->pctx->config->misra_mode && t && (t->kind == TYPE_ARRAY || slice_element(t)))
     {
         // Rule 8.11: Array with external linkage shall have explicit size
-        ZenSymbol *existing = tc_lookup(tc, node->var_decl.name);
+        ZenSymbol *existing = tc_lookup(tc, symbol_name);
         int is_static = (existing && existing->is_static) || (node->var_decl.is_static);
         int is_local = (existing && existing->is_local) || (tc->current_func != NULL);
 
