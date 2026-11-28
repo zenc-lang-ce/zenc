@@ -100,3 +100,31 @@ UTEST(scan_build_directives, a_path_longer_than_the_flags_is_cut_safely)
     ASSERT_LT(strlen(c->cflags), sizeof(c->cflags));
     ASSERT_EQ(0, strncmp(c->cflags, "-I/aaa", 6));
 }
+
+UTEST(xmalloc, costs_its_size_and_one_header)
+{
+    // The size is kept once, in the 16 bytes before the block that xrealloc reads; it was kept
+    // twice, in 32.
+    size_t before = g_arena.total_alloc;
+    char *p = xmalloc(100);
+    ASSERT_TRUE(p != NULL);
+    ASSERT_EQ(before + 100 + 16, g_arena.total_alloc);
+}
+
+UTEST(xrealloc, keeps_the_contents)
+{
+    char *p = xmalloc(4);
+    memcpy(p, "abc", 4);
+    char *q = xrealloc(p, 64);
+    ASSERT_STREQ("abc", q);
+    ASSERT_TRUE(xrealloc(q, 8) == q);
+}
+
+UTEST(xcalloc, gives_zeroed_memory)
+{
+    int *values = xcalloc(8, sizeof(int));
+    for (int i = 0; i < 8; i++)
+    {
+        ASSERT_EQ(0, values[i]);
+    }
+}

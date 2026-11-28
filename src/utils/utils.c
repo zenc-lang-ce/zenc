@@ -11,60 +11,55 @@
 // ** Arena Implementation **
 #define ARENA_BLOCK_SIZE (1024 * 1024)
 
-static void *arena_alloc(zarena *a, size_t size)
-{
-    // We add a size_t header to support xrealloc's size lookup.
-    // To maintain alignment, we ensure the total header size is 16 bytes.
-    size_t total = size + 16;
-    void *ptr = zarena_alloc_align(a, total, 16);
-    if (!ptr)
-    {
-        return NULL;
-    }
-
-    *(size_t *)ptr = size;
-    return (char *)ptr + 16;
-}
-
-// Header stored 16 bytes before the returned pointer, used by xrealloc.
+// Every allocation of the compiler comes from the global arena g_arena, after a header of
+// XMALLOC_HDR_SIZE bytes (16, to keep the alignment) whose first word is its size, which xrealloc
+// reads.
 #define XMALLOC_HDR_SIZE 16
-
-// All compiler allocations come from the global arena g_arena.
-static void *arena_alloc_raw(size_t size)
-{
-    return arena_alloc(&g_arena, size);
-}
 
 #include <time.h>
 #include "platform/arch.h"
 #include "platform/os.h"
 
+// `size` bytes of the arena after their header, or NULL. A size above half of the address space
+// cannot be allocated, and is most likely a count that went below zero (`len - 1` of an empty
+// text): adding the header and the arena's own padding to it must not wrap around to a small one.
+static void *arena_alloc(size_t size)
+{
+    if (size > SIZE_MAX / 2)
+    {
+        return NULL;
+    }
+    size_t *header = zarena_alloc_align(&g_arena, size + XMALLOC_HDR_SIZE, 16);
+    if (!header)
+    {
+        return NULL;
+    }
+    header[0] = size;
+    header[1] = 0;
+    return (char *)header + XMALLOC_HDR_SIZE;
+}
+
 void *xmalloc(size_t size)
 {
-    void *ptr = arena_alloc_raw(size + XMALLOC_HDR_SIZE);
+    void *ptr = arena_alloc(size);
     if (!ptr)
     {
         zfatal("xmalloc: out of memory");
         exit(1); // whitelisted
     }
-    ((size_t *)ptr)[0] = size;
-    ((size_t *)ptr)[1] = 0;
-    return (char *)ptr + XMALLOC_HDR_SIZE;
+    return ptr;
 }
 
 void *xcalloc(size_t n, size_t size)
 {
-    size_t total = n * size;
-    void *ptr = arena_alloc_raw(total + XMALLOC_HDR_SIZE);
+    void *ptr = size && n > SIZE_MAX / size ? NULL : arena_alloc(n * size);
     if (!ptr)
     {
         zfatal("xcalloc: out of memory");
         exit(1); // whitelisted
     }
-    memset(ptr, 0, total + XMALLOC_HDR_SIZE);
-    ((size_t *)ptr)[0] = total;
-    ((size_t *)ptr)[1] = 0;
-    return (char *)ptr + XMALLOC_HDR_SIZE;
+    memset(ptr, 0, n * size);
+    return ptr;
 }
 
 void *xrealloc(void *ptr, size_t new_size)
