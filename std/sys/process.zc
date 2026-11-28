@@ -4,3 +4,157 @@ include <stdlib.h>
 extern struct FILE;
 extern fn popen(command: const char*, type: const char*) -> FILE*;
 extern fn pclose(stream: FILE*) -> c_int;
+
+raw {
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <errno.h>
+extern char **environ;
+#endif
+#include <string.h>
+
+// Appends `n` bytes to the growing buffer *buf (of capacity *cap, *len used); 0 when out of memory.
+static int _z_process_append(char **buf, size_t *len, size_t *cap, const char *bytes, size_t n) {
+    if (*len + n + 1 > *cap) {
+        size_t want = *cap ? *cap : 1024;
+        while (*len + n + 1 > want) want *= 2;
+        char *grown = (char *)realloc(*buf, want);
+        if (!grown) return 0;
+        *buf = grown;
+        *cap = want;
+    }
+    memcpy(*buf + *len, bytes, n);
+    *len += n;
+    (*buf)[*len] = 0;
+    return 1;
+}
+
+#ifdef _WIN32
+// Appends `arg` to the command line at dst + *pos, quoted so that CommandLineToArgvW and the C
+// runtime read it back as one argument: backslashes before a quote are doubled, and quotes escaped.
+static void _z_process_quote(char *dst, size_t *pos, const char *arg) {
+    if (*arg && !strpbrk(arg, " \t\n\v\"")) {
+        size_t n = strlen(arg);
+        memcpy(dst + *pos, arg, n);
+        *pos += n;
+        return;
+    }
+    dst[(*pos)++] = '"';
+    for (const char *c = arg;; c++) {
+        size_t slashes = 0;
+        while (*c == '\\') { slashes++; c++; }
+        size_t times = !*c ? slashes * 2 : *c == '"' ? slashes * 2 + 1 : slashes;
+        for (size_t i = 0; i < times; i++) dst[(*pos)++] = '\\';
+        if (!*c) break;
+        dst[(*pos)++] = *c;
+    }
+    dst[(*pos)++] = '"';
+}
+#endif
+
+// Runs argv[0] with the arguments argv (NULL-terminated), without a shell: they reach the program
+// as they are. With `capture`, its standard output is read into a buffer that *out takes
+// (NUL-terminated, *out_len bytes; free it with _z_process_free). Returns the program's exit
+// code, or -1 when it cannot be started or does not exit normally.
+static int _z_process_run(char **argv, int capture, char **out, size_t *out_len) {
+    char *buf = NULL;
+    size_t len = 0, cap = 0;
+    int code = -1;
+#ifdef _WIN32
+    size_t total = 1;
+    for (int i = 0; argv[i]; i++) total += strlen(argv[i]) * 2 + 3;
+    char *cmdline = (char *)malloc(total);
+    if (!cmdline) return -1;
+    size_t pos = 0;
+    for (int i = 0; argv[i]; i++) {
+        if (i) cmdline[pos++] = ' ';
+        _z_process_quote(cmdline, &pos, argv[i]);
+    }
+    cmdline[pos] = 0;
+    SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
+    HANDLE rd = NULL, wr = NULL;
+    if (capture) {
+        if (!CreatePipe(&rd, &wr, &sa, 0)) { free(cmdline); return -1; }
+        SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    }
+    STARTUPINFOA si;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    if (capture) {
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        si.hStdOutput = wr;
+        si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    }
+    PROCESS_INFORMATION pi;
+    BOOL started = CreateProcessA(NULL, cmdline, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+    free(cmdline);
+    if (capture) CloseHandle(wr);
+    if (started) {
+        if (capture) {
+            char chunk[4096];
+            DWORD n = 0;
+            while (ReadFile(rd, chunk, sizeof(chunk), &n, NULL) && n > 0) {
+                if (!_z_process_append(&buf, &len, &cap, chunk, n)) break;
+            }
+        }
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        DWORD exit_code = 0;
+        if (GetExitCodeProcess(pi.hProcess, &exit_code)) code = (int)exit_code;
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+    }
+    if (capture) CloseHandle(rd);
+#else
+    int fds[2] = {-1, -1};
+    posix_spawn_file_actions_t actions;
+    if (capture) {
+        if (pipe(fds) != 0) return -1;
+        posix_spawn_file_actions_init(&actions);
+        posix_spawn_file_actions_addclose(&actions, fds[0]);
+        posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
+        posix_spawn_file_actions_addclose(&actions, fds[1]);
+    }
+    pid_t pid;
+    int err = posix_spawnp(&pid, argv[0], capture ? &actions : NULL, NULL, argv, environ);
+    if (capture) {
+        posix_spawn_file_actions_destroy(&actions);
+        close(fds[1]);
+    }
+    if (err == 0) {
+        if (capture) {
+            char chunk[4096];
+            for (;;) {
+                ssize_t n = read(fds[0], chunk, sizeof(chunk));
+                if (n < 0 && errno == EINTR) continue;
+                if (n <= 0) break;
+                if (!_z_process_append(&buf, &len, &cap, chunk, (size_t)n)) break;
+            }
+        }
+        int status = 0;
+        pid_t done;
+        do { done = waitpid(pid, &status, 0); } while (done < 0 && errno == EINTR);
+        if (done == pid && WIFEXITED(status)) code = WEXITSTATUS(status);
+    }
+    if (capture) close(fds[0]);
+#endif
+    if (capture && out) {
+        *out = buf;
+        if (out_len) *out_len = len;
+    } else {
+        free(buf);
+    }
+    return code;
+}
+
+static void _z_process_free(char *buf) {
+    free(buf);
+}
+}
+
+extern fn _z_process_run(argv: char**, capture: c_int, out: char**, out_len: usize*) -> c_int;
+extern fn _z_process_free(buf: char*);
