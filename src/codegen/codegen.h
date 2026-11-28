@@ -173,6 +173,11 @@ void emit_func_signature(ParserContext *ctx, ASTNode *func, const char *name_ove
  */
 const char *omissible_function_name(ParserContext *ctx, ASTNode *func, const char *name_override);
 /**
+ * @brief The name of `func` in C: its link_name, or function_c_name (name_override instead, when
+ *        given) made safe for C.
+ */
+const char *func_c_name(ParserContext *ctx, ASTNode *func, const char *name_override);
+/**
  * @brief Mark the start and the end of the prototype of `func` in the C file being written,
  *        when a whole program may leave the function out; remove_unused_prototypes reads them.
  *        Nothing is recorded when the code goes to a buffer.
@@ -229,6 +234,19 @@ void emit_trait_defs(ParserContext *ctx, ASTNode *node, VisitedModules **visited
 void emit_trait_wrappers(ParserContext *ctx, ASTNode *node, VisitedModules **visited);
 void emit_enum_protos(ParserContext *ctx, ASTNode *node);
 void emit_globals(ParserContext *ctx, ASTNode *node, VisitedModules **visited);
+/**
+ * @brief Gives every lambda its owner and its number (lambda_c_name), and every test of `nodes`
+ *        its number (test_c_name), before any of them is written. The owner of a lambda is the
+ *        function (instances and methods included), test or global whose code holds it.
+ */
+void name_lambdas(ParserContext *ctx, ASTNode *nodes);
+/**
+ * @brief The C name of `lambda`: `owner__lambda_N` (mangle_lambda_symbol). Its closure context
+ *        and its drop function add `_Ctx` and `_drop`.
+ */
+char *lambda_c_name(ParserContext *ctx, ASTNode *lambda);
+/** @brief The C name of the test `test`: `_z_test_N`, N its number (name_lambdas). */
+char *test_c_name(ASTNode *test);
 void emit_lambda_defs(ParserContext *ctx);
 void emit_protos(ParserContext *ctx, ASTNode *node, VisitedModules **visited);
 void emit_impl_vtables(ParserContext *ctx);

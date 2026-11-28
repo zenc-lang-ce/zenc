@@ -971,6 +971,8 @@ void codegen_c_program(ParserContext *ctx, ASTNode *node)
             }
         }
 
+        name_lambdas(ctx, kids);
+
         visited = NULL;
         emit_trait_wrappers(ctx, kids, &visited);
 

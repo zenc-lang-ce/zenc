@@ -513,8 +513,8 @@ ASTNode *copy_ast_replacing(ParserContext *ctx, ASTNode *n, const Bindings *b, c
         }
         break;
     case NODE_LAMBDA:
-        // Use a new lambda ID for each instantiation to ensure unique C function names
-        new_node->lambda.lambda_id = ctx->lambda_counter++;
+        // Codegen names the copy after the instance function that holds it (name_lambdas).
+        new_node->lambda.owner = NULL;
         new_node->lambda.count = n->lambda.count;
         if (n->lambda.count > 0)
         {

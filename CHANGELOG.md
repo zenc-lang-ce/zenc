@@ -16,6 +16,7 @@ Mainly a bug-fix release, with some improvements and new features.
 - `-Werror` and `--warn-errors` make the compiler's own warnings errors; `--warn-errors` did nothing, and `-Werror` only reached the C compiler.
 - A type is named as the program writes it, in diagnostics, hover, `zc-doc` and the REPL (`Vec<i32>`, `(i32, bool)`, `geo::Vector`); a literal is an `i32` (`int` is `i32`) and one with the `u` suffix a `u32`. [#273](https://github.com/zenc-lang-ce/zenc/pull/273), [#274](https://github.com/zenc-lang-ce/zenc/pull/274)
 - An undefined function or type gets the closest name as a hint ("Did you mean 'compute'?"), and the hint for a type proposes a generic one too (`Vec`).
+- A lambda is named in the generated C after the function, test or global that holds it (`main__lambda_0`, `twice__int32_t__lambda_0`). It was `_lambda_N`, numbered over the whole program, so a lambda added to one module renamed the lambdas of the modules read after it.
 - `Map::remove` leaves no removed slots in the table, so looking up a key that is not in the `Map` stays fast after many removals. The `deleted` field of `Map` and `MapIter` is gone.
 
 ### Fixes

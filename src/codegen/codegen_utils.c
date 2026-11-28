@@ -257,8 +257,7 @@ static int may_be_internal(ParserContext *ctx, ASTNode *func, const char *c_func
            !c_headers_declare_function(ctx, c_function_name);
 }
 
-// The name of `func` in C.
-static const char *func_c_name(ParserContext *ctx, ASTNode *func, const char *name_override)
+const char *func_c_name(ParserContext *ctx, ASTNode *func, const char *name_override)
 {
     return func->link_name ? func->link_name
                            : c_name(ctx, name_override ? name_override : function_c_name(func));

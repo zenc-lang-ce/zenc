@@ -677,6 +677,7 @@ struct ASTNode
             // Declaration context
             char *module_prefix;  // C prefix of the declaring module
             const char *filename; // Source file that declares the test
+            int number; ///< Its place among the program's tests: its C name (test_c_name).
         } test_stmt;
 
         struct
@@ -752,7 +753,10 @@ struct ASTNode
             Token *param_tokens; // Where each name is written.
             ASTNode *body;
             int count;
-            int lambda_id;
+            /// The function, test or global whose code holds it, which names it in C
+            /// (lambda_c_name); NULL until codegen names it (name_lambdas).
+            ASTNode *owner;
+            int number; ///< Its place among the lambdas of `owner`, in source order.
             int is_expression;
             int is_bare; // 1 if should be emitted without void* ctx (for fn*)
             char **captured_vars;

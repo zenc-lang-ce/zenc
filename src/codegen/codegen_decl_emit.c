@@ -487,7 +487,7 @@ int emit_tests_and_runner(ParserContext *ctx, ASTNode *node)
             {
                 EMIT(ctx, "#if %s\n", cur->cfg_condition);
             }
-            EMIT(ctx, "static int _z_test_%d() {\n", test_count);
+            EMIT(ctx, "static int %s() {\n", test_c_name(cur));
             EMIT(ctx, "fprintf(stderr, \"  TEST: %%s ... \", \"%s\");\n", cur->test_stmt.name);
             EMIT(ctx, "int _zc_before = _zc_test_failures;\n");
             int saved = ctx->cg.defer_count;
@@ -517,7 +517,6 @@ int emit_tests_and_runner(ParserContext *ctx, ASTNode *node)
         EMIT(ctx, "int _zc_total = 0;\n");
         EMIT(ctx, "_zc_in_test = 1;\n");
         cur = node;
-        int i = 0;
         while (cur)
         {
             if (cur->kind == NODE_TEST)
@@ -526,12 +525,11 @@ int emit_tests_and_runner(ParserContext *ctx, ASTNode *node)
                 {
                     EMIT(ctx, "#if %s\n", cur->cfg_condition);
                 }
-                EMIT(ctx, "_zc_total += _z_test_%d();\n", i);
+                EMIT(ctx, "_zc_total += %s();\n", test_c_name(cur));
                 if (cur->cfg_condition)
                 {
                     EMIT(ctx, "#endif\n");
                 }
-                i++;
             }
             cur = cur->next;
         }
