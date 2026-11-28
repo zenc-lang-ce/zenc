@@ -1316,7 +1316,7 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
                         full_name = mangle_method_symbol(struct_name, NULL, node->member.field);
 
                         FunctionInstance instance = {full_name, args, argc};
-                        mn = instantiate_function(ctx, instance);
+                        mn = instantiate_function(ctx, instance, t);
                         if (mn)
                         {
                             // The method's part of the instance's name: `alloc_n__int32_t`.

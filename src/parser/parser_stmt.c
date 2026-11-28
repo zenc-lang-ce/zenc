@@ -904,12 +904,27 @@ static ASTNode *parse_block_impl(ParserContext *ctx, Lexer *l, int is_value)
     return b;
 }
 
+// A block in a block takes stack frames for each level: the levels are bounded. They have a count
+// of their own, so the blocks around an expression do not use up the 64 levels of expressions.
+static ASTNode *parse_nested_block(ParserContext *ctx, Lexer *l, int is_value)
+{
+    if (++ctx->block_depth > MAX_RECURSION_DEPTH)
+    {
+        zpanic_at(lexer_peek(l), "Blocks nested too deep (max %d)", MAX_RECURSION_DEPTH);
+        ctx->block_depth--;
+        return NULL;
+    }
+    ASTNode *block = parse_block_impl(ctx, l, is_value);
+    ctx->block_depth--;
+    return block;
+}
+
 ASTNode *parse_block(ParserContext *ctx, Lexer *l)
 {
-    return parse_block_impl(ctx, l, 0);
+    return parse_nested_block(ctx, l, 0);
 }
 
 ASTNode *parse_value_block(ParserContext *ctx, Lexer *l)
 {
-    return parse_block_impl(ctx, l, 1);
+    return parse_nested_block(ctx, l, 1);
 }

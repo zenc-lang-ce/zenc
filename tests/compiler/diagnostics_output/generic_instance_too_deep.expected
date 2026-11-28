@@ -1,0 +1,4 @@
+   Compiling tests/compiler/diagnostics_output/generic_instance_too_deep.zc...
+error: The instance of 'Node' nests its types more than 64 deep: the template names a bigger instance of itself
+  --> tests/compiler/diagnostics_output/generic_instance_too_deep.zc
+[exit 1]

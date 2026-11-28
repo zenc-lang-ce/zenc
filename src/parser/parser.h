@@ -460,8 +460,9 @@ struct ParserContext
     ZenCompiler *compiler;  ///< Reference to the unified compiler state.
     CompilerConfig *config; ///< Shortcut to compiler->config.
     int recursion_depth;    ///< Guard against stack overflow.
-    Scope *global_scope;    ///< Root of the unified symbol table.
-    Scope *current_scope;   ///< Current lexical scope for variable lookup.
+    int block_depth;      ///< Blocks being parsed, one inside another (up to MAX_RECURSION_DEPTH).
+    Scope *global_scope;  ///< Root of the unified symbol table.
+    Scope *current_scope; ///< Current lexical scope for variable lookup.
     /// Every function declared, by its C name: the one registered last (find_func).
     zmap_FuncByName func_registry;
     /// Top-level declarations by module and written name, `file<US>name` (register_declaration).
@@ -1573,7 +1574,7 @@ char *function_instance_name(FunctionInstance instance);
  * @brief Instantiates a generic function, unless its arguments still name a generic parameter.
  * @return Its C name, or NULL if `instance.name` is not a generic function.
  */
-char *instantiate_function(ParserContext *ctx, FunctionInstance instance);
+char *instantiate_function(ParserContext *ctx, FunctionInstance instance, Token token);
 /** @brief The generic struct or enum template named `name`, or NULL. */
 GenericTemplate *find_generic_template(ParserContext *ctx, const char *name);
 /**

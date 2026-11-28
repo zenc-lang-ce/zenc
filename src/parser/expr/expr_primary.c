@@ -780,7 +780,7 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
                         instance.name = acc;
                         instance.args = arg_types.data;
                         instance.count = (int)arg_types.length;
-                        char *m = instantiate_function(ctx, instance);
+                        char *m = instantiate_function(ctx, instance, t);
                         if (!m)
                         {
                             zpanic_at(t, "Unknown generic %s", acc);
@@ -1371,7 +1371,7 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
                 {
                     FunctionInstance inferred = {acc, xmalloc(sizeof(Type *)), 1};
                     inferred.args[0] = inferred_type;
-                    char *mangled = instantiate_function(ctx, inferred);
+                    char *mangled = instantiate_function(ctx, inferred, t);
                     if (mangled)
                     {
                         // Rewrite the callee to point to the instantiated function

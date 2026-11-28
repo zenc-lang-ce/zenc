@@ -1,0 +1,12 @@
+// ARGS: check
+// A generic struct whose field names a bigger instance of itself asks for instances without
+// end, each one level deeper: it is an error at 64 levels. The compiler made them until the
+// machine ran out of memory.
+struct Node<T> {
+    v: T;
+    next: Node<Node<T>>*;
+}
+
+fn main() {
+    let _n: Node<int>;
+}

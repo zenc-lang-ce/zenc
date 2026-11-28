@@ -1,0 +1,8 @@
+   Compiling tests/compiler/diagnostics_output/blocks_nested_too_deep.zc...
+error: Blocks nested too deep (max 1024)
+  --> tests/compiler/diagnostics_output/blocks_nested_too_deep.zc:1028:1
+   |
+1028| {
+   | ^ here
+   |
+[exit 1]

@@ -107,7 +107,8 @@ static int lexer_scan_string_internal(Lexer *l, const char *s, char quote, int i
     return len;
 }
 
-Token lexer_next(Lexer *l)
+// Reads the next token, comments included.
+static Token lexer_scan(Lexer *l)
 {
     const char *s = l->src + l->pos;
     int start_line = l->line;
@@ -181,16 +182,9 @@ Token lexer_next(Lexer *l)
             len++;
         }
 
-        if (l->emit_comments)
-        {
-            l->pos += len;
-            l->col += len;
-            return (Token){TOK_COMMENT, s, (size_t)len, start_line, start_col, l->filename};
-        }
-
         l->pos += len;
         l->col += len;
-        return lexer_next(l);
+        return (Token){TOK_COMMENT, s, (size_t)len, start_line, start_col, l->filename};
     }
 
     // Block Comments.
@@ -238,14 +232,9 @@ Token lexer_next(Lexer *l)
             s++;
         }
 
-        if (l->emit_comments)
-        {
-            size_t len = (size_t)(s - comment_start);
-            return (Token){TOK_COMMENT, comment_start, (size_t)len,
-                           start_line,  start_col,     l->filename};
-        }
-
-        return lexer_next(l);
+        size_t len = (size_t)(s - comment_start);
+        return (Token){TOK_COMMENT, comment_start, (size_t)len,
+                       start_line,  start_col,     l->filename};
     }
 
     // Identifiers.
@@ -612,6 +601,20 @@ Token lexer_next(Lexer *l)
     l->pos += len;
     l->col += len;
     return (Token){type, s, (size_t)len, start_line, start_col, l->filename};
+}
+
+// Comments that are not emitted are skipped in a loop: one call per comment would take a stack
+// frame for each one in a row.
+Token lexer_next(Lexer *l)
+{
+    for (;;)
+    {
+        Token t = lexer_scan(l);
+        if (t.kind != TOK_COMMENT || l->emit_comments)
+        {
+            return t;
+        }
+    }
 }
 
 Token lexer_peek(Lexer *l)
