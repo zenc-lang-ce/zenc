@@ -308,6 +308,46 @@ static void number_declaration_lambdas(ASTNode *decl)
     }
 }
 
+static int same_file(const char *a, const char *b)
+{
+    return a == b || (a && b && strcmp(a, b) == 0);
+}
+
+// Numbers the tests of `nodes` and of the modules they import, each among the tests of its file
+// (the tests of other modules do not move it), and names their lambdas. The program runs the
+// tests of `nodes` only; the others are numbered so their lambdas have an owner.
+static void name_tests(ASTNode *nodes, VisitedModules **visited, int depth)
+{
+    if (depth > 1024)
+    {
+        zfatal("Infinite recursion detected in name_tests (circular imports?)");
+    }
+    for (ASTNode *node = nodes; node; node = node->next)
+    {
+        if (node->kind == NODE_IMPORT && node->import_stmt.module_root &&
+            !is_module_visited(*visited, node->import_stmt.path))
+        {
+            mark_module_visited(visited, node->import_stmt.path);
+            name_tests(node->import_stmt.module_root, visited, depth + 1);
+        }
+        if (node->kind != NODE_TEST)
+        {
+            continue;
+        }
+        node->test_stmt.number = 0;
+        for (ASTNode *before = nodes; before != node; before = before->next)
+        {
+            if (before->kind == NODE_TEST &&
+                same_file(before->test_stmt.filename, node->test_stmt.filename))
+            {
+                node->test_stmt.number++;
+            }
+        }
+        int count = 0;
+        number_lambdas(node, node->test_stmt.body, &count);
+    }
+}
+
 void name_lambdas(ParserContext *ctx, ASTNode *nodes)
 {
     // Named again on each codegen, on the declarations themselves (codegen works on copies).
@@ -316,16 +356,8 @@ void name_lambdas(ParserContext *ctx, ASTNode *nodes)
         ref->node->lambda.owner = NULL;
     }
 
-    int tests = 0;
-    for (ASTNode *node = nodes; node; node = node->next)
-    {
-        if (node->kind == NODE_TEST)
-        {
-            node->test_stmt.number = tests++;
-            int count = 0;
-            number_lambdas(node, node->test_stmt.body, &count);
-        }
-    }
+    VisitedModules *visited = NULL;
+    name_tests(nodes, &visited, 0);
     for (ASTNode *fn = ctx->instantiated_funcs; fn; fn = fn->next)
     {
         number_declaration_lambdas(fn);
@@ -359,11 +391,12 @@ void name_lambdas(ParserContext *ctx, ASTNode *nodes)
     }
 }
 
-char *test_c_name(ASTNode *test)
+char *test_c_name(ParserContext *ctx, ASTNode *test)
 {
-    int len = snprintf(NULL, 0, "_z_test_%d", test->test_stmt.number);
+    char *tag = module_tag(ctx, test->test_stmt.filename);
+    int len = snprintf(NULL, 0, "_z_test__%s_%d", tag, test->test_stmt.number);
     char *out = xmalloc((size_t)len + 1);
-    snprintf(out, (size_t)len + 1, "_z_test_%d", test->test_stmt.number);
+    snprintf(out, (size_t)len + 1, "_z_test__%s_%d", tag, test->test_stmt.number);
     return out;
 }
 
@@ -377,7 +410,7 @@ char *lambda_c_name(ParserContext *ctx, ASTNode *lambda)
     }
     else if (owner && owner->kind == NODE_TEST)
     {
-        owner_name = test_c_name(owner);
+        owner_name = test_c_name(ctx, owner);
     }
     else if (owner)
     {

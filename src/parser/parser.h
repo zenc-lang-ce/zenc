@@ -1303,6 +1303,14 @@ TypeAlias *find_written_type_alias(ParserContext *ctx, const char *name);
 TypeAlias *find_module_type_alias(ParserContext *ctx, const char *scope, const char *name);
 char *extract_module_name(const char *path);
 char *module_prefix_for(ParserContext *ctx, const char *path);
+/**
+ * @brief The name of a module's file in C, which depends only on where the file is: its path
+ *        from the standard library's root (`std/vec.zc` is `std__vec`), or else from the
+ *        directory of the file the program starts in, with `up` for each directory above it
+ *        (`geo/shapes.zc` is `geo__shapes`, `../src/geo.zc` is `up__src__geo`). Without the
+ *        extension; a separator is `__`, any other character that cannot be in a C name `_`.
+ */
+char *module_tag(ParserContext *ctx, const char *path);
 int check_impl(ParserContext *ctx, const char *trait_name, const char *type_name);
 Instantiation *find_instantiation(ParserContext *ctx, const char *name);
 int check_opaque_alias_compat(ParserContext *ctx, Type *a, Type *b);

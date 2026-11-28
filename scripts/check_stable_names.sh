@@ -1,7 +1,7 @@
 #!/bin/bash
 # Do the C names of a module depend only on that module? For every test, compare its C with the
-# C of the same program when another module, with lambdas, closures and an instance of a generic,
-# is imported first. Each function is identified by the first `#line` of its body (file and
+# C of the same program when another module, with lambdas, closures, a test and an instance of a
+# generic, is imported first. Each function is identified by the first `#line` of its body (file and
 # line; by its name when it has none): one that gets another name or disappears depends on code
 # read before it. A build that recompiles only the modules that changed needs every name to stay
 # (docs: the plan for incremental builds). It exits 1 when a name changes.
@@ -38,7 +38,7 @@ fi
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-# The module imported first. No `test` block yet: tests are still numbered for the whole program.
+# The module imported first.
 cat > "$WORK/zz_extra.zc" <<'EOF'
 import "std/vec.zc"
 
@@ -51,6 +51,11 @@ fn zz_extra_run() -> int {
     let items = Vec<ZzExtraItem>::new();
     items.push(ZzExtraItem { v: 1 });
     return add_one(1) + add_k(2) + (int)items.length();
+}
+
+test "zz extra" {
+    let zz_double = fn(x: int) -> int { return x * 2; };
+    assert(zz_double(zz_extra_run()) > 0, "runs");
 }
 EOF
 
@@ -83,6 +88,8 @@ functions_by_origin() {
             if (depth <= 0) {
                 if (key == "") key = "name:" name
                 seen[key]++
+                # The program with the import is another file: its tests take its name.
+                gsub(/_zz_stable_names_/, "", name)
                 print key "#" seen[key], name
                 name = ""
             }

@@ -236,8 +236,8 @@ void emit_enum_protos(ParserContext *ctx, ASTNode *node);
 void emit_globals(ParserContext *ctx, ASTNode *node, VisitedModules **visited);
 /**
  * @brief Gives every lambda its owner and its number (lambda_c_name), and every test of `nodes`
- *        its number (test_c_name), before any of them is written. The owner of a lambda is the
- *        function (instances and methods included), test or global whose code holds it.
+ *        its number in its file (test_c_name), before any of them is written. The owner of a lambda
+ * is the function (instances and methods included), test or global whose code holds it.
  */
 void name_lambdas(ParserContext *ctx, ASTNode *nodes);
 /**
@@ -245,8 +245,11 @@ void name_lambdas(ParserContext *ctx, ASTNode *nodes);
  *        and its drop function add `_Ctx` and `_drop`.
  */
 char *lambda_c_name(ParserContext *ctx, ASTNode *lambda);
-/** @brief The C name of the test `test`: `_z_test_N`, N its number (name_lambdas). */
-char *test_c_name(ASTNode *test);
+/**
+ * @brief The C name of the test `test`: `_z_test__<module>_N`, the module_tag of its file and
+ *        its place among the tests of that file (name_lambdas).
+ */
+char *test_c_name(ParserContext *ctx, ASTNode *test);
 void emit_lambda_defs(ParserContext *ctx);
 void emit_protos(ParserContext *ctx, ASTNode *node, VisitedModules **visited);
 void emit_impl_vtables(ParserContext *ctx);

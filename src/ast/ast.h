@@ -677,7 +677,7 @@ struct ASTNode
             // Declaration context
             char *module_prefix;  // C prefix of the declaring module
             const char *filename; // Source file that declares the test
-            int number; ///< Its place among the program's tests: its C name (test_c_name).
+            int number; ///< Its place among the tests of its file: its C name (test_c_name).
         } test_stmt;
 
         struct
