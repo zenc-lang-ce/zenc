@@ -12,6 +12,8 @@ test "embed as char[N], as const char* and as a slice of a long-named type" {
     let text = embed "tests/language/features/embedding/embed_data.txt" as const char*;
     assert(text[0] == 'H' && text[6] == 'W', "the bytes as a string");
 
+    // The file's length depends on its line endings (a Windows checkout writes "\r\n").
+    let bytes = embed "tests/language/features/embedding/embed_data.txt" as u8[];
     let slice = embed "tests/language/features/embedding/embed_data.txt" as Bytexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[];
-    assert(slice.len == 13 && slice.data[1].b == 'e', "every byte, one element each");
+    assert(slice.len == bytes.len && slice.data[1].b == 'e', "every byte, one element each");
 }
