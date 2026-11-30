@@ -109,29 +109,30 @@ impl Utf8 {
         return true;
     }
 
+    /// Returns the number of bytes of a code point that starts with `first`,
+    /// or 0 when `first` cannot start one.
+    fn seq_len(first: byte) -> usize {
+        if ((first & 0x80) == 0) { return 1; }
+        if ((first & 0xE0) == 0xC0) { return 2; }
+        if ((first & 0xF0) == 0xE0) { return 3; }
+        if ((first & 0xF8) == 0xF0) { return 4; }
+        return 0;
+    }
+
     fn decode(data: char*, len: usize, consumed: usize*) -> rune {
         if (len == 0) {
             if (consumed != NULL) { consumed[0] = 0; }
             return (rune)0;
         }
         let b1 = (byte)data[0];
-        let need: usize = 0;
-        let val: uint32_t = 0;
-        if ((b1 & 0x80) == 0) {
-            need = 1;
-            val = (uint32_t)b1;
-        } else if ((b1 & 0xE0) == 0xC0) {
-            need = 2;
-            val = (uint32_t)(b1 & 0x1F);
-        } else if ((b1 & 0xF0) == 0xE0) {
-            need = 3;
-            val = (uint32_t)(b1 & 0x0F);
-        } else if ((b1 & 0xF8) == 0xF0) {
-            need = 4;
-            val = (uint32_t)(b1 & 0x07);
-        } else {
+        let need = Utf8::seq_len(b1);
+        if (need == 0) {
             if (consumed != NULL) { consumed[0] = 1; }
             return (rune)0xFFFD;
+        }
+        let val: uint32_t = (uint32_t)b1;
+        if (need > 1) {
+            val = val & ((uint32_t)0x7F >> need);
         }
         // A sequence cut short reads as one U+FFFD and takes only its
         // continuation bytes, so the byte that follows it is read on its own.

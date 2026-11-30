@@ -2,6 +2,7 @@
 import "./core.zc"
 import "./mem.zc"
 import "./string.zc"
+import "./utf8.zc"
 
 include <stdio.h>
 include <stdarg.h>
@@ -139,44 +140,33 @@ fn readln() -> char* {
     return line;
 }
 
-fn _utf8_seq_len(first_byte: byte) -> usize {
-    let b = (int)first_byte;
-    if ((b & 0x80) == 0) { return 1; } // 0xxxxxxx
-    if ((b & 0xE0) == 0xC0) { return 2; } // 110xxxxx
-    if ((b & 0xF0) == 0xE0) { return 3; } // 1110xxxx
-    if ((b & 0xF8) == 0xF0) { return 4; } // 11110xxx
-    return 1; // Fallback
-}
-
 /// Reads a single rune from stdin.
 fn read_rune() -> rune {
-    let std_in = stdin;
-    let c1 = fgetc((FILE*)std_in);
+    let std_in = (FILE*)stdin;
+    let c1 = fgetc(std_in);
     if (c1 == -1) {
         return (rune)0;
     }
-    
-    let first = (byte)c1;
-    let len = _utf8_seq_len(first);
-    if (len == 1) {
-        return (rune)first;
+
+    let bytes: char[4];
+    bytes[0] = (char)c1;
+    let need = Utf8::seq_len((byte)c1);
+    let n: usize = 1;
+    // A byte that is not a continuation byte starts the next rune, so it goes
+    // back to the stream.
+    while (n < need) {
+        let c = fgetc(std_in);
+        if (c == -1) {
+            break;
+        }
+        if ((c & 0xC0) != 0x80) {
+            ungetc(c, std_in);
+            break;
+        }
+        bytes[n] = (char)c;
+        n = n + 1;
     }
-    
-    let val: uint32_t = 0;
-    if (len == 2) {
-        val = (uint32_t)(first & 0x1F) << 6;
-        val = val | (uint32_t)((byte)fgetc((FILE*)std_in) & 0x3F);
-    } else if (len == 3) {
-        val = (uint32_t)(first & 0x0F) << 12;
-        val = val | ((uint32_t)((byte)fgetc((FILE*)std_in) & 0x3F) << 6);
-        val = val | (uint32_t)((byte)fgetc((FILE*)std_in) & 0x3F);
-    } else if (len == 4) {
-        val = (uint32_t)(first & 0x07) << 18;
-        val = val | ((uint32_t)((byte)fgetc((FILE*)std_in) & 0x3F) << 12);
-        val = val | ((uint32_t)((byte)fgetc((FILE*)std_in) & 0x3F) << 6);
-        val = val | (uint32_t)((byte)fgetc((FILE*)std_in) & 0x3F);
-    }
-    return (rune)val;
+    return Utf8::decode((char*)bytes, n, NULL);
 }
 
 // Integer to string conversion
