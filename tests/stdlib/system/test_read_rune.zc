@@ -1,0 +1,64 @@
+// stdlib/system: read_rune on input that ends inside a code point, or holds
+// bytes that are not part of one
+import "std/io.zc"
+
+fn _read_runes(path: char*, data: char*, n: usize, out: rune*, count: int) {
+    let f = fopen(path, "wb");
+    fwrite(data, 1, n, f);
+    fclose(f);
+    freopen(path, "rb", stdin);
+    for (let i = 0; i < count; i = i + 1) {
+        out[i] = read_rune();
+    }
+    remove(path);
+}
+
+test "read_rune reads whole code points" {
+    let r: rune[5];
+    _read_runes("test_read_rune_whole.tmp", "a\xc3\xa9\xe4\xb8\x80\xf0\x9f\x98\x80", 10, (rune*)r, 5);
+    assert((u32)r[0] == (u32)'a', "ASCII");
+    assert((u32)r[1] == 0xE9, "2 bytes");
+    assert((u32)r[2] == 0x4E00, "3 bytes");
+    assert((u32)r[3] == 0x1F600, "4 bytes");
+    assert((u32)r[4] == 0, "end of file");
+}
+
+test "a code point cut short by the end of the input reads as U+FFFD" {
+    let r: rune[4];
+    _read_runes("test_read_rune_cut3.tmp", "ab\xe4\xb8", 4, (rune*)r, 4);
+    assert((u32)r[0] == (u32)'a' && (u32)r[1] == (u32)'b', "bytes before");
+    assert((u32)r[2] == 0xFFFD, "3-byte code point with 2 bytes");
+    assert((u32)r[3] == 0, "end of file after it");
+
+    let s: rune[2];
+    _read_runes("test_read_rune_cut2.tmp", "\xc3", 1, (rune*)s, 2);
+    assert((u32)s[0] == 0xFFFD && (u32)s[1] == 0, "2-byte lead alone");
+
+    let t: rune[2];
+    _read_runes("test_read_rune_cut4.tmp", "\xf0\x9f\x98", 3, (rune*)t, 2);
+    assert((u32)t[0] == 0xFFFD && (u32)t[1] == 0, "4-byte code point with 3 bytes");
+}
+
+test "a code point cut short leaves the byte that follows it" {
+    let r: rune[3];
+    _read_runes("test_read_rune_z.tmp", "\xe4\xb8z", 3, (rune*)r, 3);
+    assert((u32)r[0] == 0xFFFD && (u32)r[1] == (u32)'z' && (u32)r[2] == 0, "ASCII after 2 bytes");
+
+    let s: rune[4];
+    _read_runes("test_read_rune_pq.tmp", "\xe4pq", 3, (rune*)s, 4);
+    assert((u32)s[0] == 0xFFFD && (u32)s[1] == (u32)'p' && (u32)s[2] == (u32)'q', "ASCII after the lead byte");
+
+    let t: rune[3];
+    _read_runes("test_read_rune_lead.tmp", "\xe4\xe4\xb8\x80", 4, (rune*)t, 3);
+    assert((u32)t[0] == 0xFFFD && (u32)t[1] == 0x4E00 && (u32)t[2] == 0, "a whole code point after the lead byte");
+}
+
+test "a byte that cannot start a code point reads as U+FFFD" {
+    let r: rune[4];
+    _read_runes("test_read_rune_stray.tmp", "\xb8p\xf8", 3, (rune*)r, 4);
+    assert((u32)r[0] == 0xFFFD && (u32)r[1] == (u32)'p' && (u32)r[2] == 0xFFFD && (u32)r[3] == 0, "stray bytes");
+
+    let s: rune[3];
+    _read_runes("test_read_rune_after.tmp", "\xe4\xb8\x80\x80", 4, (rune*)s, 3);
+    assert((u32)s[0] == 0x4E00 && (u32)s[1] == 0xFFFD && (u32)s[2] == 0, "continuation byte after a whole code point");
+}
