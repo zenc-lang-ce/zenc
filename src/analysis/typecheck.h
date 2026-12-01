@@ -47,7 +47,6 @@ typedef struct CFunctionLocals
     LocalCName *locals;
     int count;
     int capacity;
-    struct CFunctionLocals *next;
 } CFunctionLocals;
 
 /**
@@ -92,9 +91,10 @@ typedef struct TypeChecker
     int escapes_reported_count;
     WaitingLambda *waiting_lambdas; ///< Lambdas whose body waits for a call (WaitingLambda).
     int waiting_lambda_count;
-    CFunctionLocals *c_functions; ///< The locals of every C function checked (tc_declare_local).
-    CFunctionLocals *c_function;  ///< Those of the one being checked; NULL at the top level.
-    zmap_UseBySymbol symbol_uses; ///< How the program uses each symbol (tc_symbol_use).
+    zmap_LocalsByFunction c_functions; ///< The locals of every C function checked, by its node
+                                       ///< (tc_declare_local).
+    CFunctionLocals *c_function;       ///< Those of the one being checked; NULL at the top level.
+    zmap_UseBySymbol symbol_uses;      ///< How the program uses each symbol (tc_symbol_use).
 
     // Configuration
     int rechecking; ///< Checking code a second time (a loop's second pass, the expressions of an
