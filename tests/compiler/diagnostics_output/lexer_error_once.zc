@@ -1,0 +1,6 @@
+// ARGS: check --misra
+// An error the lexer finds is reported once, though the parser reads its token again to look ahead.
+fn main() {
+    let _a = 010;
+    let _b = 020;
+}

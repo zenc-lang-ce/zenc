@@ -13,6 +13,22 @@ void lexer_init(Lexer *l, const char *src, CompilerConfig *cfg, const char *file
     l->emit_comments = 0;
     l->config = cfg;
     l->filename = filename;
+    l->reported_until = xcalloc(1, sizeof(*l->reported_until));
+}
+
+// An error in the text. The parser reads a token again each time it looks ahead with a copy of
+// the lexer: the error is reported the first time a lexer reaches its place.
+static void lexer_error(Lexer *l, Token t, const char *msg)
+{
+    if (l->reported_until)
+    {
+        if (*l->reported_until && t.start < *l->reported_until)
+        {
+            return;
+        }
+        *l->reported_until = t.start + 1;
+    }
+    zerror_at(t, "%s", msg);
 }
 
 static int is_ident_start(char c)
@@ -146,9 +162,10 @@ Token lexer_next(Lexer *l)
             {
                 if ((s[len] == '/' && s[len + 1] == '/') || (s[len] == '/' && s[len + 1] == '*'))
                 {
-                    zerror_at((Token){TOK_COMMENT, s, (size_t)(len + 2), start_line, start_col,
-                                      l->filename},
-                              "MISRA Rule 3.1: '//' or '/*' within a comment");
+                    lexer_error(l,
+                                (Token){TOK_COMMENT, s, (size_t)(len + 2), start_line, start_col,
+                                        l->filename},
+                                "MISRA Rule 3.1: '//' or '/*' within a comment");
                 }
             }
             len++;
@@ -181,9 +198,10 @@ Token lexer_next(Lexer *l)
                 // Check for nested /* or //
                 if ((s[0] == '/' && s[1] == '*') || (s[0] == '/' && s[1] == '/'))
                 {
-                    zerror_at((Token){TOK_COMMENT, comment_start, (size_t)(s - comment_start) + 2,
-                                      start_line, start_col, l->filename},
-                              "MISRA Rule 3.1: '/*' or '//' within a comment");
+                    lexer_error(l,
+                                (Token){TOK_COMMENT, comment_start, (size_t)(s - comment_start) + 2,
+                                        start_line, start_col, l->filename},
+                                "MISRA Rule 3.1: '/*' or '//' within a comment");
                 }
             }
 
@@ -315,8 +333,8 @@ Token lexer_next(Lexer *l)
             if (s[0] == '0' && isdigit((unsigned char)(s[1])) && l->config->misra_mode)
             {
                 // Rule 7.1: Octal constants shall not be used (and leading zeros are disallowed).
-                zerror_at((Token){TOK_INT, s, 2, start_line, start_col, l->filename},
-                          "MISRA Rule 7.1");
+                lexer_error(l, (Token){TOK_INT, s, 2, start_line, start_col, l->filename},
+                            "MISRA Rule 7.1");
             }
             while (isdigit((unsigned char)(s[len])) || s[len] == '_')
             {
