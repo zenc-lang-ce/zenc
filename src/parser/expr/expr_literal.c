@@ -1088,33 +1088,45 @@ ASTNode *parse_char_literal(Token t)
     }
     else
     {
+        // A character of one to four bytes in UTF-8. Only the bytes that continue it are read:
+        // a sequence cut short (by the end of the text) is not a character, and is read as its
+        // first byte, like a byte that cannot start one.
         unsigned char first = (unsigned char)*s;
+        int continuations = -1;
+        val = first;
         if ((first & 0x80) == 0)
         {
-            val = first;
-            node->type_info = type_new(TYPE_CHAR);
+            continuations = 0;
         }
         else if ((first & 0xE0) == 0xC0)
         {
-            val = (uint32_t)(((first & 0x1F) << 6) | ((unsigned char)s[1] & 0x3F));
-            node->type_info = type_new(TYPE_RUNE);
+            continuations = 1;
+            val = first & 0x1F;
         }
         else if ((first & 0xF0) == 0xE0)
         {
-            val = (uint32_t)(((first & 0x0F) << 12) | (((unsigned char)s[1] & 0x3F) << 6) |
-                             ((unsigned char)s[2] & 0x3F));
-            node->type_info = type_new(TYPE_RUNE);
+            continuations = 2;
+            val = first & 0x0F;
         }
         else if ((first & 0xF8) == 0xF0)
         {
-            val = (uint32_t)(((first & 0x07) << 18) | (((unsigned char)s[1] & 0x3F) << 12) |
-                             (((unsigned char)s[2] & 0x3F) << 6) | ((unsigned char)s[3] & 0x3F));
-            node->type_info = type_new(TYPE_RUNE);
+            continuations = 3;
+            val = first & 0x07;
         }
-        else
+        int read = 0;
+        while (read < continuations && ((unsigned char)s[read + 1] & 0xC0) == 0x80)
+        {
+            read++;
+            val = (val << 6) | ((unsigned char)s[read] & 0x3F);
+        }
+        if (continuations < 0 || read < continuations)
         {
             val = first;
             node->type_info = type_new(TYPE_I8);
+        }
+        else
+        {
+            node->type_info = type_new(continuations == 0 ? TYPE_CHAR : TYPE_RUNE);
         }
     }
 

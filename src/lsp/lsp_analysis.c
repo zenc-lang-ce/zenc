@@ -28,6 +28,7 @@ typedef struct Diagnostic
     int severity;
     int id;
     char *message;
+    const char *file; ///< The file of the token the diagnostic was reported at.
     struct Diagnostic *next;
 } Diagnostic;
 
@@ -47,17 +48,33 @@ typedef enum
     CTX_ASSIGNMENT
 } LSPContext;
 
-// Appends a diagnostic to `data`, a DiagnosticList.
+// Appends a diagnostic to `data`, a DiagnosticList, unless the list already has the same one: the
+// server reads the text again with a lexer of its own while it checks a document (the imports),
+// and the lexer reports what it finds wrong in it again.
 static void diagnostic_list_add(void *data, Token t, int severity, const char *msg, int diag_id)
 {
     DiagnosticList *list = (DiagnosticList *)data;
+    int line = t.line > 0 ? t.line - 1 : 0;
+    int col = t.col > 0 ? t.col - 1 : 0;
+    const char *message = msg ? msg : "Unknown error";
+    for (Diagnostic *seen = list->head; seen; seen = seen->next)
+    {
+        if (seen->line == line && seen->col == col && seen->len == (int)(t.len) &&
+            seen->severity == severity && strcmp(seen->message, message) == 0 &&
+            (seen->file == t.file || (seen->file && t.file && strcmp(seen->file, t.file) == 0)))
+        {
+            return;
+        }
+    }
+
     Diagnostic *d = calloc(1, sizeof(Diagnostic));
-    d->line = t.line > 0 ? t.line - 1 : 0;
-    d->col = t.col > 0 ? t.col - 1 : 0;
+    d->line = line;
+    d->col = col;
     d->len = (int)(t.len);
     d->severity = severity;
     d->id = diag_id;
-    d->message = msg ? xstrdup(msg) : xstrdup("Unknown error");
+    d->message = xstrdup(message);
+    d->file = t.file;
     d->next = NULL;
 
     if (!list->head)

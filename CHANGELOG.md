@@ -23,6 +23,7 @@ Mainly a bug-fix release, with some improvements and new features.
 
 ### Fixes
 - An error the lexer finds (MISRA Rule 7.1 for an octal literal, Rule 3.1 for a comment inside a comment) is reported once; it was repeated every time the parser looked ahead past it, five times for `let x = 010;`.
+- A file that ends inside a string or a character literal is the error "unterminated string literal" or "unterminated character literal". The compiler read past the end of the text when the literal ended in a backslash (`"abc\`), in a cut UTF-8 character, or with its quote alone (`'`), and could crash when the string was the argument of an attribute (`@deprecated("` at the end of the file).
 - `zc check`, `zc-doc` and the language server no longer load the library of an `import plugin` nor run its plugin: opening a project in the editor, or checking it, ran the code of any library it named (`import plugin "./name"`). They keep the call as written; only a build loads and runs plugins, and a missing plugin is reported there.
 - `@derive` generates complete methods for types with many fields, long field names, or many enum variants.
 - The value of a `def` can name a declaration written further down, as a global `let` already could: `def TOP: Speed = Speed::Fast;` before `enum Speed` compiles.

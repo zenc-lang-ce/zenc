@@ -241,10 +241,7 @@ int parse_and_convert_args(ParserContext *ctx, Lexer *l, ASTNode ***default_valu
                         zpanic_at(ctype_tok, "@ctype requires a string argument");
                         return 0;
                     }
-                    // Extract string content (strip quotes)
-                    ctype_override = xmalloc(ctype_tok.len - 1);
-                    strncpy(ctype_override, ctype_tok.start + 1, ctype_tok.len - 2);
-                    ctype_override[ctype_tok.len - 2] = 0;
+                    ctype_override = token_get_string_content(ctype_tok);
                     if (lexer_next(l).kind != TOK_RPAREN)
                     {
                         zpanic_at(lexer_peek(l), "Expected ) after @ctype string");

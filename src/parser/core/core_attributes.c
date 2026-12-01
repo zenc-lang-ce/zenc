@@ -191,9 +191,7 @@ DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l)
                 Token msg = lexer_next(l);
                 if (msg.kind == TOK_STRING)
                 {
-                    res.deprecated_msg = xmalloc(msg.len - 1);
-                    strncpy(res.deprecated_msg, msg.start + 1, msg.len - 2);
-                    res.deprecated_msg[msg.len - 2] = 0;
+                    res.deprecated_msg = token_get_string_content(msg);
                 }
                 if (lexer_next(l).kind != TOK_RPAREN)
                 {
@@ -210,9 +208,7 @@ DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l)
                 Token sec = lexer_next(l);
                 if (sec.kind == TOK_STRING)
                 {
-                    res.section = xmalloc(sec.len - 1);
-                    strncpy(res.section, sec.start + 1, sec.len - 2);
-                    res.section[sec.len - 2] = 0;
+                    res.section = token_get_string_content(sec);
                 }
                 if (lexer_next(l).kind != TOK_RPAREN)
                 {
@@ -234,9 +230,7 @@ DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l)
                 Token ct = lexer_next(l);
                 if (ct.kind == TOK_STRING)
                 {
-                    res.crepr_c_type = xmalloc(ct.len - 1);
-                    strncpy(res.crepr_c_type, ct.start + 1, ct.len - 2);
-                    res.crepr_c_type[ct.len - 2] = 0;
+                    res.crepr_c_type = token_get_string_content(ct);
                 }
                 if (lexer_next(l).kind != TOK_RPAREN)
                 {
@@ -344,9 +338,7 @@ DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l)
                 Token name_tok = lexer_next(l);
                 if (name_tok.kind == TOK_STRING)
                 {
-                    res.link_name = xmalloc(name_tok.len - 1);
-                    strncpy(res.link_name, name_tok.start + 1, name_tok.len - 2);
-                    res.link_name[name_tok.len - 2] = 0;
+                    res.link_name = token_get_string_content(name_tok);
                 }
                 else
                 {
@@ -373,9 +365,7 @@ DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l)
                 Token path_tok = lexer_next(l);
                 if (path_tok.kind == TOK_STRING)
                 {
-                    res.link_path = xmalloc(path_tok.len - 1);
-                    strncpy(res.link_path, path_tok.start + 1, path_tok.len - 2);
-                    res.link_path[path_tok.len - 2] = 0;
+                    res.link_path = token_get_string_content(path_tok);
                 }
                 else
                 {

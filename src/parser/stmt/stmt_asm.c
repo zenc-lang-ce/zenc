@@ -96,9 +96,9 @@ ASTNode *parse_asm(ParserContext *ctx, Lexer *l)
         if (inner_t.kind == TOK_STRING)
         {
             lexer_next(l);
-            int str_len = (int)(inner_t.len) - 2;
+            char *line = token_get_string_content(inner_t);
             size_t current_len = strlen(code);
-            size_t needed = current_len + (size_t)(str_len) + 5;
+            size_t needed = current_len + strlen(line) + 5;
             if (needed >= code_cap)
             {
                 code_cap = code_cap * 2 + needed;
@@ -109,7 +109,7 @@ ASTNode *parse_asm(ParserContext *ctx, Lexer *l)
             {
                 strcat(code, "\n");
             }
-            strncat(code, inner_t.start + 1, (size_t)(str_len));
+            strcat(code, line);
         }
         else if (inner_t.kind == TOK_IDENT)
         {
@@ -399,10 +399,7 @@ ASTNode *parse_asm(ParserContext *ctx, Lexer *l)
                 }
                 lexer_next(l);
 
-                char *c = xmalloc(clob.len);
-                strncpy(c, clob.start + 1, (size_t)((int)(clob.len) - 2));
-                c[(int)(clob.len) - 2] = 0;
-                zvec_push_Text(&clobbers, c);
+                zvec_push_Text(&clobbers, token_get_string_content(clob));
             }
             else
             {
