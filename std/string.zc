@@ -1,6 +1,7 @@
 import "./core.zc"
 import "./vec.zc"
 import "./option.zc"
+import "./utf8.zc"
 
 fn _z_internal_str_case_cmp(s1: char*, s2: char*) -> int {
     let i = 0;
@@ -39,28 +40,10 @@ impl StringCharsIter {
         if (self.pos >= self.len) {
             return Option<rune>::None();
         }
-        
-        let c = (byte)self.data[self.pos];
-        let seq = String::_utf8_seq_len((char)c);
-        
-        if (self.pos + seq > self.len) {
-            self.pos = self.len;
-            return Option<rune>::None();
-        }
-
-        let val: rune = 0;
-        if (seq == 1) {
-            val = (rune)c;
-        } else if (seq == 2) {
-            val = (rune)(((int)(c & 0x1F) << 6) | ((int)(byte)self.data[self.pos+1] & 0x3F));
-        } else if (seq == 3) {
-            val = (rune)(((int)(c & 0x0F) << 12) | (((int)(byte)self.data[self.pos+1] & 0x3F) << 6) | ((int)(byte)self.data[self.pos+2] & 0x3F));
-        } else if (seq == 4) {
-            val = (rune)(((int)(c & 0x07) << 18) | (((int)(byte)self.data[self.pos+1] & 0x3F) << 12) | (((int)(byte)self.data[self.pos+2] & 0x3F) << 6) | ((int)(byte)self.data[self.pos+3] & 0x3F));
-        }
-        
-        self.pos = self.pos + seq;
-        return Option<rune>::Some(val);
+        let n: usize = 0;
+        let r = Utf8::decode(self.data + self.pos, self.len - self.pos, &n);
+        self.pos = self.pos + n;
+        return Option<rune>::Some(r);
     }
 
     /// Returns an iterator over the code points.
@@ -490,13 +473,14 @@ impl String {
         self.vec.free();
     }
 
-    fn _utf8_seq_len(first_byte: char) -> usize {
-        let b = (int)first_byte;
-        if ((b & 0x80) == 0) { return 1; }
-        if ((b & 0xE0) == 0xC0) { return 2; }
-        if ((b & 0xF0) == 0xE0) { return 3; }
-        if ((b & 0xF8) == 0xF0) { return 4; }
-        return 1; // Fallback
+    fn _utf8_decode_at(self, i: usize, consumed: usize*) -> rune {
+        return Utf8::decode(self.vec.data + i, self.length() - i, consumed);
+    }
+
+    fn _utf8_step(self, i: usize) -> usize {
+        let n: usize = 0;
+        self._utf8_decode_at(i, &n);
+        return n;
     }
 
     /// Returns the number of Unicode code points.
@@ -505,8 +489,7 @@ impl String {
         let i: usize = 0;
         let len = self.length();
         while i < len {
-            let c = self.vec.get(i);
-            i = i + String::_utf8_seq_len(c);
+            i = i + self._utf8_step(i);
             count = count + 1;
         }
         return count;
@@ -518,8 +501,7 @@ impl String {
         let i: usize = 0;
         let len = self.length();
         while i < len {
-            let c = self.vec.get(i);
-            let seq = String::_utf8_seq_len(c);
+            let seq = self._utf8_step(i);
             
             if (count == idx) {
                 return self.substring(i, seq);
@@ -537,16 +519,11 @@ impl String {
         let i: usize = 0;
         let len = self.length();
         while i < len {
-            let c = (byte)self.vec.get(i);
-            let seq = String::_utf8_seq_len((char)c);
-            
+            let seq: usize = 0;
+            let r = self._utf8_decode_at(i, &seq);
             if (count == idx) {
-                if (seq == 1) { return (rune)c; }
-                if (seq == 2) { return (rune)(((int)(c & 0x1F) << 6) | ((int)(byte)self.vec.get(i + 1) & 0x3F)); }
-                if (seq == 3) { return (rune)(((int)(c & 0x0F) << 12) | (((int)(byte)self.vec.get(i + 1) & 0x3F) << 6) | ((int)(byte)self.vec.get(i + 2) & 0x3F)); }
-                if (seq == 4) { return (rune)(((int)(c & 0x07) << 18) | (((int)(byte)self.vec.get(i + 1) & 0x3F) << 12) | (((int)(byte)self.vec.get(i + 2) & 0x3F) << 6) | ((int)(byte)self.vec.get(i + 3) & 0x3F)); }
+                return r;
             }
-            
             i = i + seq;
             count = count + 1;
         }
@@ -559,18 +536,8 @@ impl String {
         let i: usize = 0;
         let len = self.length();
         while i < len {
-            let c = (byte)self.vec.get(i);
-            let seq = String::_utf8_seq_len((char)c);
-            let val: rune = 0;
-            if (seq == 1) {
-                val = (rune)c;
-            } else if (seq == 2) {
-                val = (rune)(((int)(c & 0x1F) << 6) | ((int)(byte)self.vec.get(i + 1) & 0x3F));
-            } else if (seq == 3) {
-                val = (rune)(((int)(c & 0x0F) << 12) | (((int)(byte)self.vec.get(i + 1) & 0x3F) << 6) | ((int)(byte)self.vec.get(i + 2) & 0x3F));
-            } else if (seq == 4) {
-                val = (rune)(((int)(c & 0x07) << 18) | (((int)(byte)self.vec.get(i + 1) & 0x3F) << 12) | (((int)(byte)self.vec.get(i + 2) & 0x3F) << 6) | ((int)(byte)self.vec.get(i + 3) & 0x3F));
-            }
+            let seq: usize = 0;
+            let val = self._utf8_decode_at(i, &seq);
             v.push(val);
             i = i + seq;
         }
@@ -606,7 +573,7 @@ impl String {
         let count: usize = 0;
         let len = self.length();
         while i < len && count < idx {
-            i = i + String::_utf8_seq_len(self.vec.get(i));
+            i = i + self._utf8_step(i);
             count = count + 1;
         }
         
@@ -634,7 +601,7 @@ impl String {
         let count: usize = 0;
         let len = self.length();
         while i < len && count < idx {
-            i = i + String::_utf8_seq_len(self.vec.get(i));
+            i = i + self._utf8_step(i);
             count = count + 1;
         }
         
@@ -642,13 +609,8 @@ impl String {
             return (rune)0;
         }
         
-        let c = (byte)self.vec.get(i);
-        let seq = String::_utf8_seq_len((char)c);
-        let val: rune = 0;
-        if (seq == 1) { val = (rune)c; }
-        else if (seq == 2) { val = (rune)(((int)(c & 0x1F) << 6) | ((int)(byte)self.vec.get(i + 1) & 0x3F)); }
-        else if (seq == 3) { val = (rune)(((int)(c & 0x0F) << 12) | (((int)(byte)self.vec.get(i + 1) & 0x3F) << 6) | ((int)(byte)self.vec.get(i + 2) & 0x3F)); }
-        else if (seq == 4) { val = (rune)(((int)(c & 0x07) << 18) | (((int)(byte)self.vec.get(i + 1) & 0x3F) << 12) | (((int)(byte)self.vec.get(i + 2) & 0x3F) << 6) | ((int)(byte)self.vec.get(i + 3) & 0x3F)); }
+        let seq: usize = 0;
+        let val = self._utf8_decode_at(i, &seq);
 
         for (let j: usize = 0; j < seq; j = j + 1) {
             self.vec.remove(i);
@@ -677,16 +639,14 @@ impl String {
                 count = 0; 
             } else if (!found_start) {
                  // Still seeking start
-                 let c = self.vec.get(i);
-                 i = i + String::_utf8_seq_len(c);
+                 i = i + self._utf8_step(i);
                  count = count + 1;
                  continue;
             }
             
             // If we are here, we are collecting chars
             if (count < num_chars) {
-                let c = self.vec.get(i);
-                let seq = String::_utf8_seq_len(c);
+                let seq = self._utf8_step(i);
                 byte_len = byte_len + seq;
                 i = i + seq;
                 count = count + 1;

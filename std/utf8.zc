@@ -115,23 +115,33 @@ impl Utf8 {
             return (rune)0;
         }
         let b1 = (byte)data[0];
+        let need: usize = 0;
+        let val: uint32_t = 0;
         if ((b1 & 0x80) == 0) {
-            if (consumed != NULL) { consumed[0] = 1; }
-            return (rune)b1;
+            need = 1;
+            val = (uint32_t)b1;
         } else if ((b1 & 0xE0) == 0xC0) {
-            if (len < 2) { if (consumed != NULL) { consumed[0] = 1; } return (rune)0; }
-            if (consumed != NULL) { consumed[0] = 2; }
-            return (rune)(((int)(b1 & 0x1F) << 6) | ((int)(byte)data[1] & 0x3F));
+            need = 2;
+            val = (uint32_t)(b1 & 0x1F);
         } else if ((b1 & 0xF0) == 0xE0) {
-            if (len < 3) { if (consumed != NULL) { consumed[0] = 1; } return (rune)0; }
-            if (consumed != NULL) { consumed[0] = 3; }
-            return (rune)(((int)(b1 & 0x0F) << 12) | (((int)(byte)data[1] & 0x3F) << 6) | ((int)(byte)data[2] & 0x3F));
+            need = 3;
+            val = (uint32_t)(b1 & 0x0F);
         } else if ((b1 & 0xF8) == 0xF0) {
-            if (len < 4) { if (consumed != NULL) { consumed[0] = 1; } return (rune)0; }
-            if (consumed != NULL) { consumed[0] = 4; }
-            return (rune)(((int)(b1 & 0x07) << 18) | (((int)(byte)data[1] & 0x3F) << 12) | (((int)(byte)data[2] & 0x3F) << 6) | ((int)(byte)data[3] & 0x3F));
+            need = 4;
+            val = (uint32_t)(b1 & 0x07);
+        } else {
+            if (consumed != NULL) { consumed[0] = 1; }
+            return (rune)0xFFFD;
         }
-        if (consumed != NULL) { consumed[0] = 1; }
-        return (rune)0;
+        // A sequence cut short reads as one U+FFFD and takes only its
+        // continuation bytes, so the byte that follows it is read on its own.
+        let n: usize = 1;
+        while (n < need && n < len && ((byte)data[n] & 0xC0) == 0x80) {
+            val = (val << 6) | (uint32_t)((byte)data[n] & 0x3F);
+            n = n + 1;
+        }
+        if (consumed != NULL) { consumed[0] = n; }
+        if (n < need) { return (rune)0xFFFD; }
+        return (rune)val;
     }
 }
