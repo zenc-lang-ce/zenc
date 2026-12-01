@@ -75,7 +75,8 @@ static void emit_global(ParserContext *ctx, ASTNode *node, int as_extern)
         }
         else
         {
-            emit_auto_declaration(ctx, node->var_decl.init_expr, c_name(ctx, variable_c_name(node)));
+            emit_auto_declaration(ctx, node->var_decl.init_expr,
+                                  c_name(ctx, variable_c_name(node)));
         }
         if (inferred)
         {

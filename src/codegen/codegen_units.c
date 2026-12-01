@@ -34,11 +34,17 @@ const char *header_definition_prefix(ParserContext *ctx)
 
 static void cg_write_to(ParserContext *ctx, FILE *file);
 
-// A file of the split C written in memory (a temporary file on Windows, which has no
-// open_memstream); close_split_text gives its text.
+// A file of the split C written in memory (a temporary file on Windows and in the APE build,
+// whose C libraries do not declare open_memstream); close_split_text gives its text.
+#if ZC_OS_WINDOWS || defined(__COSMOPOLITAN__)
+#define SPLIT_TEXT_IN_TMPFILE 1
+#else
+#define SPLIT_TEXT_IN_TMPFILE 0
+#endif
+
 static FILE *open_split_text(char **text, size_t *length)
 {
-#if ZC_OS_WINDOWS
+#if SPLIT_TEXT_IN_TMPFILE
     *text = NULL;
     *length = 0;
     return z_tmpfile();
@@ -49,7 +55,7 @@ static FILE *open_split_text(char **text, size_t *length)
 
 static void close_split_text(FILE *file, char **text, size_t *length)
 {
-#if ZC_OS_WINDOWS
+#if SPLIT_TEXT_IN_TMPFILE
     long size = ftell(file);
     rewind(file);
     *text = xmalloc((size_t)size + 1);
@@ -107,7 +113,7 @@ void cg_begin_split(ParserContext *ctx)
     }
     for (int i = 0; i < INSTANCE_UNITS; i++)
     {
-        char name[16];
+        char name[24]; // "zc-inst-" and any int
         snprintf(name, sizeof(name), "zc-inst-%d", i);
         open_prototype_header(ctx, name);
     }
@@ -418,6 +424,7 @@ static void save_split_file(ParserContext *ctx, const char *name, const char *ex
     if (!file)
     {
         zfatal("could not write '%s'", path);
+        return;
     }
     fwrite(text, 1, length, file);
     fclose(file);
