@@ -26,6 +26,18 @@ source declarations map to distinct symbols).
 | Trait object vtable type | `Trait_VTable` (one underscore) | `Show_VTable` |
 | Vtable of a trait for a struct | `Struct__Trait__VTable` | `Point__Show__VTable` |
 | Drop glue | `Type__Drop__glue` | `Vec__int32_t__Drop__glue` |
+| Lambda | `Owner__lambda_N` (closure context: `Owner__lambda_N_Ctx`, its drop: `Owner__lambda_N_drop`) | `main__lambda_0`, `twice__int32_t__lambda_0` |
+| Test | `_z_test__Module_N` | `_z_test__geo__shapes_0` |
+
+The owner of a lambda is the function, test or global whose code holds it, and `N` its place
+among the lambdas there, in source order (nested ones included): the name depends only on that
+code, not on the lambdas of other modules. A call that takes a default value holds a copy of it,
+whose lambdas are the caller's.
+
+The `Module` of a test is its file's path (`module_tag`): from the standard library's root
+(`std/vec.zc` is `std__vec`), or else from the directory of the file the program starts in, with
+`up` for each directory above it (`geo/shapes.zc` is `geo__shapes`, `../src/geo.zc` is
+`up__src__geo`); a separator is `__`. `N` is its place among the tests of that file.
 
 Type arguments appear by their C names (`int` is `int32_t`), and a pointer
 argument is spelled with `Ptr` (`Vec<Foo*>` is `Vec__FooPtr`).
@@ -83,6 +95,7 @@ The C names of Zen C symbols are built in `src/utils/mangle.c` (declared in
 | `mangle_generic_name(base, args, count)` | `Base__Arg1__Arg2` | each argument through `sanitize_mangled_name` (`int*` -> `intPtr`), trailing `_` of the base dropped, no merging |
 | `mangle_generic_name_from_arg_list(base, "K, V")` | same | splits the list at its top-level commas first |
 | `mangle_vtable_symbol(type, trait)` | `Type__Trait__VTable` | no merging: the name codegen defines |
+| `mangle_lambda_symbol(owner, n)` | `Owner__lambda_N` | no merging; codegen gives each lambda its owner and number (`name_lambdas`) |
 
 If you add a new place that builds one of these names, call the function instead
 of formatting `"%s__%s"`, so a lookup always builds the name the declaration

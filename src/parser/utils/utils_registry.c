@@ -1180,6 +1180,106 @@ char *module_prefix_for(ParserContext *ctx, const char *path)
     return prefix;
 }
 
+// `path` from `dir`, when `dir` is a directory above it (any separator matches any other);
+// otherwise NULL.
+static const char *path_below(const char *path, const char *dir, size_t dir_len)
+{
+    for (size_t i = 0; i < dir_len; i++)
+    {
+        if (path[i] != dir[i] && !(is_path_sep(path[i]) && is_path_sep(dir[i])))
+        {
+            return NULL;
+        }
+    }
+    return is_path_sep(path[dir_len]) ? path + dir_len + 1 : NULL;
+}
+
+char *module_tag(ParserContext *ctx, const char *path)
+{
+    char *absolute = path ? realpath(path, NULL) : NULL;
+    char *real = xstrdup(absolute ? absolute : (path ? path : "?"));
+    if (absolute)
+    {
+        libc_free(absolute);
+    }
+
+    // The standard library's root ends before its `std` directory (maybe_lock_std_root).
+    const char *std_root = ctx->config->std_root;
+    const char *relative = NULL;
+    if (std_root[0])
+    {
+        const char *below = path_below(real, std_root, strlen(std_root));
+        if (below && below - 1 == z_find_std_dir(below - 1))
+        {
+            relative = below;
+        }
+    }
+    const char *primary = ctx->imports.primary_real_path;
+    const char *primary_dir_end = primary ? z_path_last_sep(primary) : NULL;
+    if (!relative && primary_dir_end)
+    {
+        // From the directory of the program's file, `dir`: `../src/geo.zc` is `up/src/geo.zc`.
+        size_t dir_len = (size_t)(primary_dir_end - primary) + 1; // with its last separator
+        size_t common = 0; // after the last separator of the directories both start with
+        for (size_t i = 0;
+             i < dir_len && real[i] &&
+             (real[i] == primary[i] || (is_path_sep(real[i]) && is_path_sep(primary[i])));
+             i++)
+        {
+            if (is_path_sep(real[i]))
+            {
+                common = i + 1;
+            }
+        }
+        int ups = 0; // the directories of `dir` below the common ones
+        for (size_t i = common; i < dir_len; i++)
+        {
+            ups += is_path_sep(primary[i]);
+        }
+        char *with_ups = xmalloc((size_t)ups * 3 + strlen(real + common) + 1);
+        char *out = with_ups;
+        for (int u = 0; u < ups; u++)
+        {
+            memcpy(out, "up/", 3);
+            out += 3;
+        }
+        strcpy(out, real + common);
+        relative = with_ups;
+    }
+    if (!relative)
+    {
+        relative = real;
+        while (is_path_sep(*relative))
+        {
+            relative++;
+        }
+    }
+
+    const char *end = relative + strlen(relative);
+    const char *dot = strrchr(relative, '.');
+    if (dot && dot > relative && !is_path_sep(dot[-1]) &&
+        !strpbrk(dot, "/\\")) // the extension of the file, not a `.` of a directory
+    {
+        end = dot;
+    }
+    char *tag = xmalloc((size_t)(end - relative) * 2 + 1);
+    char *out = tag;
+    for (const char *c = relative; c < end; c++)
+    {
+        if (is_path_sep(*c))
+        {
+            *out++ = '_';
+            *out++ = '_';
+        }
+        else
+        {
+            *out++ = isalnum((unsigned char)*c) ? *c : '_';
+        }
+    }
+    *out = '\0';
+    return tag;
+}
+
 char *extract_module_name(const char *path)
 {
     const char *slash = (char *)strrchr(path, '/');

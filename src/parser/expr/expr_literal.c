@@ -237,7 +237,6 @@ ASTNode *parse_lambda(ParserContext *ctx, Lexer *l)
     lambda->lambda.explicit_capture_modes = explicit_capture_modes.data;
     lambda->lambda.explicit_capture_count = (int)explicit_captures.length;
     lambda->lambda.capture_modes = NULL; // Will be allocated in analysis
-    lambda->lambda.lambda_id = ctx->lambda_counter++;
     lambda->lambda.is_expression = 0;
     lambda->type_info = t;
     if (ctx->known_generics_count == 0)

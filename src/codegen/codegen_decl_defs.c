@@ -248,18 +248,190 @@ static void emit_lambda_ctx_field(ParserContext *ctx, Type *type, const char *na
     EMIT(ctx, ";\n");
 }
 
+// Gives the lambdas in `list` (and in what each node holds) the owner `owner` and the next
+// numbers, in source order.
+static void number_lambdas(ASTNode *owner, ASTNode *list, int *count)
+{
+    for (ASTNode *node = list; node; node = node->next)
+    {
+        if (node->kind == NODE_LAMBDA)
+        {
+            node->lambda.owner = owner;
+            node->lambda.number = (*count)++;
+        }
+        else if (node->kind == NODE_EXPR_FSTRING)
+        {
+            for (ASTNode *part = node->fstring.parts; part; part = part->next)
+            {
+                number_lambdas(owner, part->fstring_part.expr, count);
+            }
+        }
+        ASTChildren children = ast_children(node);
+        for (int i = 0; i < children.count; i++)
+        {
+            number_lambdas(owner, *children.slots[i], count);
+        }
+    }
+}
+
+// The lambdas of a function: in its default values, then in its body. A call takes a copy of a
+// default value (copy_default_value), whose lambdas belong to the caller.
+static void number_function_lambdas(ASTNode *fn)
+{
+    int count = 0;
+    for (int i = 0; fn->func.default_values && i < fn->func.count; i++)
+    {
+        number_lambdas(fn, fn->func.default_values[i], &count);
+    }
+    number_lambdas(fn, fn->func.body, &count);
+}
+
+// The lambdas of a function, or of each method of an impl.
+static void number_declaration_lambdas(ASTNode *decl)
+{
+    if (decl->kind == NODE_FUNCTION)
+    {
+        number_function_lambdas(decl);
+        return;
+    }
+    if (decl->kind != NODE_IMPL && decl->kind != NODE_IMPL_TRAIT)
+    {
+        return;
+    }
+    ASTNode *methods = decl->kind == NODE_IMPL ? decl->impl.methods : decl->impl_trait.methods;
+    for (ASTNode *method = methods; method; method = method->next)
+    {
+        if (method->kind == NODE_FUNCTION)
+        {
+            number_function_lambdas(method);
+        }
+    }
+}
+
+static int same_file(const char *a, const char *b)
+{
+    return a == b || (a && b && strcmp(a, b) == 0);
+}
+
+// Numbers the tests of `nodes` and of the modules they import, each among the tests of its file
+// (the tests of other modules do not move it), and names their lambdas. The program runs the
+// tests of `nodes` only; the others are numbered so their lambdas have an owner.
+static void name_tests(ASTNode *nodes, VisitedModules **visited, int depth)
+{
+    if (depth > 1024)
+    {
+        zfatal("Infinite recursion detected in name_tests (circular imports?)");
+    }
+    for (ASTNode *node = nodes; node; node = node->next)
+    {
+        if (node->kind == NODE_IMPORT && node->import_stmt.module_root &&
+            !is_module_visited(*visited, node->import_stmt.path))
+        {
+            mark_module_visited(visited, node->import_stmt.path);
+            name_tests(node->import_stmt.module_root, visited, depth + 1);
+        }
+        if (node->kind != NODE_TEST)
+        {
+            continue;
+        }
+        node->test_stmt.number = 0;
+        for (ASTNode *before = nodes; before != node; before = before->next)
+        {
+            if (before->kind == NODE_TEST &&
+                same_file(before->test_stmt.filename, node->test_stmt.filename))
+            {
+                node->test_stmt.number++;
+            }
+        }
+        int count = 0;
+        number_lambdas(node, node->test_stmt.body, &count);
+    }
+}
+
+void name_lambdas(ParserContext *ctx, ASTNode *nodes)
+{
+    // Named again on each codegen, on the declarations themselves (codegen works on copies).
+    for (LambdaRef *ref = ctx->global_lambdas; ref; ref = ref->next)
+    {
+        ref->node->lambda.owner = NULL;
+    }
+
+    VisitedModules *visited = NULL;
+    name_tests(nodes, &visited, 0);
+    for (ASTNode *fn = ctx->instantiated_funcs; fn; fn = fn->next)
+    {
+        number_declaration_lambdas(fn);
+    }
+    for (StructRef *ref = ctx->parsed_funcs_list; ref; ref = ref->next)
+    {
+        number_declaration_lambdas(ref->node);
+    }
+    for (StructRef *ref = ctx->parsed_impls_list; ref; ref = ref->next)
+    {
+        number_declaration_lambdas(ref->node);
+    }
+    for (StructRef *ref = ctx->parsed_globals_list; ref; ref = ref->next)
+    {
+        ASTNode *global = ref->node;
+        if (global && (global->kind == NODE_VAR_DECL || global->kind == NODE_CONST))
+        {
+            int count = 0;
+            number_lambdas(global, global->var_decl.init_expr, &count);
+        }
+    }
+
+    // A lambda no function, test or global holds keeps a number of the whole program.
+    int orphans = 0;
+    for (LambdaRef *ref = ctx->global_lambdas; ref; ref = ref->next)
+    {
+        if (!ref->node->lambda.owner)
+        {
+            ref->node->lambda.number = orphans++;
+        }
+    }
+}
+
+char *test_c_name(ParserContext *ctx, ASTNode *test)
+{
+    char *tag = module_tag(ctx, test->test_stmt.filename);
+    int len = snprintf(NULL, 0, "_z_test__%s_%d", tag, test->test_stmt.number);
+    char *out = xmalloc((size_t)len + 1);
+    snprintf(out, (size_t)len + 1, "_z_test__%s_%d", tag, test->test_stmt.number);
+    return out;
+}
+
+char *lambda_c_name(ParserContext *ctx, ASTNode *lambda)
+{
+    ASTNode *owner = lambda->lambda.owner;
+    const char *owner_name = "_z_orphan";
+    if (owner && owner->kind == NODE_FUNCTION)
+    {
+        owner_name = func_c_name(ctx, owner, NULL);
+    }
+    else if (owner && owner->kind == NODE_TEST)
+    {
+        owner_name = test_c_name(ctx, owner);
+    }
+    else if (owner)
+    {
+        owner_name = c_name(ctx, owner->var_decl.name);
+    }
+    return mangle_lambda_symbol(owner_name, lambda->lambda.number);
+}
+
 void emit_lambda_defs(ParserContext *ctx)
 {
     LambdaRef *cur = ctx->global_lambdas;
     while (cur)
     {
         ASTNode *node = cur->node;
+        char *name = lambda_c_name(ctx, node);
         int saved_defer = ctx->cg.defer_count;
         ctx->cg.defer_count = 0;
 
         if (node->lambda.capture_count > 0)
         {
-            EMIT(ctx, "struct Lambda_%d_Ctx {\n", node->lambda.lambda_id);
+            EMIT(ctx, "struct %s_Ctx {\n", name);
             emitter_indent(&ctx->cg.emitter);
             for (int i = 0; i < node->lambda.capture_count; i++)
             {
@@ -275,10 +447,9 @@ void emit_lambda_defs(ParserContext *ctx)
             EMIT(ctx, "};\n\n");
 
             // Generate Drop function for the closure context
-            EMIT(ctx, "static void _lambda_%d_drop(void* _ctx) {\n", node->lambda.lambda_id);
+            EMIT(ctx, "static void %s_drop(void* _ctx) {\n", name);
             emitter_indent(&ctx->cg.emitter);
-            EMIT(ctx, "struct Lambda_%d_Ctx* ctx = (struct Lambda_%d_Ctx*)_ctx;\n",
-                 node->lambda.lambda_id, node->lambda.lambda_id);
+            EMIT(ctx, "struct %s_Ctx* ctx = (struct %s_Ctx*)_ctx;\n", name, name);
 
             for (int i = 0; i < node->lambda.capture_count; i++)
             {
@@ -311,10 +482,8 @@ void emit_lambda_defs(ParserContext *ctx)
         // A return type or a parameter type nothing told is `void*`.
         Type *void_pointer = type_new_ptr(type_new(TYPE_VOID));
         Type *ret = node->type_info->inner;
-        char lambda_name[32];
-        snprintf(lambda_name, sizeof(lambda_name), "_lambda_%d", node->lambda.lambda_id);
-        char *after = emit_function_head(
-            ctx, (ret && ret->kind != TYPE_UNKNOWN) ? ret : void_pointer, lambda_name);
+        char *after =
+            emit_function_head(ctx, (ret && ret->kind != TYPE_UNKNOWN) ? ret : void_pointer, name);
 
         if (!node->lambda.is_bare)
         {
@@ -338,8 +507,7 @@ void emit_lambda_defs(ParserContext *ctx)
 
         if (node->lambda.capture_count > 0)
         {
-            EMIT(ctx, "struct Lambda_%d_Ctx* ctx = (struct Lambda_%d_Ctx*)_ctx;\n",
-                 node->lambda.lambda_id, node->lambda.lambda_id);
+            EMIT(ctx, "struct %s_Ctx* ctx = (struct %s_Ctx*)_ctx;\n", name, name);
         }
 
         ctx->cg.current_lambda = node;
