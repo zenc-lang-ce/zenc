@@ -538,6 +538,90 @@ int z_run_command(char *const argv[])
 #include <sys/wait.h>
 #endif
 
+int z_cpu_count(void)
+{
+#if ZC_OS_WINDOWS
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    return info.dwNumberOfProcessors > 0 ? (int)info.dwNumberOfProcessors : 1;
+#else
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    return n > 0 ? (int)n : 1;
+#endif
+}
+
+int z_run_commands(char *const *const argvs[], int count, int jobs, int *failed)
+{
+    int result = 0;
+#if ZC_OS_WINDOWS
+    (void)jobs;
+    for (int i = 0; i < count; i++)
+    {
+        int bad = z_run_command(argvs[i]) != 0;
+        if (failed)
+        {
+            failed[i] = bad;
+        }
+        result |= bad;
+    }
+#else
+    pid_t *running = xcalloc((size_t)(jobs > 0 ? jobs : 1), sizeof(pid_t));
+    int *running_index = xcalloc((size_t)(jobs > 0 ? jobs : 1), sizeof(int));
+    int active = 0;
+    int next = 0;
+    while (next < count || active > 0)
+    {
+        while (next < count && active < (jobs > 0 ? jobs : 1))
+        {
+            pid_t pid = fork();
+            if (pid == 0)
+            {
+                execvp(argvs[next][0], argvs[next]);
+                _exit(127);
+            }
+            if (pid < 0)
+            {
+                if (failed)
+                {
+                    failed[next] = 1;
+                }
+                result = 1;
+                next++;
+                continue;
+            }
+            running[active] = pid;
+            running_index[active] = next;
+            active++;
+            next++;
+        }
+        if (active == 0)
+        {
+            break;
+        }
+        int status = 0;
+        pid_t done = waitpid(-1, &status, 0);
+        for (int k = 0; k < active; k++)
+        {
+            if (running[k] != done)
+            {
+                continue;
+            }
+            int bad = !(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+            if (failed)
+            {
+                failed[running_index[k]] = bad;
+            }
+            result |= bad;
+            running[k] = running[active - 1];
+            running_index[k] = running_index[active - 1];
+            active--;
+            break;
+        }
+    }
+#endif
+    return result;
+}
+
 int z_run_command_capture(char *const argv[], char *buffer, size_t size)
 {
 #if ZC_OS_WINDOWS

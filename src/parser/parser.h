@@ -308,6 +308,7 @@ typedef struct ModuleState
     zmap_FileSet file_wildcard_imports;
     zmap_FileSet module_prefixes; ///< Map: module file path → its symbol prefix.
     zmap_FileSet prefix_owners;   ///< Map: symbol prefix → the file path that owns it.
+    zmap_FileSet module_tags;     ///< Map: file path as written → its module_tag.
 } ModuleState;
 
 /* * Initialize all maps in a ModuleState. Call once after zeroing the struct. */
@@ -321,6 +322,7 @@ static inline void module_state_init(ModuleState *ms)
     ms->wildcard_imports = zmap_init(FileSet, zmap_hash_cstr, zmap_cmp_cstr);
     ms->module_prefixes = zmap_init(FileSet, zmap_hash_cstr, zmap_cmp_cstr);
     ms->prefix_owners = zmap_init(FileSet, zmap_hash_cstr, zmap_cmp_cstr);
+    ms->module_tags = zmap_init(FileSet, zmap_hash_cstr, zmap_cmp_cstr);
     ms->file_modules = zmap_init(ModMap, zmap_hash_cstr, zmap_cmp_cstr);
     ms->file_selective_imports = zmap_init(SelMap, zmap_hash_cstr, zmap_cmp_cstr);
     ms->file_wildcard_imports = zmap_init(FileSet, zmap_hash_cstr, zmap_cmp_cstr);
@@ -349,6 +351,26 @@ typedef struct GenericParameterUse
 /**
  * @brief A function body whose parsing is postponed until all declarations are known.
  */
+/** @brief A file the parser read (--incremental fingerprints it). */
+typedef struct ParsedSource
+{
+    const char *path; ///< As the parser names it (`current_filename`).
+    const char *text; ///< Its whole text.
+    struct ParsedSource *next;
+} ParsedSource;
+
+/**
+ * @brief Where the body of a function or a test is, `text[start..end)`, braces included. Only the
+ *        bodies nothing outside their module reads: not those of generic templates.
+ */
+typedef struct BodyExtent
+{
+    const char *text; ///< The text of its file (ParsedSource.text).
+    int start;
+    int end;
+    struct BodyExtent *next;
+} BodyExtent;
+
 typedef struct PendingBody
 {
     ASTNode *node;           ///< Function or test whose body is still missing.
@@ -447,6 +469,13 @@ struct ParserContext
     // Lambdas
     LambdaRef *global_lambdas; ///< All lambdas generated during parsing, in creation order.
 
+    // What --incremental needs to know which modules changed and how (driver_incremental.c).
+    ParsedSource *parsed_sources;
+    BodyExtent *body_extents;
+    /// --incremental: whether the analysis can skip a function, impl or test, whose code the
+    /// last build already compiled unchanged (cg_declaration_is_clean); NULL checks everything.
+    int (*skips_declaration)(struct ParserContext *ctx, ASTNode *node);
+
 // Generics
 #define MAX_KNOWN_GENERICS 1024
     GenericParameter
@@ -539,10 +568,16 @@ struct ParserContext
     zmap_FileSet c_typedef_types;  ///< C typedef name -> the type it names as C text.
     zmap_FileSet c_variable_types; ///< C variable name -> its type as C text.
     zmap_FileSet c_macro_names;    ///< C macro that is only another name -> that name.
-    StringList c_system_includes;  ///< The headers of `include <x.h>`, as written.
-    int c_system_headers_read;     ///< Those and the preamble's are in the maps above.
-    char **extern_symbols;         ///< Explicitly declared extern symbols.
-    int extern_symbol_count;       ///< Count of external symbols.
+    /// The first function or variable that C code of the program (a top-level `raw` block or
+    /// a header included with `include "..."`) defines with external linkage, and where:
+    /// --incremental cannot put that code in more than one unit. NULL when there is none.
+    const char *c_external_definition;
+    const char *c_external_definition_file;
+    int c_external_definition_line; ///< 1-based.
+    StringList c_system_includes;   ///< The headers of `include <x.h>`, as written.
+    int c_system_headers_read;      ///< Those and the preamble's are in the maps above.
+    char **extern_symbols;          ///< Explicitly declared extern symbols.
+    int extern_symbol_count;        ///< Count of external symbols.
 
     // Codegen context (mutable state during code generation):
     struct
@@ -578,6 +613,21 @@ struct ParserContext
         int written_body_count;
         const char **left_out_bodies; ///< Sorted C names of the bodies it left out.
         int left_out_body_count;
+
+        /// With --split-c (codegen_units.c): the header, the file the emitter started with, and
+        /// the units opened (struct CodegenUnit, codegen.h).
+        FILE *split_header;
+        struct CodegenUnit *split_units;
+        /// With --incremental, the units this build does not write again: their module's text
+        /// and every module's interface did not change (incremental_choose_clean_units).
+        char **clean_units;
+        int clean_unit_count;
+        FILE *split_sink;                    ///< Where what is written for a clean unit goes.
+        struct CodegenHeader *split_headers; ///< The headers of prototypes (codegen.h).
+        char **foreign_impl_units;           ///< cg_has_foreign_impl, computed once.
+        int foreign_impl_unit_count;
+        int foreign_impls_known;
+        const char *current_unit; ///< The unit written to now; NULL for the header.
     } cg;
 
     // Type Validation
@@ -1201,6 +1251,13 @@ ASTNode *find_struct_field(ParserContext *ctx, Type *struct_type, const char *fi
 ASTNode *parse_function(ParserContext *ctx, Lexer *l, int is_extern, const char *link_name,
                         int is_export);
 void push_pending_body(ParserContext *ctx, PendingBody *pending);
+/** @brief Records that the parser read `text` as the file `path` (ParsedSource). */
+void record_parsed_source(ParserContext *ctx, const char *path, const char *text);
+/**
+ * @brief Skips the braced body at `l`, as skip_braced_block, and records where it is
+ *        (BodyExtent): a body that only its module's code depends on.
+ */
+int skip_module_private_body(ParserContext *ctx, Lexer *l);
 void check_unused_parameters(ParserContext *ctx, Scope *scope, const char *func_name);
 void parse_pending_bodies(ParserContext *ctx);
 /**
@@ -1402,6 +1459,11 @@ void record_file_dependency(ParserContext *ctx, const char *importer, const char
  *        imports it, directly or through the modules it imports.
  */
 int file_sees(ParserContext *ctx, const char *from, const char *to);
+/**
+ * @brief Every file `from` sees (file_sees), itself included, in one walk of the imports: for
+ *        many questions about one file. Returns how many it put in `*files`.
+ */
+int files_seen_from(ParserContext *ctx, const char *from, const char ***files);
 void mark_file_imported(ParserContext *ctx, const char *path);
 /**
  * @brief Records `path` as the file the program starts in, being read: a module that imports it

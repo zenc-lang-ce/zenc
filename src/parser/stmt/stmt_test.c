@@ -52,7 +52,7 @@ ASTNode *parse_test(ParserContext *ctx, Lexer *l)
     pending->body_start = *l;
     pending->scope = ctx->current_scope;
     pending->in_method_with_self = ctx->in_method_with_self;
-    if (!skip_braced_block(l))
+    if (!skip_module_private_body(ctx, l))
     {
         return NULL;
     }

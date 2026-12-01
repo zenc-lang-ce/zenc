@@ -88,5 +88,17 @@ void arg_list_add_from_string(ArgList *list, const char *str);
  */
 int build_compile_arg_list(ArgList *list, const char *outfile, const char *temp_source_file,
                            ZenCompiler *compiler);
+/**
+ * @brief The command that compiles one unit of a split C (`unit`) into `object`, with the flags
+ *        and include paths of build_compile_arg_list (--incremental).
+ */
+void build_unit_compile_arg_list(ArgList *list, const char *object, const char *unit,
+                                 ZenCompiler *compiler);
+/**
+ * @brief The command that links `objects` and the program's own C files into `outfile`, with the
+ *        libraries of build_compile_arg_list (--incremental).
+ */
+void build_link_arg_list(ArgList *list, const char *outfile, const char *const *objects,
+                         size_t object_count, ZenCompiler *compiler);
 
 #endif

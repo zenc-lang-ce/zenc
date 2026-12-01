@@ -657,6 +657,63 @@ if [ -f "$workdir/linkage/whole.c" ] && grep -q 'never_called' "$workdir/linkage
 else
     check "a build without --prune-unused keeps unused functions in its C" 0
 fi
+
+# --incremental: the C split by module in <output>.zc-cache. A change inside a function body
+# compiles one unit again, and the program sees it; a change to what other modules see generates
+# and compiles again only the modules that see it (other.zc does not). The warnings of a module
+# not checked again are repeated.
+mkdir -p "$workdir/incremental"
+printf 'import "std/io.zc"\nimport "./part.zc"\nimport "./other.zc"\nfn main() {\n    println(f"{value() + other()}");\n}\n' > "$workdir/incremental/main.zc"
+printf 'fn value() -> int { return 1; }\n' > "$workdir/incremental/part.zc"
+printf 'fn other() -> int {\n    return 0;\n    return 9;\n}\n' > "$workdir/incremental/other.zc"
+# Prints "<units compiled> <units> <units not generated again> <warnings repeated>".
+inc_build() {
+    local out
+    out=$("$ZC" -v build -w --incremental "$workdir/incremental/main.zc" -o "$workdir/incremental/main" 2>&1)
+    echo "$(echo "$out" | sed -n 's/.*Compiling \([0-9]*\) of \([0-9]*\) units.*(\([0-9]*\) not.*/\1 \2 \3/p') $(echo "$out" | grep -c "Unreachable code")"
+}
+read -r c1 total k1 w1 <<< "$(inc_build)"
+out1=$("$workdir/incremental/main" 2>&1)
+printf 'fn value() -> int { return 2; }\n' > "$workdir/incremental/part.zc"
+read -r c2 _ k2 w2 <<< "$(inc_build)"
+out2=$("$workdir/incremental/main" 2>&1)
+printf 'fn value() -> int { return 3; }\nfn extra() -> int { return 4; }\n' > "$workdir/incremental/part.zc"
+read -r c3 _ k3 w3 <<< "$(inc_build)"
+out3=$("$workdir/incremental/main" 2>&1)
+if [ "$out1" = "1" ] && [ "$out2" = "2" ] && [ "$out3" = "3" ] &&
+    [ "$c1" = "$total" ] && [ "$k1" = "0" ] &&
+    [ "$c2" = "1" ] && [ "$k2" = "$((total - 1))" ] &&
+    [ "$c3" -gt 1 ] && [ "$c3" -lt "$total" ] && [ "$k3" -gt 0 ] && [ "$k3" -lt "$((total - 1))" ] &&
+    [ "$w1" = "1" ] && [ "$w2" = "1" ] && [ "$w3" = "1" ]; then
+    check "--incremental compiles again only the module whose body changed" 1
+else
+    echo "    builds: '$c1 $total $k1' '$c2 $k2' '$c3 $k3', outputs: '$out1' '$out2' '$out3', warnings: $w1 $w2 $w3"
+    check "--incremental compiles again only the module whose body changed" 0
+fi
+# Every unit sees the C of `raw` blocks: a type one module declares there serves another. A
+# function or variable defined there with external linkage would be defined once per unit, so
+# --incremental says so and builds the program as usual.
+mkdir -p "$workdir/incremental_raw"
+printf 'raw {\n    typedef struct CBox { int v; } CBox;\n    static int cbox_twice(CBox *b) { return b->v * 2; }\n}\nextern struct CBox;\nextern fn cbox_twice(b: CBox*) -> int;\nfn make_box(v: int) -> CBox { return CBox { v: v }; }\n' > "$workdir/incremental_raw/box.zc"
+printf 'import "./box.zc"\nfn twice_of(b: CBox*) -> int { return cbox_twice(b); }\n' > "$workdir/incremental_raw/user.zc"
+printf 'import "std/io.zc"\nimport "./box.zc"\nimport "./user.zc"\nfn main() {\n    let b = make_box(21);\n    println(f"{twice_of(&b)}");\n}\n' > "$workdir/incremental_raw/main.zc"
+out=$("$ZC" -v build -w --incremental "$workdir/incremental_raw/main.zc" -o "$workdir/incremental_raw/main" 2>&1)
+if [ "$("$workdir/incremental_raw/main" 2>&1)" = "42" ] && echo "$out" | grep -q 'Compiling [0-9]* of [0-9]* units'; then
+    check "--incremental: a type of a raw block serves every unit" 1
+else
+    echo "$out" | tail -5
+    check "--incremental: a type of a raw block serves every unit" 0
+fi
+printf 'raw {\n    int c_total(int a, int b) { return a + b; }\n}\nextern fn c_total(a: int, b: int) -> int;\n' >> "$workdir/incremental_raw/box.zc"
+printf 'import "std/io.zc"\nimport "./box.zc"\nfn main() {\n    println(f"{c_total(40, 2)}");\n}\n' > "$workdir/incremental_raw/main.zc"
+out=$("$ZC" build -w --incremental "$workdir/incremental_raw/main.zc" -o "$workdir/incremental_raw/main" 2>&1)
+if [ "$("$workdir/incremental_raw/main" 2>&1)" = "42" ] &&
+    echo "$out" | grep -q '`c_total`, which C code defines with external linkage at .*box.zc:9'; then
+    check "--incremental names a C definition with external linkage and builds as usual" 1
+else
+    echo "$out" | tail -5
+    check "--incremental names a C definition with external linkage and builds as usual" 0
+fi
 # --prune-unused reports how many functions it left out, and -v which ones.
 out=$("$ZC" build -w --prune-unused -v "$workdir/linkage/whole.zc" -o "$workdir/linkage/whole" 2>&1)
 if echo "$out" | grep -Eq 'Pruned [0-9]+ of [0-9]+ functions \([0-9]+%\)' &&

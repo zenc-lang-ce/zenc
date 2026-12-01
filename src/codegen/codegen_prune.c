@@ -224,6 +224,11 @@ static void emit_all_bodies(ParserContext *ctx, ASTNode *funcs)
         {
             continue;
         }
+        cg_use_unit(ctx, declaration_unit(ctx, node));
+        if (cg_declaration_is_clean(ctx, node))
+        {
+            continue; // --incremental: the cached C of its unit has it
+        }
         if (node->cfg_condition)
         {
             EMIT(ctx, "#if %s\n", node->cfg_condition);
@@ -234,6 +239,7 @@ static void emit_all_bodies(ParserContext *ctx, ASTNode *funcs)
             EMIT(ctx, "#endif\n");
         }
     }
+    cg_use_header(ctx);
 }
 
 void emit_function_bodies(ParserContext *ctx, ASTNode *funcs)

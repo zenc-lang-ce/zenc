@@ -34,6 +34,12 @@ static void scan_c_header_contents(ParserContext *ctx, const char *path, int dep
         return;
     }
 
+    if (header->external_definition && !ctx->c_external_definition)
+    {
+        ctx->c_external_definition = xstrdup(header->external_definition);
+        ctx->c_external_definition_file = xstrdup(path);
+        ctx->c_external_definition_line = header->external_definition_line + 1;
+    }
     register_c_header_types(ctx, header);
     for (int i = 0; i < header->symbol_count; i++)
     {
@@ -543,6 +549,10 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
     }
 
     char *src = load_file(fn, ctx->current_filename, ctx->config);
+    if (src)
+    {
+        record_parsed_source(ctx, fn, src);
+    }
     if (!src)
     {
         if (!src)

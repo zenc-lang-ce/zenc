@@ -21,8 +21,8 @@ import "../core.zc"
 
 raw {
 #ifdef _WIN32
-    int _z_net_initialized = 0;
-    void _z_net_ensure_init(void) {
+    static int _z_net_initialized = 0;
+    static void _z_net_ensure_init(void) {
         if (!_z_net_initialized) {
             WSADATA wsaData;
             WSAStartup(MAKEWORD(2, 2), &wsaData);
@@ -30,7 +30,7 @@ raw {
         }
     }
 #else
-    void _z_net_ensure_init(void) {}
+    static void _z_net_ensure_init(void) {}
 #endif
 
     static ssize_t _z_socket(int domain, int type, int proto) {

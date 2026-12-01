@@ -1196,7 +1196,8 @@ static const char *path_below(const char *path, const char *dir, size_t dir_len)
     return is_path_sep(path[dir_len]) ? path + dir_len + 1 : NULL;
 }
 
-char *module_tag(ParserContext *ctx, const char *path)
+// module_tag without its cache.
+static char *compute_module_tag(ParserContext *ctx, const char *path)
 {
     char *absolute = path ? realpath(path, NULL) : NULL;
     char *real = xstrdup(absolute ? absolute : (path ? path : "?"));
@@ -1279,6 +1280,20 @@ char *module_tag(ParserContext *ctx, const char *path)
         }
     }
     *out = '\0';
+    return tag;
+}
+
+char *module_tag(ParserContext *ctx, const char *path)
+{
+    // Asked for each declaration codegen writes: realpath once per file.
+    const char *key = path ? path : "";
+    const char **known = zmap_get(&ctx->imports.module_tags, key);
+    if (known)
+    {
+        return (char *)*known;
+    }
+    char *tag = compute_module_tag(ctx, path);
+    zmap_put(&ctx->imports.module_tags, xstrdup(key), tag);
     return tag;
 }
 
@@ -1368,6 +1383,41 @@ int file_sees(ParserContext *ctx, const char *from, const char *to)
 {
     zvec_Text seen = {0};
     return file_reaches(ctx, from, to, &seen);
+}
+
+int files_seen_from(ParserContext *ctx, const char *from, const char ***files)
+{
+    int count = 0;
+    int capacity = 16;
+    const char **seen = xmalloc(sizeof(char *) * (size_t)capacity);
+    seen[count++] = from;
+    // `seen` is also the queue: the files from `next` on have not been followed yet.
+    for (int next = 0; next < count; next++)
+    {
+        for (FileDependency *d = ctx->file_dependencies; d; d = d->next)
+        {
+            if (strcmp(d->importer, seen[next]) != 0)
+            {
+                continue;
+            }
+            int known = 0;
+            for (int i = 0; i < count && !known; i++)
+            {
+                known = strcmp(seen[i], d->imported) == 0;
+            }
+            if (!known)
+            {
+                if (count == capacity)
+                {
+                    capacity *= 2;
+                    seen = xrealloc(seen, sizeof(char *) * (size_t)capacity);
+                }
+                seen[count++] = d->imported;
+            }
+        }
+    }
+    *files = seen;
+    return count;
 }
 
 void begin_primary_file(ParserContext *ctx, const char *path)

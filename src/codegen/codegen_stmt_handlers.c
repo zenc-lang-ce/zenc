@@ -217,7 +217,9 @@ void handle_node_function(ParserContext *ctx, ASTNode *node)
         }
     }
 
-    if (node->func.is_inline)
+    // Split, its unit defines it as any function: an `inline` there would need a definition
+    // elsewhere for the calls of other units it does not expand.
+    if (node->func.is_inline && !cg_is_split(ctx))
     {
         EMIT(ctx, "inline ");
     }

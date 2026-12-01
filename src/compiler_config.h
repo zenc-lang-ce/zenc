@@ -56,6 +56,12 @@ typedef struct CompilerConfig
     int warn_as_errors;
     int no_suppress_warnings;
     int prune_unused; ///< --prune-unused: a whole program leaves out what nothing reaches.
+    /// --split-c DIR: the C goes to DIR, split into a header and one file per module
+    /// (codegen_units.c); NULL for one file.
+    const char *split_dir;
+    /// --incremental: zc build splits the C into units in a cache beside the output and compiles
+    /// again only the units whose text changed (driver_incremental.c).
+    int incremental;
     int misra_mode;
     int misra_output; ///< 1 = prefer MISRA-conforming generated C.
     uint64_t diag_mask;

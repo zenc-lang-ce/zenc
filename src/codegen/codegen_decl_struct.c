@@ -300,7 +300,7 @@ static void emit_struct_defs_internal(ParserContext *ctx, ASTNode *node, Visited
                     Type *pt = v->variant.payload;
                     if (pt->kind == TYPE_TUPLE)
                     {
-                        EMIT(ctx, "%s %s(", final_name, vsym);
+                        EMIT(ctx, "%s%s %s(", header_definition_prefix(ctx), final_name, vsym);
                         emit_variant_constructor_params(ctx, pt);
                         EMIT(ctx, ") {\n");
                         int i = pt->count;
@@ -330,7 +330,7 @@ static void emit_struct_defs_internal(ParserContext *ctx, ASTNode *node, Visited
                     }
                     else
                     {
-                        EMIT(ctx, "%s %s(", final_name, vsym);
+                        EMIT(ctx, "%s%s %s(", header_definition_prefix(ctx), final_name, vsym);
                         emit_c_decl(ctx, pt, "v");
                         if (ctx->config->use_cpp)
                         {
@@ -350,13 +350,13 @@ static void emit_struct_defs_internal(ParserContext *ctx, ASTNode *node, Visited
                 {
                     if (ctx->config->use_cpp)
                     {
-                        EMIT(ctx, "%s %s() { %s _res = {}; _res.tag=%s_Tag; return _res; }\n",
-                             final_name, vsym, final_name, vsym);
+                        EMIT(ctx, "%s%s %s() { %s _res = {}; _res.tag=%s_Tag; return _res; }\n",
+                             header_definition_prefix(ctx), final_name, vsym, final_name, vsym);
                     }
                     else
                     {
-                        EMIT(ctx, "%s %s() { return (%s){.tag=%s_Tag}; }\n", final_name, vsym,
-                             final_name, vsym);
+                        EMIT(ctx, "%s%s %s() { return (%s){.tag=%s_Tag}; }\n",
+                             header_definition_prefix(ctx), final_name, vsym, final_name, vsym);
                     }
                 }
                 v = v->next;
@@ -581,6 +581,7 @@ static void emit_trait_wrappers_internal(ParserContext *ctx, ASTNode *node,
                 const char *orig = m->func.is_method ? m->func.name : NULL;
                 int is_const_self = (m->func.count > 0 && m->func.arg_types &&
                                      m->func.arg_types[0] && m->func.arg_types[0]->is_const);
+                EMIT(ctx, "%s", header_definition_prefix(ctx));
                 char *after = emit_function_head(
                     ctx, trait_method_type(ctx, m->func.ret_type_info, trait_type),
                     mangle_method_symbol(node->trait.name, NULL, orig));

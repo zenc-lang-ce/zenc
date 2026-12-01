@@ -11,6 +11,7 @@
 #include "analysis/const_fold.h"
 #include "utils/utils.h"
 #include "ast/primitives.h"
+#include "utils/c_headers.h"
 
 // The attributes of a top-level `let` go to every variable it declares
 // (`static let a = 1, b = 2;`), not only to the first one.
@@ -147,6 +148,22 @@ void parse_pending_declarations(ParserContext *ctx)
     ctx->imports.current_module_prefix = saved_prefix;
     ctx->current_filename = saved_filename;
     ctx->current_scope = saved_scope;
+}
+
+// Notes the first function or variable a top-level `raw` block defines with external linkage
+// (ParserContext.c_external_definition). Its text starts on the line of `raw`.
+static void note_raw_external_definition(ParserContext *ctx, Token raw, const char *content)
+{
+    char name[MAX_SHORT_MSG_LEN];
+    int line = 0;
+    if (ctx->c_external_definition ||
+        !c_headers_external_definition(content, name, sizeof(name), &line))
+    {
+        return;
+    }
+    ctx->c_external_definition = xstrdup(name);
+    ctx->c_external_definition_file = xstrdup(ctx->current_filename);
+    ctx->c_external_definition_line = raw.line + line;
 }
 
 static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
@@ -490,6 +507,7 @@ static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
                 s = ast_create(NODE_RAW_STMT);
                 s->token = t;
                 s->raw_stmt.content = content;
+                note_raw_external_definition(ctx, t, content);
             }
             else if (is_token(t, "const"))
             {

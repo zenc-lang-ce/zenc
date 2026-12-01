@@ -274,6 +274,16 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         return;
     }
 
+    // --incremental: the code of a module that did not change was checked by the last build.
+    if (tc->pctx->skips_declaration &&
+        (node->kind == NODE_FUNCTION || node->kind == NODE_IMPL || node->kind == NODE_IMPL_TRAIT ||
+         node->kind == NODE_TEST) &&
+        tc->pctx->skips_declaration(tc->pctx, node))
+    {
+        RECURSION_EXIT(tc->pctx);
+        return;
+    }
+
     switch (node->kind)
     {
     case NODE_ROOT:
