@@ -24,6 +24,7 @@ static int cast_starts_here(ParserContext *ctx, Token name_token, int has_path, 
                          next.kind == TOK_FLOAT || next.kind == TOK_CHAR ||
                          next.kind == TOK_FSTRING || next.kind == TOK_RAW_STRING ||
                          next.kind == TOK_IDENT || next.kind == TOK_LPAREN ||
+                         next.kind == TOK_SIZEOF || next.kind == TOK_NOT ||
                          (next.kind == TOK_OP && (is_token(next, "&") || is_token(next, "*") ||
                                                   is_token(next, "**") || is_token(next, "!")));
     // A unary operator, an array literal or an intrinsic also start an operand, but after a
