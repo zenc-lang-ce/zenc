@@ -1,0 +1,70 @@
+// A module with globals and constants named as the other module's and the program's.
+def LIMIT = 3;
+def DOUBLE = LIMIT * 2;
+let count: int = 3;
+let first: int = 1, second: int = 2;
+let table: [int; LIMIT];
+
+enum Level { Low = LIMIT, High }
+
+struct Grid {
+    cells: [int; DOUBLE];
+}
+
+struct Held {
+    id: int;
+}
+
+impl Drop for Held {
+    fn drop(self) {
+        dropped = dropped + self.id;
+    }
+}
+
+let dropped: int = 0;
+let held: Held = Held { id: 5 };
+
+fn get() -> int {
+    return count;
+}
+
+fn bump() {
+    count = count + 1;
+}
+
+fn limits() -> int {
+    return LIMIT + DOUBLE;
+}
+
+fn pair() -> int {
+    return first + second;
+}
+
+fn parameter(count: int) -> int {
+    return count;
+}
+
+fn local() -> int {
+    let count = 40;
+    return count;
+}
+
+fn sizes() -> int {
+    let grid: Grid;
+    return (int)(sizeof(grid.cells) / sizeof(int)) + (int)(sizeof(table) / sizeof(int));
+}
+
+fn replace() -> int {
+    held = Held { id: 7 };
+    return dropped;
+}
+
+fn address() -> int* {
+    return &count;
+}
+
+fn calls() -> int {
+    static let count: int = 0;
+    count = count + 1;
+    return count;
+}

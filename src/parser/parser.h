@@ -1361,12 +1361,12 @@ char *type_declaration_name(ParserContext *ctx, const char *name);
  */
 char *qualified_type_name(ParserContext *ctx, const char *scope, const char *name);
 /**
- * @brief The function a bare name names where it is written: one the file imports by name or
- *        with `as *`, or, in a module parsed with a prefix, the module's own (`prefix__helper`)
- *        before a function of the program called so. NULL when it names neither, or when a
- *        local or a parameter called so hides it. Same rule as type_declaration_name.
+ * @brief The function, global or `def` a bare name names where it is written: one the file
+ *        imports by name or with `as *`, or, in a module parsed with a prefix, the module's own
+ *        (`prefix__helper`) before one of the program called so. NULL when it names neither, or
+ *        when a local or a parameter called so hides it. Same rule as type_declaration_name.
  */
-char *module_function_name(ParserContext *ctx, const char *name);
+char *module_value_name(ParserContext *ctx, const char *name);
 /**
  * @brief A type as the program writes it (type_to_zen_c_string_with), with a struct or enum of
  * a module written as its importer writes it: `math::Vector`, not `_math__Vector`.
