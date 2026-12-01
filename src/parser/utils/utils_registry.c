@@ -508,7 +508,7 @@ static const char *declaration_c_name(ASTNode *decl)
         return decl->type_alias.alias;
     case NODE_CONST:
     case NODE_VAR_DECL:
-        return decl->var_decl.name;
+        return variable_c_name(decl);
     default:
         return NULL;
     }
@@ -630,10 +630,12 @@ static int is_type_declaration(ASTNode *decl)
     return decl->kind == NODE_STRUCT || decl->kind == NODE_ENUM;
 }
 
-// A function the program calls by its name: not a generic one, which is a template.
-static int is_function_declaration(ASTNode *decl)
+// What the program reads by its bare name in an expression: a function (not a generic one,
+// which is a template), a global or a `def`.
+static int is_value_declaration(ASTNode *decl)
 {
-    return decl->kind == NODE_FUNCTION && decl->func.generic_param_count == 0;
+    return (decl->kind == NODE_FUNCTION && decl->func.generic_param_count == 0) ||
+           decl->kind == NODE_VAR_DECL || decl->kind == NODE_CONST;
 }
 
 char *module_type_name(ParserContext *ctx, const char *name)
@@ -990,24 +992,24 @@ char *qualified_type_name(ParserContext *ctx, const char *scope, const char *nam
     return c_name ? xstrdup(c_name) : module_member_name(ctx, mod, name);
 }
 
-char *module_function_name(ParserContext *ctx, const char *name)
+char *module_value_name(ParserContext *ctx, const char *name)
 {
     ZenSymbol *local = find_symbol_entry(ctx, name);
     if (local && local->is_local)
     {
         return NULL;
     }
-    // Imported one by one, or with `as *`: the module's function, as type_declaration_name
-    // finds a type.
+    // Imported one by one, or with `as *`: the module's function or global, as
+    // type_declaration_name finds a type.
     SelectiveImport *imported = imported_by_name(ctx, ctx->current_filename, name);
     ASTNode *decl = imported && imported->source_path
                         ? find_file_declaration(ctx, imported->source_path, imported->symbol)
                         : NULL;
-    if (decl && is_function_declaration(decl))
+    if (decl && is_value_declaration(decl))
     {
         return imported_c_name(ctx, imported);
     }
-    return module_own_name(ctx, name, is_function_declaration);
+    return module_own_name(ctx, name, is_value_declaration);
 }
 
 // The name programs write for the struct or enum `name`, kept when its C name got a module

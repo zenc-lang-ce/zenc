@@ -24,6 +24,7 @@ static int cast_starts_here(ParserContext *ctx, Token name_token, int has_path, 
                          next.kind == TOK_FLOAT || next.kind == TOK_CHAR ||
                          next.kind == TOK_FSTRING || next.kind == TOK_RAW_STRING ||
                          next.kind == TOK_IDENT || next.kind == TOK_LPAREN ||
+                         next.kind == TOK_SIZEOF || next.kind == TOK_NOT ||
                          (next.kind == TOK_OP && (is_token(next, "&") || is_token(next, "*") ||
                                                   is_token(next, "**") || is_token(next, "!")));
     // A unary operator, an array literal or an intrinsic also start an operand, but after a
@@ -1024,13 +1025,13 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
             }
         }
 
-        // A bare `helper` names the function imported so, or the own one of a module parsed
-        // with a prefix.
-        char *own_function = (!variant.member && !owner) ? module_function_name(ctx, acc) : NULL;
-        if (own_function)
+        // A bare `helper` or `count` names the function or the global imported so, or the own
+        // one of a module parsed with a prefix.
+        char *own_value = (!variant.member && !owner) ? module_value_name(ctx, acc) : NULL;
+        if (own_value)
         {
             zfree(acc);
-            acc = own_function;
+            acc = own_value;
         }
 
         FuncSig *sig = find_func(ctx, acc);

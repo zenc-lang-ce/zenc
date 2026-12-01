@@ -890,13 +890,13 @@ void codegen_c_program(ParserContext *ctx, ASTNode *node)
                 if (struct_ref->node && (struct_ref->node->kind == NODE_VAR_DECL ||
                                          struct_ref->node->kind == NODE_CONST))
                 {
-                    const char *var_name = struct_ref->node->var_decl.name;
+                    const char *var_name = variable_c_name(struct_ref->node);
                     const char *var_cfg = struct_ref->node->cfg_condition;
                     ASTNode *check = merged_globals;
                     while (check)
                     {
                         if ((check->kind == NODE_VAR_DECL || check->kind == NODE_CONST) &&
-                            check->var_decl.name && strcmp(check->var_decl.name, var_name) == 0 &&
+                            check->var_decl.name && strcmp(variable_c_name(check), var_name) == 0 &&
                             ((check->cfg_condition == NULL && var_cfg == NULL) ||
                              (check->cfg_condition && var_cfg &&
                               strcmp(check->cfg_condition, var_cfg) == 0)))

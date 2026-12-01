@@ -52,7 +52,7 @@ static void emit_global(ParserContext *ctx, ASTNode *node, int as_extern)
     }
     if (declared)
     {
-        emit_var_decl_type(ctx, node->type_info, node->var_decl.name);
+        emit_var_decl_type(ctx, node->type_info, variable_c_name(node));
     }
     else
     {
@@ -64,18 +64,18 @@ static void emit_global(ParserContext *ctx, ASTNode *node, int as_extern)
 
         if (inferred)
         {
-            emit_var_decl_type(ctx, node->var_decl.init_expr->type_info, node->var_decl.name);
+            emit_var_decl_type(ctx, node->var_decl.init_expr->type_info, variable_c_name(node));
         }
         else if (as_extern && node->var_decl.init_expr)
         {
             // An `extern` cannot be `__auto_type`: the type of its value, without its value.
             EMIT(ctx, "__typeof__((");
             codegen_expression(ctx, node->var_decl.init_expr);
-            EMIT(ctx, ")) %s", c_name(ctx, node->var_decl.name));
+            EMIT(ctx, ")) %s", c_name(ctx, variable_c_name(node)));
         }
         else
         {
-            emit_auto_declaration(ctx, node->var_decl.init_expr, c_name(ctx, node->var_decl.name));
+            emit_auto_declaration(ctx, node->var_decl.init_expr, c_name(ctx, variable_c_name(node)));
         }
         if (inferred)
         {
@@ -85,7 +85,7 @@ static void emit_global(ParserContext *ctx, ASTNode *node, int as_extern)
     // A `def` of an integer type is its value: the C does not depend on the order of the
     // constants it names (`def M = N * 2;` before `def N = 4;`).
     ZenSymbol *constant =
-        node->kind == NODE_CONST ? find_symbol_entry(ctx, node->var_decl.name) : NULL;
+        node->kind == NODE_CONST ? find_symbol_entry(ctx, variable_c_name(node)) : NULL;
     // The type the C declares it with: the written one, or its value's.
     Type *c_type = declared                   ? node->type_info
                    : node->var_decl.init_expr ? node->var_decl.init_expr->type_info
@@ -155,11 +155,11 @@ static void emit_global(ParserContext *ctx, ASTNode *node, int as_extern)
         {
             if (as_extern)
             {
-                EMIT(ctx, "extern int __z_drop_flag_%s;\n", node->var_decl.name);
+                EMIT(ctx, "extern int __z_drop_flag_%s;\n", variable_c_name(node));
             }
             else
             {
-                EMIT(ctx, "int __z_drop_flag_%s = %d;\n", node->var_decl.name,
+                EMIT(ctx, "int __z_drop_flag_%s = %d;\n", variable_c_name(node),
                      node->var_decl.init_expr ? 1 : 0);
             }
         }
