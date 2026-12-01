@@ -1470,7 +1470,7 @@ static void check_instantiations(TypeChecker *tc)
 int analyze_program(ParserContext *ctx, ASTNode *root)
 {
     propagate_drop_traits(ctx);
-    if (!validate_types(ctx) || !validate_function_definitions(ctx, root))
+    if (!validate_types(ctx) || !validate_definitions(ctx, root))
     {
         return -1;
     }

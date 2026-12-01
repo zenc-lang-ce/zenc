@@ -93,9 +93,15 @@ ASTNode *parse_def(ParserContext *ctx, Lexer *l, int is_export)
     Type *sym_type = type_obj ? type_clone(type_obj) : type_new(TYPE_UNKNOWN);
     sym_type->is_const = 1;
 
+    // A global of a module is registered by its C name, as its functions are (variable_c_name).
+    int is_global = !ctx->current_scope || !ctx->current_scope->parent;
+    char *prefixed_name =
+        is_global ? module_prefixed_name(ctx, ctx->imports.current_module_prefix, ns) : NULL;
+    const char *symbol_name = prefixed_name ? prefixed_name : ns;
+
     // Use is_def flag for manifest constants
-    add_symbol_with_token(ctx, ns, sym_type, n, is_export);
-    ZenSymbol *sym_entry = find_symbol_entry(ctx, ns);
+    add_symbol_with_token(ctx, symbol_name, sym_type, n, is_export);
+    ZenSymbol *sym_entry = find_symbol_entry(ctx, symbol_name);
     if (sym_entry)
     {
         sym_entry->kind = SYM_CONSTANT;
@@ -114,10 +120,11 @@ ASTNode *parse_def(ParserContext *ctx, Lexer *l, int is_export)
     o->token = n;
     o->var_decl.name = ns;
     o->type_info = type_obj;
+    o->var_decl.module_prefix = ctx->imports.current_module_prefix;
+    o->var_decl.is_module_prefixed = prefixed_name != NULL;
 
     // A global's value is read once every declaration is: it may name one declared further down
     // (parse_pending_global_values).
-    int is_global = !ctx->current_scope || !ctx->current_scope->parent;
     if (is_global && !ctx->declarations_read)
     {
         wait_for_global_value(ctx, o, NULL, *l);

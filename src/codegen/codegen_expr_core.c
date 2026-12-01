@@ -206,25 +206,24 @@ static void codegen_lambda_expr(ParserContext *ctx, ASTNode *node)
 {
     if (node->lambda.is_bare)
     {
-        EMIT(ctx, "_lambda_%d", node->lambda.lambda_id);
+        EMIT(ctx, "%s", lambda_c_name(ctx, node));
         return;
     }
 
     if (node->lambda.capture_count > 0)
     {
-        int lid = node->lambda.lambda_id;
+        char *name = lambda_c_name(ctx, node);
+        int lid = node->lambda.number; // `_z_ctx_<lid>`: unique in the function it is written in
         if (ctx->config->use_cpp)
         {
             EMIT(ctx,
-                 "({ struct Lambda_%d_Ctx *_z_ctx_%d = (struct Lambda_%d_Ctx*)malloc(sizeof(struct "
-                 "Lambda_%d_Ctx));\n",
-                 lid, lid, lid, lid);
+                 "({ struct %s_Ctx *_z_ctx_%d = (struct %s_Ctx*)malloc(sizeof(struct %s_Ctx));\n",
+                 name, lid, name, name);
         }
         else
         {
-            EMIT(ctx,
-                 "({ struct Lambda_%d_Ctx *_z_ctx_%d = malloc(sizeof(struct Lambda_%d_Ctx));\n",
-                 lid, lid, lid);
+            EMIT(ctx, "({ struct %s_Ctx *_z_ctx_%d = malloc(sizeof(struct %s_Ctx));\n", name, lid,
+                 name);
         }
         for (int i = 0; i < node->lambda.capture_count; i++)
         {
@@ -311,26 +310,25 @@ static void codegen_lambda_expr(ParserContext *ctx, ASTNode *node)
         }
         if (ctx->config->use_cpp)
         {
-            EMIT(ctx, "z_closure_T _cl = {(void*)_lambda_%d, _z_ctx_%d, _lambda_%d_drop}; _cl; })",
-                 lid, lid, lid);
+            EMIT(ctx, "z_closure_T _cl = {(void*)%s, _z_ctx_%d, %s_drop}; _cl; })", name, lid,
+                 name);
         }
         else
         {
-            EMIT(ctx,
-                 "(z_closure_T){.func = _lambda_%d, .ctx = _z_ctx_%d, .drop = _lambda_%d_drop}; })",
-                 lid, lid, lid);
+            EMIT(ctx, "(z_closure_T){.func = %s, .ctx = _z_ctx_%d, .drop = %s_drop}; })", name, lid,
+                 name);
         }
     }
     else
     {
         if (ctx->config->use_cpp)
         {
-            EMIT(ctx, "(z_closure_T){ (void*)_lambda_%d, NULL, NULL }", node->lambda.lambda_id);
+            EMIT(ctx, "(z_closure_T){ (void*)%s, NULL, NULL }", lambda_c_name(ctx, node));
         }
         else
         {
-            EMIT(ctx, "((z_closure_T){.func = (void*)_lambda_%d, .ctx = NULL, .drop = NULL})",
-                 node->lambda.lambda_id);
+            EMIT(ctx, "((z_closure_T){.func = (void*)%s, .ctx = NULL, .drop = NULL})",
+                 lambda_c_name(ctx, node));
         }
     }
 }

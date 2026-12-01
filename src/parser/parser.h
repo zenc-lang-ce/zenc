@@ -446,7 +446,6 @@ struct ParserContext
 
     // Lambdas
     LambdaRef *global_lambdas; ///< All lambdas generated during parsing, in creation order.
-    int lambda_counter;        ///< Counter for generating unique lambda IDs.
 
 // Generics
 #define MAX_KNOWN_GENERICS 1024
@@ -1304,6 +1303,14 @@ TypeAlias *find_written_type_alias(ParserContext *ctx, const char *name);
 TypeAlias *find_module_type_alias(ParserContext *ctx, const char *scope, const char *name);
 char *extract_module_name(const char *path);
 char *module_prefix_for(ParserContext *ctx, const char *path);
+/**
+ * @brief The name of a module's file in C, which depends only on where the file is: its path
+ *        from the standard library's root (`std/vec.zc` is `std__vec`), or else from the
+ *        directory of the file the program starts in, with `up` for each directory above it
+ *        (`geo/shapes.zc` is `geo__shapes`, `../src/geo.zc` is `up__src__geo`). Without the
+ *        extension; a separator is `__`, any other character that cannot be in a C name `_`.
+ */
+char *module_tag(ParserContext *ctx, const char *path);
 int check_impl(ParserContext *ctx, const char *trait_name, const char *type_name);
 Instantiation *find_instantiation(ParserContext *ctx, const char *name);
 int check_opaque_alias_compat(ParserContext *ctx, Type *a, Type *b);
@@ -1354,12 +1361,12 @@ char *type_declaration_name(ParserContext *ctx, const char *name);
  */
 char *qualified_type_name(ParserContext *ctx, const char *scope, const char *name);
 /**
- * @brief The function a bare name names where it is written: one the file imports by name or
- *        with `as *`, or, in a module parsed with a prefix, the module's own (`prefix__helper`)
- *        before a function of the program called so. NULL when it names neither, or when a
- *        local or a parameter called so hides it. Same rule as type_declaration_name.
+ * @brief The function, global or `def` a bare name names where it is written: one the file
+ *        imports by name or with `as *`, or, in a module parsed with a prefix, the module's own
+ *        (`prefix__helper`) before one of the program called so. NULL when it names neither, or
+ *        when a local or a parameter called so hides it. Same rule as type_declaration_name.
  */
-char *module_function_name(ParserContext *ctx, const char *name);
+char *module_value_name(ParserContext *ctx, const char *name);
 /**
  * @brief A type as the program writes it (type_to_zen_c_string_with), with a struct or enum of
  * a module written as its importer writes it: `math::Vector`, not `_math__Vector`.

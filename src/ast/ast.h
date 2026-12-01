@@ -364,12 +364,16 @@ struct ASTNode
 
         struct
         {
-            char *name;
+            char *name; // As the program writes it; variable_c_name gives C's.
             ASTNode *init_expr;
             Type *type_info;
             int is_static;
             int is_thread_local;
             int is_export;
+            char *module_prefix; // C prefix of the module that declares a global (NULL if none)
+            // Whether the C name of a global is `name` with the module's prefix
+            // (variable_c_name), as module_prefixed_name decided when it was declared.
+            int is_module_prefixed;
         } var_decl;
 
         struct
@@ -677,6 +681,7 @@ struct ASTNode
             // Declaration context
             char *module_prefix;  // C prefix of the declaring module
             const char *filename; // Source file that declares the test
+            int number; ///< Its place among the tests of its file: its C name (test_c_name).
         } test_stmt;
 
         struct
@@ -752,7 +757,10 @@ struct ASTNode
             Token *param_tokens; // Where each name is written.
             ASTNode *body;
             int count;
-            int lambda_id;
+            /// The function, test or global whose code holds it, which names it in C
+            /// (lambda_c_name); NULL until codegen names it (name_lambdas).
+            ASTNode *owner;
+            int number; ///< Its place among the lambdas of `owner`, in source order.
             int is_expression;
             int is_bare; // 1 if should be emitted without void* ctx (for fn*)
             char **captured_vars;
@@ -1074,6 +1082,12 @@ Type *get_inner_type(Type *t);
  *        (`id__int32_t`, `Vec__int32_t__map__double`). The one rule for every function.
  */
 char *function_c_name(struct ASTNode *fn);
+/**
+ * @brief The C name of the `let` or `def` `decl`, from its written name: with its module's
+ *        prefix for a global of a module (`geo__count` for `count`), the name itself otherwise.
+ *        Symbols are registered by it.
+ */
+char *variable_c_name(struct ASTNode *decl);
 /**
  * @brief The C name of the method `fn`: its owner's (impl_target, the instance's type in an
  *        instance), its trait's if it implements one, and its written name (`Vec__int32_t__push`,

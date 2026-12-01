@@ -508,7 +508,7 @@ static const char *declaration_c_name(ASTNode *decl)
         return decl->type_alias.alias;
     case NODE_CONST:
     case NODE_VAR_DECL:
-        return decl->var_decl.name;
+        return variable_c_name(decl);
     default:
         return NULL;
     }
@@ -630,10 +630,12 @@ static int is_type_declaration(ASTNode *decl)
     return decl->kind == NODE_STRUCT || decl->kind == NODE_ENUM;
 }
 
-// A function the program calls by its name: not a generic one, which is a template.
-static int is_function_declaration(ASTNode *decl)
+// What the program reads by its bare name in an expression: a function (not a generic one,
+// which is a template), a global or a `def`.
+static int is_value_declaration(ASTNode *decl)
 {
-    return decl->kind == NODE_FUNCTION && decl->func.generic_param_count == 0;
+    return (decl->kind == NODE_FUNCTION && decl->func.generic_param_count == 0) ||
+           decl->kind == NODE_VAR_DECL || decl->kind == NODE_CONST;
 }
 
 char *module_type_name(ParserContext *ctx, const char *name)
@@ -990,24 +992,24 @@ char *qualified_type_name(ParserContext *ctx, const char *scope, const char *nam
     return c_name ? xstrdup(c_name) : module_member_name(ctx, mod, name);
 }
 
-char *module_function_name(ParserContext *ctx, const char *name)
+char *module_value_name(ParserContext *ctx, const char *name)
 {
     ZenSymbol *local = find_symbol_entry(ctx, name);
     if (local && local->is_local)
     {
         return NULL;
     }
-    // Imported one by one, or with `as *`: the module's function, as type_declaration_name
-    // finds a type.
+    // Imported one by one, or with `as *`: the module's function or global, as
+    // type_declaration_name finds a type.
     SelectiveImport *imported = imported_by_name(ctx, ctx->current_filename, name);
     ASTNode *decl = imported && imported->source_path
                         ? find_file_declaration(ctx, imported->source_path, imported->symbol)
                         : NULL;
-    if (decl && is_function_declaration(decl))
+    if (decl && is_value_declaration(decl))
     {
         return imported_c_name(ctx, imported);
     }
-    return module_own_name(ctx, name, is_function_declaration);
+    return module_own_name(ctx, name, is_value_declaration);
 }
 
 // The name programs write for the struct or enum `name`, kept when its C name got a module
@@ -1178,6 +1180,106 @@ char *module_prefix_for(ParserContext *ctx, const char *path)
     zmap_put(&ctx->imports.module_prefixes, stored_path, stored_prefix);
     zmap_put(&ctx->imports.prefix_owners, stored_prefix, stored_path);
     return prefix;
+}
+
+// `path` from `dir`, when `dir` is a directory above it (any separator matches any other);
+// otherwise NULL.
+static const char *path_below(const char *path, const char *dir, size_t dir_len)
+{
+    for (size_t i = 0; i < dir_len; i++)
+    {
+        if (path[i] != dir[i] && !(is_path_sep(path[i]) && is_path_sep(dir[i])))
+        {
+            return NULL;
+        }
+    }
+    return is_path_sep(path[dir_len]) ? path + dir_len + 1 : NULL;
+}
+
+char *module_tag(ParserContext *ctx, const char *path)
+{
+    char *absolute = path ? realpath(path, NULL) : NULL;
+    char *real = xstrdup(absolute ? absolute : (path ? path : "?"));
+    if (absolute)
+    {
+        libc_free(absolute);
+    }
+
+    // The standard library's root ends before its `std` directory (maybe_lock_std_root).
+    const char *std_root = ctx->config->std_root;
+    const char *relative = NULL;
+    if (std_root[0])
+    {
+        const char *below = path_below(real, std_root, strlen(std_root));
+        if (below && below - 1 == z_find_std_dir(below - 1))
+        {
+            relative = below;
+        }
+    }
+    const char *primary = ctx->imports.primary_real_path;
+    const char *primary_dir_end = primary ? z_path_last_sep(primary) : NULL;
+    if (!relative && primary_dir_end)
+    {
+        // From the directory of the program's file, `dir`: `../src/geo.zc` is `up/src/geo.zc`.
+        size_t dir_len = (size_t)(primary_dir_end - primary) + 1; // with its last separator
+        size_t common = 0; // after the last separator of the directories both start with
+        for (size_t i = 0;
+             i < dir_len && real[i] &&
+             (real[i] == primary[i] || (is_path_sep(real[i]) && is_path_sep(primary[i])));
+             i++)
+        {
+            if (is_path_sep(real[i]))
+            {
+                common = i + 1;
+            }
+        }
+        int ups = 0; // the directories of `dir` below the common ones
+        for (size_t i = common; i < dir_len; i++)
+        {
+            ups += is_path_sep(primary[i]);
+        }
+        char *with_ups = xmalloc((size_t)ups * 3 + strlen(real + common) + 1);
+        char *out = with_ups;
+        for (int u = 0; u < ups; u++)
+        {
+            memcpy(out, "up/", 3);
+            out += 3;
+        }
+        strcpy(out, real + common);
+        relative = with_ups;
+    }
+    if (!relative)
+    {
+        relative = real;
+        while (is_path_sep(*relative))
+        {
+            relative++;
+        }
+    }
+
+    const char *end = relative + strlen(relative);
+    const char *dot = strrchr(relative, '.');
+    if (dot && dot > relative && !is_path_sep(dot[-1]) &&
+        !strpbrk(dot, "/\\")) // the extension of the file, not a `.` of a directory
+    {
+        end = dot;
+    }
+    char *tag = xmalloc((size_t)(end - relative) * 2 + 1);
+    char *out = tag;
+    for (const char *c = relative; c < end; c++)
+    {
+        if (is_path_sep(*c))
+        {
+            *out++ = '_';
+            *out++ = '_';
+        }
+        else
+        {
+            *out++ = isalnum((unsigned char)*c) ? *c : '_';
+        }
+    }
+    *out = '\0';
+    return tag;
 }
 
 char *extract_module_name(const char *path)

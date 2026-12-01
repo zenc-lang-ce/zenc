@@ -1,0 +1,9 @@
+// EXPECT: FAIL
+// compiler/diagnostics: a global defined twice.
+
+let count: int = 3;
+let count: int = 5;
+
+fn main() -> int {
+    return count - 5;
+}

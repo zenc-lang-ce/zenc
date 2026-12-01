@@ -65,7 +65,7 @@ static void emit_globals_internal(ParserContext *ctx, ASTNode *node, VisitedModu
             }
             if (declared)
             {
-                emit_var_decl_type(ctx, node->type_info, node->var_decl.name);
+                emit_var_decl_type(ctx, node->type_info, variable_c_name(node));
             }
             else
             {
@@ -78,12 +78,12 @@ static void emit_globals_internal(ParserContext *ctx, ASTNode *node, VisitedModu
                 if (inferred)
                 {
                     emit_var_decl_type(ctx, node->var_decl.init_expr->type_info,
-                                       node->var_decl.name);
+                                       variable_c_name(node));
                 }
                 else
                 {
                     emit_auto_declaration(ctx, node->var_decl.init_expr,
-                                          c_name(ctx, node->var_decl.name));
+                                          c_name(ctx, variable_c_name(node)));
                 }
                 if (inferred)
                 {
@@ -93,7 +93,7 @@ static void emit_globals_internal(ParserContext *ctx, ASTNode *node, VisitedModu
             // A `def` of an integer type is its value: the C does not depend on the order of the
             // constants it names (`def M = N * 2;` before `def N = 4;`).
             ZenSymbol *constant =
-                node->kind == NODE_CONST ? find_symbol_entry(ctx, node->var_decl.name) : NULL;
+                node->kind == NODE_CONST ? find_symbol_entry(ctx, variable_c_name(node)) : NULL;
             // The type the C declares it with: the written one, or its value's.
             Type *c_type = declared                   ? node->type_info
                            : node->var_decl.init_expr ? node->var_decl.init_expr->type_info
@@ -158,7 +158,7 @@ static void emit_globals_internal(ParserContext *ctx, ASTNode *node, VisitedModu
                 ASTNode *def = named_type_def(ctx, t);
                 if (def && def->type_info && def->type_info->traits.has_drop)
                 {
-                    EMIT(ctx, "int __z_drop_flag_%s = %d;\n", node->var_decl.name,
+                    EMIT(ctx, "int __z_drop_flag_%s = %d;\n", variable_c_name(node),
                          node->var_decl.init_expr ? 1 : 0);
                 }
             }
@@ -487,7 +487,7 @@ int emit_tests_and_runner(ParserContext *ctx, ASTNode *node)
             {
                 EMIT(ctx, "#if %s\n", cur->cfg_condition);
             }
-            EMIT(ctx, "static int _z_test_%d() {\n", test_count);
+            EMIT(ctx, "static int %s() {\n", test_c_name(ctx, cur));
             EMIT(ctx, "fprintf(stderr, \"  TEST: %%s ... \", \"%s\");\n", cur->test_stmt.name);
             EMIT(ctx, "int _zc_before = _zc_test_failures;\n");
             int saved = ctx->cg.defer_count;
@@ -517,7 +517,6 @@ int emit_tests_and_runner(ParserContext *ctx, ASTNode *node)
         EMIT(ctx, "int _zc_total = 0;\n");
         EMIT(ctx, "_zc_in_test = 1;\n");
         cur = node;
-        int i = 0;
         while (cur)
         {
             if (cur->kind == NODE_TEST)
@@ -526,12 +525,11 @@ int emit_tests_and_runner(ParserContext *ctx, ASTNode *node)
                 {
                     EMIT(ctx, "#if %s\n", cur->cfg_condition);
                 }
-                EMIT(ctx, "_zc_total += _z_test_%d();\n", i);
+                EMIT(ctx, "_zc_total += %s();\n", test_c_name(ctx, cur));
                 if (cur->cfg_condition)
                 {
                     EMIT(ctx, "#endif\n");
                 }
-                i++;
             }
             cur = cur->next;
         }

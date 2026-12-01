@@ -1,0 +1,10 @@
+// EXPECT: FAIL
+// compiler/diagnostics: a global of a file imported without an alias has the name of one of the
+// program.
+import "./_redefined_global_other.zc";
+
+let shared_count: int = 3;
+
+fn main() -> int {
+    return shared_count - 3;
+}

@@ -591,17 +591,17 @@ ZenSymbol *tc_add_symbol(TypeChecker *tc, const char *name, Type *type, Token t,
 CFunctionLocals *tc_enter_c_function(TypeChecker *tc, ASTNode *function)
 {
     CFunctionLocals *previous = tc->c_function;
-    CFunctionLocals *f = tc->c_functions;
-    while (f && f->function != function)
+    if (!tc->c_functions.hash_func)
     {
-        f = f->next;
+        tc->c_functions = zmap_init(LocalsByFunction, zmap_hash_node, zmap_cmp_node);
     }
+    CFunctionLocals **found = zmap_get(&tc->c_functions, function);
+    CFunctionLocals *f = found ? *found : NULL;
     if (!f)
     {
         f = xcalloc(1, sizeof(CFunctionLocals));
         f->function = function;
-        f->next = tc->c_functions;
-        tc->c_functions = f;
+        zmap_put(&tc->c_functions, function, f);
     }
     tc->c_function = f;
     return previous;
@@ -625,20 +625,35 @@ static int is_local_of(CFunctionLocals *f, ZenSymbol *sym)
     return 0;
 }
 
-// Whether a local of `f` seen from the current scope has the C name `c_name`: a local declared
-// with it would hide that one in C, which C does not allow in every place (a lambda's body is
-// the block of its parameters; in C++ the body of a `for` cannot redeclare its variable).
-static int local_c_name_visible(TypeChecker *tc, CFunctionLocals *f, const char *c_name)
+// Whether `sym` is declared in `scope` or in a scope around it.
+static int is_visible_from(Scope *scope, const ZenSymbol *sym)
 {
-    for (Scope *scope = tc->pctx->current_scope; scope; scope = scope->parent)
+    for (; scope; scope = scope->parent)
     {
-        for (ZenSymbol *sym = scope->symbols; sym; sym = sym->next)
+        for (ZenSymbol *s = symbol_lookup_local(scope, sym->name); s; s = s->next_same_name)
         {
-            const char *sym_c_name = sym->link_name ? sym->link_name : sym->name;
-            if (sym_c_name && strcmp(sym_c_name, c_name) == 0 && is_local_of(f, sym))
+            if (s == sym)
             {
                 return 1;
             }
+        }
+    }
+    return 0;
+}
+
+// Whether a local of `f` seen from the current scope has the C name `c_name`: a local declared
+// with it would hide that one in C, which C does not allow in every place (a lambda's body is
+// the block of its parameters; in C++ the body of a `for` cannot redeclare its variable). The
+// locals of `f` are few; the scopes around it hold every global.
+static int local_c_name_visible(TypeChecker *tc, CFunctionLocals *f, const char *c_name)
+{
+    for (int i = 0; i < f->count; i++)
+    {
+        const LocalCName *local = &f->locals[i];
+        if (local->symbol && strcmp(local->c_name, c_name) == 0 &&
+            is_visible_from(tc->pctx->current_scope, local->symbol))
+        {
+            return 1;
         }
     }
     return 0;
