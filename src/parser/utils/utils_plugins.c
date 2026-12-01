@@ -9,6 +9,15 @@
 #include <ctype.h>
 #include "analysis/const_fold.h"
 
+/// Records `import plugin "name" as alias` so that `alias! { ... }` resolves to `name`.
+static void record_imported_plugin(ParserContext *ctx, const char *name, const char *alias)
+{
+    ImportedPlugin *p = xmalloc(sizeof(ImportedPlugin));
+    p->name = xstrdup(name);
+    p->alias = alias ? xstrdup(alias) : NULL;
+    zmap_put(&ctx->imports.imported_plugins, alias ? alias : p->name, p);
+}
+
 void register_plugin(ParserContext *ctx, const char *name, const char *alias)
 {
     ZPlugin *plugin = ctx->hook_find_plugin ? (ZPlugin *)ctx->hook_find_plugin(name) : NULL;
@@ -24,6 +33,14 @@ void register_plugin(ParserContext *ctx, const char *name, const char *alias)
                 ctx->hook_find_plugin ? (ZPlugin *)ctx->hook_find_plugin(last_slash + 1) : NULL;
         }
 #endif
+        // Loading a library runs its code: a mode that only reads the program records the
+        // import, so that its calls still resolve, and never loads it.
+        if (!plugin && config_is_analysis_only(ctx->config))
+        {
+            record_imported_plugin(ctx, name, alias);
+            return;
+        }
+
         if (!plugin)
         {
             char path[MAX_PATH_LEN];
@@ -58,28 +75,16 @@ void register_plugin(ParserContext *ctx, const char *name, const char *alias)
     {
         zerror_at(TOKEN_UNKNOWN, "Could not load plugin '%s' (tried built-ins and dynamic loading)",
                   name);
-        if (ctx->config->mode_lsp)
-        {
-            ImportedPlugin *p = xmalloc(sizeof(ImportedPlugin));
-            p->name = xstrdup(name);
-            p->alias = alias ? xstrdup(alias) : NULL;
-            zmap_put(&ctx->imports.imported_plugins, alias ? alias : name, p);
-            return;
-        }
         if (ctx->is_fault_tolerant)
         {
-            // Fuzzing or LSP — recover gracefully
+            // Fuzzing or the REPL — recover gracefully
             return;
         }
         exit(1); // whitelisted: guarded by is_fault_tolerant above
     }
 
     zptr_register_plugin(plugin);
-
-    ImportedPlugin *p = xmalloc(sizeof(ImportedPlugin));
-    p->name = xstrdup(plugin->name);
-    p->alias = alias ? xstrdup(alias) : NULL;
-    zmap_put(&ctx->imports.imported_plugins, alias ? alias : p->name, p);
+    record_imported_plugin(ctx, plugin->name, alias);
 }
 
 const char *resolve_plugin(ParserContext *ctx, const char *name_or_alias)

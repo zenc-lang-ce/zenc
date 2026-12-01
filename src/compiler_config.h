@@ -86,6 +86,13 @@ typedef struct CompilerConfig
     zvec_Str backend_opts;
 } CompilerConfig;
 
+/// The modes that only read the program and never build it (`zc check`, the language
+/// server, `zc doc`): they must not run code that comes with the program, such as plugins.
+static inline int config_is_analysis_only(const CompilerConfig *cfg)
+{
+    return cfg->mode_check || cfg->mode_lsp || cfg->mode_doc;
+}
+
 struct ZenDiagnostic;
 typedef struct ZenCompiler
 {
