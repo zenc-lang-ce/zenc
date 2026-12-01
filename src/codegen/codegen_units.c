@@ -57,6 +57,11 @@ static void close_split_text(FILE *file, char **text, size_t *length)
 {
 #if SPLIT_TEXT_IN_TMPFILE
     long size = ftell(file);
+    if (size < 0)
+    {
+        zfatal("could not read back the C written to a temporary file");
+        size = 0;
+    }
     rewind(file);
     *text = xmalloc((size_t)size + 1);
     *length = fread(*text, 1, (size_t)size, file);

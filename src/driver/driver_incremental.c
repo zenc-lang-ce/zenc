@@ -455,6 +455,12 @@ static void record_diagnostic(void *data, const ZenDiagnostic *d)
     }
     render(tmp, d);
     long size = ftell(tmp);
+    if (size < 0)
+    {
+        fclose(tmp);
+        render(outer_data, d);
+        return;
+    }
     rewind(tmp);
     char *text = xmalloc((size_t)size + 1);
     size_t n = fread(text, 1, (size_t)size, tmp);
@@ -525,7 +531,7 @@ static void replay_warnings(ZenCompiler *compiler, ParserContext *ctx, const cha
         {
             continue;
         }
-        compiler->warning_count += atoi(text);
+        compiler->warning_count += (int)strtol(text, NULL, 10);
         fputs(body + 1, stderr);
     }
 }
