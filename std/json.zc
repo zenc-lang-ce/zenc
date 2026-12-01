@@ -101,9 +101,8 @@ fn _json_parse_string(data: char*, pos: usize*) -> char* {
         }
         *pos = *pos + 1;
     }
-    if (data[*pos] == '"') {
-        *pos = *pos + 1;
-    }
+    if (data[*pos] != '"') return NULL;
+    *pos = *pos + 1;
     v.push(0);
     let result = v.data;
     v.forget();
