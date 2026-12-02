@@ -171,6 +171,27 @@ quit')
         check ":vars lists session variables" 0
     fi
 
+    # :vars builds a program with one printf per variable; it wrote them into a buffer of 4 KB
+    # more than the session, and copied each name into 128 bytes: more variables, or a longer
+    # name, wrote past them (the REPL crashed).
+    long_x=$(printf 'x%.0s' $(seq 1 100))
+    long_y=$(printf 'y%.0s' $(seq 1 200))
+    session=""
+    for i in $(seq 10 39); do
+        session="${session}let v${i}_${long_x} = ${i};
+"
+    done
+    out=$(run_session "${session}let n${long_y} = 7;
+:vars
+quit")
+    if echo "$out" | grep -q "v10_${long_x} (i32): 10" &&
+        echo "$out" | grep -q "v39_${long_x} (i32): 39" &&
+        echo "$out" | grep -q "n${long_y} (i32): 7"; then
+        check ":vars lists many variables with long names" 1
+    else
+        check ":vars lists many variables with long names" 0
+    fi
+
     out=$(run_session "let x = 5;
 let y = 7;
 :save $SAVE_FILE

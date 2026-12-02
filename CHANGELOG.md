@@ -22,6 +22,7 @@ Mainly a bug-fix release, with some improvements and new features.
 - `Map::remove` leaves no removed slots in the table, so looking up a key that is not in the `Map` stays fast after many removals. The `deleted` field of `Map` and `MapIter` is gone.
 
 ### Fixes
+- The REPL's `:vars` lists any number of variables, with names of any length; with more than about 4 KB of them, or a name longer than 127 characters, it wrote past its buffers (the REPL crashed, or ran a broken program).
 - An error the lexer finds (MISRA Rule 7.1 for an octal literal, Rule 3.1 for a comment inside a comment) is reported once; it was repeated every time the parser looked ahead past it, five times for `let x = 010;`.
 - A file that ends inside a string or a character literal is the error "unterminated string literal" or "unterminated character literal". The compiler read past the end of the text when the literal ended in a backslash (`"abc\`), in a cut UTF-8 character, or with its quote alone (`'`), and could crash when the string was the argument of an attribute (`@deprecated("` at the end of the file).
 - The generic parameters of a forward declaration (`struct Node<T>;`) end with it: a type `T` declared after it was read as the parameter. More than 1024 generic parameters at once is the error "Too many generic parameters at once"; the compiler crashed, also with that many forward declarations.

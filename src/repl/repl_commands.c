@@ -633,13 +633,13 @@ static int cmd_vars_funcs_structs(ReplState *state, const char *args)
         char *probe_main_code = NULL;
         repl_get_code(state->history, state->history_len, &probe_global_code, &probe_main_code);
 
-        size_t probe_size = strlen(probe_global_code) + strlen(probe_main_code) + 4096;
-        char *probe_code = malloc(probe_size);
-
-        snprintf(probe_code, probe_size,
-                 "%s\nfn main() { _z_suppress_stdout(); %s _z_restore_stdout(); "
-                 "printf(\"Variables:\\n\"); ",
-                 probe_global_code, probe_main_code);
+        // The probe program, in a buffer that grows: one printf per variable.
+        Emitter probe;
+        emitter_init_buffer(&probe);
+        emitter_printf(&probe,
+                       "%s\nfn main() { _z_suppress_stdout(); %s _z_restore_stdout(); "
+                       "printf(\"Variables:\\n\"); ",
+                       probe_global_code, probe_main_code);
         zfree(probe_global_code);
         zfree(probe_main_code);
 
@@ -651,8 +651,10 @@ static int cmd_vars_funcs_structs(ReplState *state, const char *args)
                 if (s->kind == NODE_VAR_DECL)
                 {
                     char *t = s->type_info ? type_to_string(s->type_info) : "Inferred";
-                    char fmt[64];
-                    char val_expr[128];
+                    // How the value prints: its format, and what goes around the name.
+                    const char *fmt = "? @%p";
+                    const char *before = "(void*)&";
+                    const char *after = "";
 
                     if (s->type_info)
                     {
@@ -663,8 +665,8 @@ static int cmd_vars_funcs_structs(ReplState *state, const char *args)
                             strcmp(t, "I8") == 0 || strcmp(t, "int8_t") == 0 ||
                             strcmp(t, "short") == 0 || strcmp(t, "rune") == 0)
                         {
-                            strcpy(fmt, "%d");
-                            strcpy(val_expr, s->var_decl.name);
+                            fmt = "%d";
+                            before = "";
                         }
                         else if (strcmp(t, "uint") == 0 || strcmp(t, "u32") == 0 ||
                                  strcmp(t, "U32") == 0 || strcmp(t, "uint32_t") == 0 ||
@@ -673,63 +675,60 @@ static int cmd_vars_funcs_structs(ReplState *state, const char *args)
                                  strcmp(t, "U8") == 0 || strcmp(t, "uint8_t") == 0 ||
                                  strcmp(t, "byte") == 0 || strcmp(t, "ushort") == 0)
                         {
-                            strcpy(fmt, "%u");
-                            strcpy(val_expr, s->var_decl.name);
+                            fmt = "%u";
+                            before = "";
                         }
                         else if (strcmp(t, "i64") == 0 || strcmp(t, "I64") == 0 ||
                                  strcmp(t, "int64_t") == 0 || strcmp(t, "long") == 0 ||
                                  strcmp(t, "isize") == 0 || strcmp(t, "ptrdiff_t") == 0)
                         {
-                            strcpy(fmt, "%ld");
-                            snprintf(val_expr, sizeof(val_expr), "(long)%s", s->var_decl.name);
+                            fmt = "%ld";
+                            before = "(long)";
                         }
                         else if (strcmp(t, "u64") == 0 || strcmp(t, "U64") == 0 ||
                                  strcmp(t, "uint64_t") == 0 || strcmp(t, "ulong") == 0 ||
                                  strcmp(t, "usize") == 0 || strcmp(t, "size_t") == 0)
                         {
-                            strcpy(fmt, "%lu");
-                            snprintf(val_expr, sizeof(val_expr), "(unsigned long)%s",
-                                     s->var_decl.name);
+                            fmt = "%lu";
+                            before = "(unsigned long)";
                         }
                         else if (strcmp(t, "float") == 0 || strcmp(t, "double") == 0 ||
                                  strcmp(t, "f32") == 0 || strcmp(t, "f64") == 0 ||
                                  strcmp(t, "F32") == 0 || strcmp(t, "F64") == 0)
                         {
-                            strcpy(fmt, "%f");
-                            strcpy(val_expr, s->var_decl.name);
+                            fmt = "%f";
+                            before = "";
                         }
                         else if (strcmp(t, "bool") == 0)
                         {
-                            strcpy(fmt, "%s");
-                            snprintf(val_expr, sizeof(val_expr), "%s ? \"true\" : \"false\"",
-                                     s->var_decl.name);
+                            fmt = "%s";
+                            before = "";
+                            after = " ? \"true\" : \"false\"";
                         }
                         else if (strcmp(t, "string") == 0 || strcmp(t, "char*") == 0)
                         {
-                            strcpy(fmt, "\\\"%s\\\"");
-                            strcpy(val_expr, s->var_decl.name);
+                            fmt = "\\\"%s\\\"";
+                            before = "";
                         }
                         else if (strcmp(t, "char") == 0)
                         {
-                            strcpy(fmt, "'%c'");
-                            strcpy(val_expr, s->var_decl.name);
+                            fmt = "'%c'";
+                            before = "";
                         }
                         else
                         {
-                            strcpy(fmt, "@%p");
-                            snprintf(val_expr, sizeof(val_expr), "(void*)&%s", s->var_decl.name);
+                            fmt = "@%p";
+                            before = "(void*)&";
                         }
                     }
                     else
                     {
-                        strcpy(fmt, "? @%p");
-                        snprintf(val_expr, sizeof(val_expr), "(void*)&%s", s->var_decl.name);
+                        fmt = "? @%p";
+                        before = "(void*)&";
                     }
 
-                    char print_stmt[MAX_ERROR_MSG_LEN];
-                    snprintf(print_stmt, sizeof(print_stmt), "printf(\"  %s (%s): %s\\n\", %s); ",
-                             s->var_decl.name, t, fmt, val_expr);
-                    strcat(probe_code, print_stmt);
+                    emitter_printf(&probe, "printf(\"  %s (%s): %s\\n\", %s%s%s); ",
+                                   s->var_decl.name, t, fmt, before, s->var_decl.name, after);
                     found_vars = 1;
                 }
             }
@@ -737,10 +736,11 @@ static int cmd_vars_funcs_structs(ReplState *state, const char *args)
 
         if (!found_vars)
         {
-            strcat(probe_code, "printf(\"  (none)\\n\");");
+            emitter_printf(&probe, "printf(\"  (none)\\n\");");
         }
 
-        strcat(probe_code, " }");
+        emitter_printf(&probe, " }");
+        char *probe_code = emitter_take_string(&probe);
 
         /* Execute */
         char tmp_path[MAX_PATH_SIZE];
