@@ -1,0 +1,34 @@
+   Compiling tests/compiler/diagnostics_output/assign_to_non_place.zc...
+error: Cannot assign to 'step': only a variable, a field, an element or '*p' can be assigned
+  --> tests/compiler/diagnostics_output/assign_to_non_place.zc:12:5
+   |
+12 |     step += 2;
+   |     ^ here
+   |
+error: Cannot assign to 'LIMIT': only a variable, a field, an element or '*p' can be assigned
+  --> tests/compiler/diagnostics_output/assign_to_non_place.zc:13:5
+   |
+13 |     LIMIT = 20;
+   |     ^ here
+   |
+error: Cannot assign to '1': only a variable, a field, an element or '*p' can be assigned
+  --> tests/compiler/diagnostics_output/assign_to_non_place.zc:14:5
+   |
+14 |     1 = 2;
+   |     ^ here
+   |
+error: Cannot assign to this expression: only a variable, a field, an element or '*p' can be assigned
+  --> tests/compiler/diagnostics_output/assign_to_non_place.zc:15:5
+   |
+15 |     twice(1) = 3;
+   |     ^ here
+   |
+error: Cannot assign to this expression: only a variable, a field, an element or '*p' can be assigned
+  --> tests/compiler/diagnostics_output/assign_to_non_place.zc:17:8
+   |
+17 |     (a + 1) = 4;
+   |        ^ here
+   |
+     error: semantic analysis found 5 errors
+       Check failed with 5 errors
+[exit 1]

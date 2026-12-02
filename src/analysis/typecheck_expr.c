@@ -488,6 +488,30 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
     // Assignment Logic for Moves (and type compatibility)
     if (binop == OP_ASSIGN)
     {
+        // Only a place can be assigned (`x op= y` is `x = x op y` here too): a literal, a call's
+        // result or a constant (a `def` is its value) has none, and C rejects the assignment.
+        ASTNode *assigned = node->binary.left;
+        if (!expr_has_address(tc->pctx, assigned))
+        {
+            // A name or a literal by its text (a `def` is read as its value, at its name); a
+            // longer expression by where it starts.
+            char msg[MAX_SHORT_MSG_LEN];
+            if ((assigned->kind == NODE_EXPR_LITERAL || assigned->kind == NODE_EXPR_VAR) &&
+                assigned->token.start && assigned->token.len <= 60)
+            {
+                snprintf(msg, sizeof(msg),
+                         "Cannot assign to '%.*s': only a variable, a field, an element or "
+                         "'*p' can be assigned",
+                         (int)assigned->token.len, assigned->token.start);
+            }
+            else
+            {
+                snprintf(msg, sizeof(msg),
+                         "Cannot assign to this expression: only a variable, a field, an "
+                         "element or '*p' can be assigned");
+            }
+            tc_error(tc, assigned->token, msg);
+        }
         // Check type compatibility for assignment
         if (left_type && right_type)
         {
