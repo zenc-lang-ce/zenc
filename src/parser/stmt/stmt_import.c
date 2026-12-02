@@ -266,14 +266,6 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
             if (sym_tok.kind != TOK_IDENT)
             {
                 zpanic_at(sym_tok, "Expected identifier in selective import");
-                for (size_t _c = 0; _c < symbols.length; _c++)
-                {
-                    zfree(symbols.data[_c]);
-                    if (aliases.data[_c])
-                    {
-                        zfree(aliases.data[_c]);
-                    }
-                }
                 zvec_free_Str(&symbols);
                 zvec_free_Str(&aliases);
                 return NULL;
@@ -293,14 +285,6 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
                 if (alias_tok.kind != TOK_IDENT)
                 {
                     zpanic_at(alias_tok, "Expected identifier after 'as'");
-                    for (size_t _c = 0; _c < symbols.length; _c++)
-                    {
-                        zfree(symbols.data[_c]);
-                        if (aliases.data[_c])
-                        {
-                            zfree(aliases.data[_c]);
-                        }
-                    }
                     zvec_free_Str(&symbols);
                     zvec_free_Str(&aliases);
                     return NULL;
@@ -325,14 +309,6 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
         {
             zpanic_at(from_tok, "Expected 'from' after selective import list, got type=%d",
                       (int)from_tok.kind);
-            for (size_t _c = 0; _c < symbols.length; _c++)
-            {
-                zfree(symbols.data[_c]);
-                if (aliases.data[_c])
-                {
-                    zfree(aliases.data[_c]);
-                }
-            }
             zvec_free_Str(&symbols);
             zvec_free_Str(&aliases);
             return NULL;
@@ -344,14 +320,6 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
     {
         zpanic_at(t, "Expected string (filename) after 'from' in selective import, got type %d",
                   (int)t.kind);
-        for (size_t _c = 0; _c < symbols.length; _c++)
-        {
-            zfree(symbols.data[_c]);
-            if (aliases.data[_c])
-            {
-                zfree(aliases.data[_c]);
-            }
-        }
         zvec_free_Str(&symbols);
         zvec_free_Str(&aliases);
         return NULL;
@@ -368,14 +336,6 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
         else
         {
             zpanic_at(t, "Could not find module: %s", fn);
-            for (size_t _c = 0; _c < symbols.length; _c++)
-            {
-                zfree(symbols.data[_c]);
-                if (aliases.data[_c])
-                {
-                    zfree(aliases.data[_c]);
-                }
-            }
             zvec_free_Str(&symbols);
             zvec_free_Str(&aliases);
             zfree(fn);
@@ -453,14 +413,6 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
                 }
             }
         }
-        for (size_t _c = 0; _c < symbols.length; _c++)
-        {
-            zfree(symbols.data[_c]);
-            if (aliases.data[_c])
-            {
-                zfree(aliases.data[_c]);
-            }
-        }
         zvec_free_Str(&symbols);
         zvec_free_Str(&aliases);
         zfree(fn);
@@ -535,14 +487,6 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
         ASTNode *n = ast_create(NODE_INCLUDE);
         n->include.path = xstrdup(fn);
         n->include.is_system = 0;
-        for (size_t _c = 0; _c < symbols.length; _c++)
-        {
-            zfree(symbols.data[_c]);
-            if (aliases.data[_c])
-            {
-                zfree(aliases.data[_c]);
-            }
-        }
         zvec_free_Str(&symbols);
         zvec_free_Str(&aliases);
         return n;
@@ -560,14 +504,6 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
             if (ctx->config->mode_lsp)
             {
                 zwarn_at(t, "LSP: Import not found: %s", fn);
-                for (size_t _c = 0; _c < symbols.length; _c++)
-                {
-                    zfree(symbols.data[_c]);
-                    if (aliases.data[_c])
-                    {
-                        zfree(aliases.data[_c]);
-                    }
-                }
                 zvec_free_Str(&symbols);
                 zvec_free_Str(&aliases);
                 ASTNode *dummy = ast_create(NODE_BLOCK);
