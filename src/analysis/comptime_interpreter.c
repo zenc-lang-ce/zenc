@@ -49,6 +49,16 @@ typedef struct CScope
     struct CScope *next;
 } CScope;
 
+// How control leaves the statement being run: to the next one, or out of the bodies around it up
+// to the loop a `break` or `continue` names, or out of the function a `return` ends.
+typedef enum
+{
+    FLOW_NEXT,
+    FLOW_BREAK,
+    FLOW_CONTINUE,
+    FLOW_RETURN
+} CFlow;
+
 // Interpreter state
 typedef struct
 {
@@ -61,7 +71,13 @@ typedef struct
     int step_count;
     int rec_depth;
     int error_happened;
+    CFlow flow;
+    const char *flow_label; ///< The label of the loop a `break` or `continue` names; NULL for the
+                            ///< innermost one.
+    CValue return_value;    ///< The value of the `return` leaving the function.
 } CInterp;
+
+static void val_free(CValue *v);
 
 static CScope *scope_push(CScope *head, const char *name, CValue val)
 {
@@ -80,12 +96,18 @@ static void scope_pop(CScope **head)
     }
     CScope *tmp = *head;
     *head = (*head)->next;
-    if (tmp->value.kind == VAL_STRING)
-    {
-        zfree(tmp->value.as.s);
-    }
+    val_free(&tmp->value);
     zfree(tmp->name);
     zfree(tmp);
+}
+
+// Pops the variables declared since the scope was `mark`.
+static void scope_pop_to(CScope **head, CScope *mark)
+{
+    while (*head && *head != mark)
+    {
+        scope_pop(head);
+    }
 }
 
 static void scope_pop_all(CScope **head)
@@ -212,6 +234,7 @@ static void yield_append(CInterp *ci, const char *s)
 // Forward declarations
 static CValue eval_expr(CInterp *ci, ASTNode *node);
 static void exec_stmt(CInterp *ci, ASTNode *node);
+static void exec_body(CInterp *ci, ASTNode *body);
 static void exec_assign_index(CInterp *ci, ASTNode *node);
 static CValue call_builtin(CInterp *ci, const char *name, ASTNode *args);
 static CValue call_comptime_fn(CInterp *ci, ASTNode *fn_node, ASTNode *args);
@@ -642,38 +665,24 @@ static CValue call_comptime_fn(CInterp *ci, ASTNode *fn_node, ASTNode *args)
         }
     }
 
-    // Execute body
+    // Execute body, up to its end or a `return` anywhere in it
     if (!ci->error_happened && fn_node->func.body)
     {
-        ASTNode *stmt = fn_node->func.body->block.statements;
-        while (stmt && !ci->error_happened)
-        {
-            // Check for return
-            if (stmt->kind == NODE_RETURN)
-            {
-                CValue ret = val_null;
-                if (stmt->ret.value)
-                {
-                    ret = eval_expr(ci, stmt->ret.value);
-                }
-                scope_pop_all(&ci->scope);
-                ci->scope = saved_scope;
-                ci->rec_depth--;
-                return ret;
-            }
-            exec_stmt(ci, stmt);
-            if (ci->error_happened)
-            {
-                break;
-            }
-            stmt = stmt->next;
-        }
+        exec_body(ci, fn_node->func.body);
     }
+    CValue ret = val_null;
+    if (ci->flow == FLOW_RETURN && !ci->error_happened)
+    {
+        ret = ci->return_value;
+    }
+    ci->return_value = val_null;
+    ci->flow = FLOW_NEXT;
+    ci->flow_label = NULL;
 
     scope_pop_all(&ci->scope);
     ci->scope = saved_scope;
     ci->rec_depth--;
-    return val_null;
+    return ret;
 }
 
 static CValue eval_index(CInterp *ci, ASTNode *node)
@@ -863,6 +872,52 @@ static void exec_assign_index(CInterp *ci, ASTNode *node)
     *slot = new_val;
 }
 
+// Whether the statements being run must stop: an error, or a `break`, `continue` or `return` on
+// its way out.
+static int stops(CInterp *ci)
+{
+    return ci->error_happened || ci->flow != FLOW_NEXT;
+}
+
+// The statements of a body (a block, or one statement), in a scope of their own: the variables it
+// declares end with it.
+static void exec_body(CInterp *ci, ASTNode *body)
+{
+    CScope *mark = ci->scope;
+    if (body && body->kind == NODE_BLOCK)
+    {
+        for (ASTNode *s = body->block.statements; s && !stops(ci); s = s->next)
+        {
+            exec_stmt(ci, s);
+        }
+    }
+    else
+    {
+        exec_stmt(ci, body);
+    }
+    scope_pop_to(&ci->scope, mark);
+}
+
+// After a run of the body of the loop labelled `label` (NULL without one): whether the loop ends.
+// A `break` or `continue` of this loop (without a label, or with its label) stops here; another
+// one, a `return` or an error goes on out.
+static int loop_ends(CInterp *ci, const char *label)
+{
+    if (ci->error_happened)
+    {
+        return 1;
+    }
+    if ((ci->flow == FLOW_BREAK || ci->flow == FLOW_CONTINUE) &&
+        (!ci->flow_label || (label && strcmp(ci->flow_label, label) == 0)))
+    {
+        int ends = ci->flow == FLOW_BREAK;
+        ci->flow = FLOW_NEXT;
+        ci->flow_label = NULL;
+        return ends;
+    }
+    return ci->flow != FLOW_NEXT;
+}
+
 static void exec_if(CInterp *ci, ASTNode *node)
 {
     CValue cond = eval_expr(ci, node->if_stmt.condition);
@@ -875,39 +930,11 @@ static void exec_if(CInterp *ci, ASTNode *node)
     val_free(&cond);
     if (truthy)
     {
-        ASTNode *s = node->if_stmt.then_body;
-        if (s && s->kind == NODE_BLOCK)
-        {
-            s = s->block.statements;
-        }
-        while (s && !ci->error_happened)
-        {
-            exec_stmt(ci, s);
-            s = s->next;
-        }
+        exec_body(ci, node->if_stmt.then_body);
     }
     else if (node->if_stmt.else_body)
     {
-        ASTNode *s = node->if_stmt.else_body;
-        if (s && s->kind == NODE_BLOCK)
-        {
-            s = s->block.statements;
-        }
-        while (s && !ci->error_happened)
-        {
-            exec_stmt(ci, s);
-            s = s->next;
-        }
-    }
-}
-
-static void exec_block(CInterp *ci, ASTNode *node)
-{
-    ASTNode *s = node->block.statements;
-    while (s && !ci->error_happened)
-    {
-        exec_stmt(ci, s);
-        s = s->next;
+        exec_body(ci, node->if_stmt.else_body);
     }
 }
 
@@ -963,11 +990,12 @@ static void exec_stmt(CInterp *ci, ASTNode *node)
         exec_if(ci, node);
         break;
     case NODE_BLOCK:
-        exec_block(ci, node);
+        exec_body(ci, node);
         break;
     case NODE_FOR:
     {
-        // for (init; cond; step) body
+        // for (init; cond; step) body: what `init` declares ends with the loop
+        CScope *mark = ci->scope;
         if (node->for_stmt.init)
         {
             exec_stmt(ci, node->for_stmt.init);
@@ -985,11 +1013,8 @@ static void exec_stmt(CInterp *ci, ASTNode *node)
                     break;
                 }
             }
-            if (node->for_stmt.body)
-            {
-                exec_stmt(ci, node->for_stmt.body);
-            }
-            if (ci->error_happened)
+            exec_body(ci, node->for_stmt.body);
+            if (loop_ends(ci, node->for_stmt.loop_label))
             {
                 break;
             }
@@ -998,6 +1023,7 @@ static void exec_stmt(CInterp *ci, ASTNode *node)
                 exec_stmt(ci, node->for_stmt.step);
             }
         }
+        scope_pop_to(&ci->scope, mark);
         break;
     }
     case NODE_FOR_RANGE:
@@ -1017,21 +1043,16 @@ static void exec_stmt(CInterp *ci, ASTNode *node)
                 ci->error_happened = 1;
                 break;
             }
-            // Bind loop variable
+            // The loop variable, in a scope of its own around the body's
+            CScope *mark = ci->scope;
             if (node->for_range.var_name)
             {
                 CValue iv = {VAL_INT, {.i = i}};
                 ci->scope = scope_push(ci->scope, node->for_range.var_name, iv);
             }
-            if (node->for_range.body)
-            {
-                exec_stmt(ci, node->for_range.body);
-            }
-            if (node->for_range.var_name)
-            {
-                scope_pop(&ci->scope);
-            }
-            if (ci->error_happened)
+            exec_body(ci, node->for_range.body);
+            scope_pop_to(&ci->scope, mark);
+            if (loop_ends(ci, node->for_range.loop_label))
             {
                 break;
             }
@@ -1049,9 +1070,10 @@ static void exec_stmt(CInterp *ci, ASTNode *node)
             {
                 break;
             }
-            if (node->while_stmt.body)
+            exec_body(ci, node->while_stmt.body);
+            if (loop_ends(ci, node->while_stmt.loop_label))
             {
-                exec_stmt(ci, node->while_stmt.body);
+                break;
             }
         }
         break;
@@ -1064,17 +1086,34 @@ static void exec_stmt(CInterp *ci, ASTNode *node)
             {
                 break;
             }
-            if (node->loop_stmt.body)
+            exec_body(ci, node->loop_stmt.body);
+            if (loop_ends(ci, node->loop_stmt.loop_label))
             {
-                exec_stmt(ci, node->loop_stmt.body);
+                break;
             }
         }
         break;
     }
     case NODE_BREAK:
-    case NODE_CONTINUE:
-        // Not directly supported in comptime loops; ignore
+        ci->flow = FLOW_BREAK;
+        ci->flow_label = node->break_stmt.target_label;
         break;
+    case NODE_CONTINUE:
+        ci->flow = FLOW_CONTINUE;
+        ci->flow_label = node->continue_stmt.target_label;
+        break;
+    case NODE_RETURN:
+    {
+        CValue value = node->ret.value ? eval_expr(ci, node->ret.value) : val_null;
+        if (ci->error_happened)
+        {
+            val_free(&value);
+            break;
+        }
+        ci->return_value = value;
+        ci->flow = FLOW_RETURN;
+        break;
+    }
     default:
         // Skip unsupported statement types silently (they may be comptime-only constructs)
         break;
@@ -1091,12 +1130,10 @@ char *interpret_comptime(ParserContext *ctx, ASTNode *body, const char *source_f
     ci.yield_cap = 0;
     ci.yield_len = 0;
 
-    // Execute body statements
-    ASTNode *stmt = body;
-    while (stmt && !ci.error_happened)
+    // Execute body statements; a `return` ends the block
+    for (ASTNode *stmt = body; stmt && !stops(&ci); stmt = stmt->next)
     {
         exec_stmt(&ci, stmt);
-        stmt = stmt->next;
     }
 
     // Finalize yield buffer
