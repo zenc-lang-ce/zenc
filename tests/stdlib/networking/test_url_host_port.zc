@@ -1,0 +1,56 @@
+// test_url_host_port: Url::parse rejects an empty host and a port that is not a number from 1 to 65535
+import "std/net/url.zc"
+
+fn rejects(s: char*) -> bool {
+    return Url::parse(String::new(s)).is_err();
+}
+
+fn port_of(s: char*) -> int {
+    let r = Url::parse(String::new(s));
+    if (r.is_err()) {
+        return -1;
+    }
+    let u = r.unwrap();
+    let port = u.port;
+    u.destroy();
+    return port;
+}
+
+test "parse rejects a port outside 1 to 65535" {
+    assert(rejects("http://h:0/"), "port 0 should be rejected");
+    assert(rejects("http://h:65536/"), "port 65536 should be rejected");
+    assert(rejects("http://example.com:99999/path"), "port 99999 should be rejected");
+    assert(rejects("http://h:4294967376/"), "a port that wraps around an int should be rejected");
+}
+
+test "parse rejects a port that is not only digits" {
+    assert(rejects("http://h:abc/"), "port abc should be rejected");
+    assert(rejects("http://h:80x/"), "port 80x should be rejected");
+    assert(rejects("http://h:-1/"), "port -1 should be rejected");
+    assert(rejects("http://h: 80/"), "a port with a space should be rejected");
+    assert(rejects("http://h:/"), "an empty port should be rejected");
+    assert(rejects("http://h:8080:1/"), "a second colon should be rejected");
+}
+
+test "parse rejects an empty host" {
+    assert(rejects("http://:80/"), "an empty host with a port should be rejected");
+    assert(rejects("http:///path"), "an empty host before a path should be rejected");
+    assert(rejects("https://?q=1"), "an empty host before a query should be rejected");
+    assert(rejects("http://"), "a URL that ends after the scheme should be rejected");
+}
+
+test "parse keeps a valid host and port" {
+    assert(port_of("http://h:1/") == 1, "port 1 should parse");
+    assert(port_of("http://h:65535/") == 65535, "port 65535 should parse");
+    assert(port_of("http://127.0.0.1:8080?q=1") == 8080, "a port before a query should parse");
+    assert(port_of("https://example.com") == 443, "https without a port should use 443");
+    assert(port_of("http://example.com/a") == 80, "http without a port should use 80");
+
+    let r = Url::parse(String::new("http://example.com:8080/a?b=1"));
+    assert(r.is_ok(), "a full URL should parse");
+    let u = r.unwrap();
+    assert(u.host.eq_str("example.com"), "the host should be example.com");
+    assert(u.path.eq_str("/a"), "the path should be /a");
+    assert(u.query.eq_str("b=1"), "the query should be b=1");
+    u.destroy();
+}
