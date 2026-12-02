@@ -233,8 +233,7 @@ static Token lexer_scan(Lexer *l)
         }
 
         size_t len = (size_t)(s - comment_start);
-        return (Token){TOK_COMMENT, comment_start, (size_t)len,
-                       start_line,  start_col,     l->filename};
+        return (Token){TOK_COMMENT, comment_start, (size_t)len, start_line, start_col, l->filename};
     }
 
     // Identifiers.

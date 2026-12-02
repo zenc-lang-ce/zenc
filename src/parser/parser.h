@@ -460,9 +460,9 @@ struct ParserContext
     ZenCompiler *compiler;  ///< Reference to the unified compiler state.
     CompilerConfig *config; ///< Shortcut to compiler->config.
     int recursion_depth;    ///< Guard against stack overflow.
-    int block_depth;      ///< Blocks being parsed, one inside another (up to MAX_RECURSION_DEPTH).
-    Scope *global_scope;  ///< Root of the unified symbol table.
-    Scope *current_scope; ///< Current lexical scope for variable lookup.
+    int block_depth;        ///< Blocks being parsed, one inside another (up to MAX_BLOCK_DEPTH).
+    Scope *global_scope;    ///< Root of the unified symbol table.
+    Scope *current_scope;   ///< Current lexical scope for variable lookup.
     /// Every function declared, by its C name: the one registered last (find_func).
     zmap_FuncByName func_registry;
     /// Top-level declarations by module and written name, `file<US>name` (register_declaration).
@@ -686,7 +686,10 @@ struct ParserContext
 // Recursion Safety
 enum
 {
-    MAX_RECURSION_DEPTH = 1024
+    MAX_RECURSION_DEPTH = 1024,
+    // Deepest nesting of blocks. Each level puts parse_statement and parse_block on the stack
+    // again, about 7 KB at -O0, so 128 levels fit in a 1 MB stack, the default on Windows.
+    MAX_BLOCK_DEPTH = 128
 };
 
 #define RECURSION_GUARD(ctx, l, ret)                                                               \

@@ -908,9 +908,9 @@ static ASTNode *parse_block_impl(ParserContext *ctx, Lexer *l, int is_value)
 // of their own, so the blocks around an expression do not use up the 64 levels of expressions.
 static ASTNode *parse_nested_block(ParserContext *ctx, Lexer *l, int is_value)
 {
-    if (++ctx->block_depth > MAX_RECURSION_DEPTH)
+    if (++ctx->block_depth > MAX_BLOCK_DEPTH)
     {
-        zpanic_at(lexer_peek(l), "Blocks nested too deep (max %d)", MAX_RECURSION_DEPTH);
+        zpanic_at(lexer_peek(l), "Blocks nested too deep (max %d)", MAX_BLOCK_DEPTH);
         ctx->block_depth--;
         return NULL;
     }
