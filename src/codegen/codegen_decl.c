@@ -14,7 +14,6 @@
 
 static int last_source_mapping_line = -1;
 static const char *last_source_mapping_file = NULL;
-static NodeType last_source_mapping_type = NODE_ROOT;
 static size_t last_source_mapping_newlines = 0;
 static int allow_duplicate_source_mapping = 0;
 
@@ -73,7 +72,6 @@ void emit_source_mapping(ParserContext *ctx, ASTNode *node)
 
     last_source_mapping_line = node->token.line;
     last_source_mapping_file = node->token.file;
-    last_source_mapping_type = node->kind;
 
     if (!ctx->config->misra_mode)
     {
