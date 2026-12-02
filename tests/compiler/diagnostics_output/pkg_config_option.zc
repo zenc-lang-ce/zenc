@@ -1,0 +1,7 @@
+// ARGS: check
+// A pkg-config directive takes package names: a word that starts with '-' would be an
+// option of pkg-config, so the directive is not run.
+//> pkg-config: --define-variable=prefix=/tmp somelib
+//> pkg-config: somelib -x
+fn main() {
+}
