@@ -1030,12 +1030,17 @@ static void exec_stmt(CInterp *ci, ASTNode *node)
     {
         int64_t start = node->for_range.start ? eval_int(ci, node->for_range.start) : 0;
         int64_t end = node->for_range.end ? eval_int(ci, node->for_range.end) : 0;
+        int64_t step = node->for_range.step ? eval_int(ci, node->for_range.step) : 1;
         if (ci->error_happened)
         {
             break;
         }
+        // As the generated C runs it: up to `end`, or down to it with a negated step, adding the
+        // step each time. A next value past what an i64 holds is past the end too.
         int inclusive = node->for_range.is_inclusive;
-        for (int64_t i = start; inclusive ? i <= end : i < end; i++)
+        int down = for_range_counts_down(node);
+        for (int64_t i = start;
+             down ? (inclusive ? i >= end : i > end) : (inclusive ? i <= end : i < end);)
         {
             if (ci->step_count++ > MAX_STEPS)
             {
@@ -1056,6 +1061,11 @@ static void exec_stmt(CInterp *ci, ASTNode *node)
             {
                 break;
             }
+            if (step > 0 ? i > INT64_MAX - step : i < INT64_MIN - step)
+            {
+                break;
+            }
+            i += step;
         }
         break;
     }

@@ -953,6 +953,12 @@ int is_discard(ASTNode *node)
            strcmp(node->var_decl.name, "_") == 0;
 }
 
+int for_range_counts_down(ASTNode *node)
+{
+    ASTNode *step = node->for_range.step;
+    return step && step->kind == NODE_EXPR_UNARY && step->unary.op == OP_NEG;
+}
+
 int is_composite_expression(ASTNode *node)
 {
     if (!node)
