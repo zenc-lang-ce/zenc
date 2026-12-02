@@ -1032,7 +1032,8 @@ static ASTNode *member_definition(Type *t, const char *path, char *c_struct, siz
     ASTNode *def = visible && visible->kind != NODE_TYPE_ALIAS ? visible
                    : name ? find_struct_def(g_project->ctx, name)
                           : NULL;
-    if (name && !def && member_owner(t)->kind == TYPE_STRUCT)
+    Type *owner = member_owner(t);
+    if (name && !def && owner && owner->kind == TYPE_STRUCT)
     {
         snprintf(c_struct, size, "%s", name);
     }

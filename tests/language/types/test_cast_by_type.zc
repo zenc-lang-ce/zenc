@@ -41,3 +41,24 @@ test "a cast of an expression starting with not" {
     let one = (int) not off;
     assert(one == 1, "(int) not off");
 }
+
+struct Cell<T> {
+    v: T;
+}
+
+test "a cast to a pointer to a generic instance" {
+    let c = Cell<int>{v: 7};
+    let raw: void* = (void*)&c;
+    let back = (Cell<int>*) raw;
+    assert(back.v == 7, "(Cell<int>*) raw");
+}
+
+test "a comparison and an index in parentheses are not casts" {
+    let a: i32 = 3;
+    let b: i32 = 4;
+    let arr: int[3] = [1, 2, 3];
+    let i = 1;
+    assert((a < b), "(a < b)");
+    assert((arr[i]) * 2 == 4, "(arr[i]) * 2");
+    assert((arr[i]) - 1 == 1, "(arr[i]) - 1");
+}

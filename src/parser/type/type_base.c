@@ -106,7 +106,7 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
             t = lexer_peek(l);
             if (t.kind != TOK_IDENT)
             {
-                zpanic_at(t, "Expected identifier after struct/enum");
+                type_parse_error(ctx, t, "Expected identifier after struct/enum");
                 return NULL;
             }
         }
@@ -122,7 +122,8 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
             Type *aliased = alias_type(alias_node);
             // A copy of a type that names one declared further down: it is the alias again
             // once that one is resolved (resolve_pending_type_names).
-            if (!ctx->declarations_read && type_names_pending(ctx, alias_node->type_info))
+            if (!ctx->declarations_read && !ctx->is_speculative &&
+                type_names_pending(ctx, alias_node->type_info))
             {
                 push_pending_type_name(ctx, aliased, name, t, NULL)->alias = alias_node;
             }
@@ -156,7 +157,7 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
             Token next = lexer_next(l);
             if (next.kind != TOK_IDENT)
             {
-                zpanic_at(t, "Expected identifier after ::");
+                type_parse_error(ctx, t, "Expected identifier after ::");
                 return NULL;
             }
 
@@ -314,7 +315,7 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
         Type *ty = type_new(is_known_generic(ctx, name) ? TYPE_GENERIC : TYPE_STRUCT);
         ty->name = name;
         ty->is_explicit_struct = explicit_struct;
-        if (pending)
+        if (pending && !ctx->is_speculative)
         {
             push_pending_type_name(ctx, ty, pending_scope ? pending_member : xstrdup(name), t,
                                    pending_scope);
@@ -346,7 +347,7 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
 
             if (!consume_generic_close(l))
             {
-                zpanic_at(t, "Expected > after generic");
+                type_parse_error(ctx, t, "Expected > after generic");
                 return NULL;
             }
             ty->kind = TYPE_STRUCT;
@@ -377,20 +378,20 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
             int known = array_size_now(ctx, size_expr, &size);
             if (known < 0)
             {
-                zpanic_at(size_expr->token,
-                          "Array size must be a compile-time constant or integer literal");
+                type_parse_error(ctx, size_expr->token,
+                                 "Array size must be a compile-time constant or integer literal");
                 return NULL;
             }
             if (lexer_next(l).kind != TOK_RBRACKET)
             {
-                zpanic_at(lexer_peek(l), "Expected ] after array size");
+                type_parse_error(ctx, lexer_peek(l), "Expected ] after array size");
                 return NULL;
             }
 
             Type *arr = type_new(TYPE_ARRAY);
             arr->inner = inner;
             arr->array_size = size;
-            if (known == 0)
+            if (known == 0 && !ctx->is_speculative)
             {
                 wait_for_constant(ctx, size_expr, arr, NULL, size_token, &size_start);
             }
@@ -401,7 +402,7 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
         Token close = lexer_next(l);
         if (close.kind != TOK_RBRACKET)
         {
-            zpanic_at(lexer_peek(l), "Expected ] in type");
+            type_parse_error(ctx, lexer_peek(l), "Expected ] in type");
             return NULL;
         }
         return instantiate_slice(ctx, inner, close);
@@ -438,7 +439,7 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
         }
         if (lexer_next(l).kind != TOK_RPAREN)
         {
-            zpanic_at(lexer_peek(l), "Expected ) in tuple");
+            type_parse_error(ctx, lexer_peek(l), "Expected ) in tuple");
             return NULL;
         }
 

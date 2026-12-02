@@ -1400,6 +1400,15 @@ void begin_primary_file(ParserContext *ctx, const char *path)
         libc_free(absolute);
     }
     zmap_put(&ctx->imports.currently_parsing, ctx->imports.primary_file, ctx->imports.primary_file);
+
+    // An import resolves to a real path. Shown as it is, it sits beside the primary file's
+    // relative one, and puts the directory of the build into the generated C.
+    char *cwd = z_is_abs_path(path) ? NULL : realpath(".", NULL);
+    ctx->imports.shown_base = cwd ? xstrdup(cwd) : NULL;
+    if (cwd)
+    {
+        libc_free(cwd);
+    }
 }
 
 const char *known_file_name(ParserContext *ctx, const char *path)
@@ -1409,6 +1418,39 @@ const char *known_file_name(ParserContext *ctx, const char *path)
         return ctx->imports.primary_file;
     }
     return path;
+}
+
+const char *shown_file_name(ParserContext *ctx, const char *path)
+{
+    const char *base = ctx ? ctx->imports.shown_base : NULL;
+    if (!base || !path)
+    {
+        return path;
+    }
+    size_t len = strlen(base);
+    if (len > 0 && (base[len - 1] == '/' || base[len - 1] == '\\'))
+    {
+        len--; // the root directory
+    }
+    if (strncmp(path, base, len) != 0 || (path[len] != '/' && path[len] != '\\') || !path[len + 1])
+    {
+        return path;
+    }
+    const char *shown = path + len + 1;
+    if (!strchr(shown, '\\'))
+    {
+        return shown;
+    }
+    // Windows resolves to backslashes; shown with '/', as an import names the file.
+    char *slashed = xstrdup(shown);
+    for (char *c = slashed; *c; c++)
+    {
+        if (*c == '\\')
+        {
+            *c = '/';
+        }
+    }
+    return slashed;
 }
 
 void mark_file_imported(ParserContext *ctx, const char *path)

@@ -342,16 +342,20 @@ static int rewrite_index_set(TypeChecker *tc, ASTNode *node, int depth)
 }
 
 // Whether a value of type `t` (resolved) is a pointer, or a string, which C compares with null.
+// Whether `t` holds an address, so a null pointer constant is one of its values: a pointer, a
+// string or a function pointer.
 static int is_pointer_like(Type *t)
 {
-    return t && (t->kind == TYPE_POINTER || t->kind == TYPE_STRING);
+    return t && (t->kind == TYPE_POINTER || t->kind == TYPE_STRING || t->kind == TYPE_FUNCTION);
 }
 
-// Whether `e` is the literal 0: compared with a pointer, it is null.
+// Whether `e` is a null pointer constant, `null` or the literal 0: compared with a pointer, or
+// where one is expected, it is null.
 static int is_null_literal(ASTNode *e)
 {
-    return e && e->kind == NODE_EXPR_LITERAL && e->literal.kind == LITERAL_INT &&
-           e->literal.int_val == 0;
+    return e && e->kind == NODE_EXPR_LITERAL &&
+           (e->literal.kind == LITERAL_NULL ||
+            (e->literal.kind == LITERAL_INT && e->literal.int_val == 0));
 }
 
 void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
@@ -522,6 +526,8 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
             place_type->lifetime_depth = tc_storage_depth(tc, node->binary.left);
             check_type_compatibility(tc, place_type, right_type, node->binary.right->token,
                                      node->binary.right, 0);
+            // The value may take the type of the place (`null`): what follows reads that one.
+            right_type = node->binary.right->type_info;
             // A variable points as deep as any value assigned to it, also to a field or an
             // element of it that is part of it (not reached through a pointer). Its symbol gets
             // its own copy of the type: a parameter's is the signature's.
@@ -795,7 +801,7 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
                 int pointer_and_void_pointer =
                     (is_void_pointer(left_type) && right_resolved->kind == TYPE_POINTER) ||
                     (is_void_pointer(right_type) && left_resolved->kind == TYPE_POINTER);
-                // A pointer or a string compared with the literal 0 compares it with null.
+                // A pointer, a string or a function pointer compared with `null` or the literal 0.
                 int pointer_and_null =
                     (is_pointer_like(left_resolved) && is_null_literal(node->binary.right)) ||
                     (is_pointer_like(right_resolved) && is_null_literal(node->binary.left));
@@ -1237,6 +1243,31 @@ int check_type_compatibility(TypeChecker *tc, Type *target, Type *value, Token t
         resolved_value = resolved_target;
     }
 
+    // `null` is the null pointer constant of every pointer type, as the literal 0 is below, and
+    // takes the type expected, as an untyped constant does above. It converts nothing, so no
+    // MISRA rule on pointer conversions (11.3, 11.5, 11.9) is about it, here or later.
+    if (value_node && value_node->kind == NODE_EXPR_LITERAL &&
+        value_node->literal.kind == LITERAL_NULL && is_pointer_like(resolved_target))
+    {
+        value_node->type_info = target;
+        return 1;
+    }
+    // Nothing else holds it: `let x: int = null;` is not a 0 (C rejects it too).
+    if (value_node && value_node->kind == NODE_EXPR_LITERAL &&
+        value_node->literal.kind == LITERAL_NULL && resolved_target->kind != TYPE_GENERIC &&
+        resolved_target->kind != TYPE_UNKNOWN)
+    {
+        char *t_str = zen_c_type_spelling(tc->pctx, target);
+        char msg[MAX_SHORT_MSG_LEN];
+        snprintf(msg, sizeof(msg), "'null' is not a value of '%s'", t_str);
+        const char *hints[] = {
+            "'null' is the null pointer: only a pointer, a string or a function pointer holds it",
+            NULL};
+        tc_error_with_hints(tc, t, msg, hints);
+        zfree(t_str);
+        return 0;
+    }
+
     // MISRA Pointer & Constant Checks (Rules 11.5, 11.9, etc.)
     if (tc->pctx->config->misra_mode && resolved_target->kind == TYPE_POINTER)
     {
@@ -1602,6 +1633,9 @@ void check_expr_literal(TypeChecker *tc, ASTNode *node)
         break;
     case LITERAL_BOOL:
         node->type_info = type_new(TYPE_BOOL);
+        break;
+    case LITERAL_NULL:
+        node->type_info = type_new_ptr(type_new(TYPE_VOID));
         break;
     default:
         break;

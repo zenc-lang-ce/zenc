@@ -109,9 +109,12 @@ fn _json_parse_string(data: char*, pos: usize*) -> char* {
     return result;
 }
 
-fn _json_parse_value(data: char*, pos: usize*) -> JsonValue*;
-fn _json_parse_array(data: char*, pos: usize*) -> JsonValue*;
-fn _json_parse_object(data: char*, pos: usize*) -> JsonValue*;
+// Each level of nesting is a level of recursion: deeper input would overflow the stack.
+def _JSON_MAX_DEPTH = 512;
+
+fn _json_parse_value(data: char*, pos: usize*, depth: usize) -> JsonValue*;
+fn _json_parse_array(data: char*, pos: usize*, depth: usize) -> JsonValue*;
+fn _json_parse_object(data: char*, pos: usize*, depth: usize) -> JsonValue*;
 
 fn _json_make_null() -> JsonValue* {
     let v: JsonValue* = alloc<JsonValue>();
@@ -149,7 +152,7 @@ fn _json_make_object(m: Map<JsonValue*>*) -> JsonValue* {
     return obj;
 }
 
-fn _json_parse_value(data: char*, pos: usize*) -> JsonValue* {
+fn _json_parse_value(data: char*, pos: usize*, depth: usize) -> JsonValue* {
     _json_skip_ws(data, pos);
     if (data[*pos] == 0) return NULL;
 
@@ -177,85 +180,93 @@ fn _json_parse_value(data: char*, pos: usize*) -> JsonValue* {
         *pos = (usize)(end - data);
         return _json_make_number(num);
     }
-    if (data[*pos] == '[') {
-        return _json_parse_array(data, pos);
-    }
-    if (data[*pos] == '{') {
-        return _json_parse_object(data, pos);
+    if (data[*pos] == '[' || data[*pos] == '{') {
+        if (depth >= _JSON_MAX_DEPTH) return NULL;
+        if (data[*pos] == '[') return _json_parse_array(data, pos, depth + 1);
+        return _json_parse_object(data, pos, depth + 1);
     }
     return NULL;
 }
 
-fn _json_parse_array(data: char*, pos: usize*) -> JsonValue* {
+// Frees a container that failed to parse, with the values already put in it.
+fn _json_discard(v: JsonValue*) -> JsonValue* {
+    v.free();
+    dealloc<JsonValue>(v);
+    return NULL;
+}
+
+fn _json_parse_array(data: char*, pos: usize*, depth: usize) -> JsonValue* {
     if (data[*pos] != '[') return NULL;
     *pos = *pos + 1;
     let v: Vec<JsonValue*>* = alloc<Vec<JsonValue*>>();
     *v = Vec__JsonValuePtr::new();
+    let arr = _json_make_array(v);
 
     _json_skip_ws(data, pos);
     if (data[*pos] == ']') {
         *pos = *pos + 1;
-        return _json_make_array(v);
+        return arr;
     }
 
     while (true) {
         _json_skip_ws(data, pos);
-        let val = _json_parse_value(data, pos);
-        if (val == NULL) return NULL;
+        let val = _json_parse_value(data, pos, depth);
+        if (val == NULL) return _json_discard(arr);
         Vec__JsonValuePtr__push(v, val);
         _json_skip_ws(data, pos);
         if (data[*pos] == ']') {
             *pos = *pos + 1;
-            return _json_make_array(v);
+            return arr;
         }
-        if (data[*pos] != ',') return NULL;
+        if (data[*pos] != ',') return _json_discard(arr);
         *pos = *pos + 1;
     }
 }
 
-fn _json_parse_object(data: char*, pos: usize*) -> JsonValue* {
+fn _json_parse_object(data: char*, pos: usize*, depth: usize) -> JsonValue* {
     if (data[*pos] != '{') return NULL;
     *pos = *pos + 1;
     let m: Map<JsonValue*>* = alloc<Map<JsonValue*>>();
     *m = Map__JsonValuePtr::new();
+    let obj = _json_make_object(m);
 
     _json_skip_ws(data, pos);
     if (data[*pos] == '}') {
         *pos = *pos + 1;
-        return _json_make_object(m);
+        return obj;
     }
 
     while (true) {
         _json_skip_ws(data, pos);
         let key = _json_parse_string(data, pos);
-        if (key == NULL) return NULL;
+        if (key == NULL) return _json_discard(obj);
         _json_skip_ws(data, pos);
         if (data[*pos] != ':') {
             dealloc<char>(key);
-            return NULL;
+            return _json_discard(obj);
         }
         *pos = *pos + 1;
         _json_skip_ws(data, pos);
-        let val = _json_parse_value(data, pos);
+        let val = _json_parse_value(data, pos, depth);
         if (val == NULL) {
             dealloc<char>(key);
-            return NULL;
+            return _json_discard(obj);
         }
         Map__JsonValuePtr__put(m, key, val);
         dealloc<char>(key);
         _json_skip_ws(data, pos);
         if (data[*pos] == '}') {
             *pos = *pos + 1;
-            return _json_make_object(m);
+            return obj;
         }
-        if (data[*pos] != ',') return NULL;
+        if (data[*pos] != ',') return _json_discard(obj);
         *pos = *pos + 1;
     }
 }
 
 fn _json_do_parse(json: char*) -> JsonValue* {
     let pos: usize = 0;
-    return _json_parse_value(json, &pos);
+    return _json_parse_value(json, &pos, 0);
 }
 
 // Writes `s` as a JSON string, between quotes and escaped: a string value and
