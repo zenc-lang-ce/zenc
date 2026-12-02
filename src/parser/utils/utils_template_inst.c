@@ -409,10 +409,6 @@ static void instantiate_generic(ParserContext *ctx, const char *tpl, Type **args
         i->strct.is_packed = t->struct_node->strct.is_packed;
         i->strct.is_union = t->struct_node->strct.is_union;
         i->strct.align = t->struct_node->strct.align;
-        if (t->struct_node->strct.parent)
-        {
-            i->strct.parent = xstrdup(t->struct_node->strct.parent);
-        }
         i->strct.fields = copy_fields_replacing(ctx, t->struct_node->strct.fields, &b);
         copy = i;
         register_struct_def(ctx, m, i);
