@@ -12,8 +12,6 @@ struct Url {
     query: String;
 }
 
-extern fn atoi(s: const char*) -> int;
-
 impl Url {
     fn parse(raw: String) -> Result<Url> {
         let u_str = raw.c_str();
@@ -48,35 +46,40 @@ impl Url {
             host_len = (usize)(host_end - rest);
         }
         
-        // Extract host/port part
-        let host_port_buf = alloc_n<char>(host_len + 1);
-        strncpy(host_port_buf, rest, host_len);
-        host_port_buf[host_len] = 0;
-        
-        let host_str = String::new(host_port_buf); // Temporary
-        dealloc<char>(host_port_buf);
-        
-        // Check for Port
+        let name_len = host_len;
         let port = default_port;
-        let final_host = String::new("");
-        
-        // Handle IPv6 literal? [::1] not supported yet by this parser logic fully
-        
-        let parts = host_str.split(':');
-        if (parts.len == 2) {
-             final_host = parts.get(0).trim(); // trim creates new copy
-             let p_str = parts.get(1);
-             port = atoi(p_str.c_str());
-        } else {
-             // Just host
-             final_host = String::new(host_str.c_str());
+        for (let i: usize = 0; i < host_len; i = i + 1) {
+            if (rest[i] == ':') {
+                name_len = i;
+                break;
+            }
         }
-        
-        // Free split parts is not needed if parts auto-drops and correctly frees its elements...
-        // Actually, Vec doesn't drop its elements in Zen C right now because no traits bounds on Drop...
-        // Let's look closer.
-        host_str.free();
-        
+
+        if (name_len < host_len) {
+            let digits: char* = rest + name_len + 1;
+            let n_digits = host_len - name_len - 1;
+            // Five digits hold every port; more would overflow port before the range check.
+            if (n_digits == 0 || n_digits > 5) {
+                return Result<Url>::Err("Invalid port");
+            }
+            port = 0;
+            for (let i: usize = 0; i < n_digits; i = i + 1) {
+                let c = digits[i];
+                if (c < '0' || c > '9') {
+                    return Result<Url>::Err("Invalid port");
+                }
+                port = port * 10 + (int)(c - '0');
+            }
+            if (port < 1 || port > 65535) {
+                return Result<Url>::Err("Invalid port");
+            }
+        }
+
+        if (name_len == 0) {
+            return Result<Url>::Err("Missing host");
+        }
+        let final_host = raw.substring((usize)(rest - u_str), name_len);
+
         let path = String::new("/");
         let query = String::new("");
         
