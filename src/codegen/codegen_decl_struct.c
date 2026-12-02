@@ -59,6 +59,16 @@ void emit_simple_enum(ParserContext *ctx, ASTNode *node)
     }
 }
 
+// tcc ignores attributes on a struct, so `packed` and `aligned(N)` would change nothing. It honors
+// #pragma pack and _Alignas on a member, which lay the struct out as the attributes do in gcc and
+// clang too. tcc can't combine them: inside the pack, a member's alignment is capped at 1, so a
+// struct both @packed and @align(N) gets alignment 1 there (the typechecker warns of it).
+static int needs_tcc_layout(ParserContext *ctx, ASTNode *node)
+{
+    return (node->strct.is_packed || node->strct.align > 1) &&
+           z_path_match_compiler(ctx->config->cc, "tcc");
+}
+
 // Emit struct and enum definitions.
 static void emit_struct_defs_internal(ParserContext *ctx, ASTNode *node, VisitedModules **visited,
                                       int depth, int filter_type)
@@ -159,6 +169,12 @@ static void emit_struct_defs_internal(ParserContext *ctx, ASTNode *node, Visited
                 continue;
             }
 
+            int tcc_layout = needs_tcc_layout(ctx, node);
+            if (tcc_layout && node->strct.is_packed)
+            {
+                EMIT(ctx, "#pragma pack(push, 1)\n");
+            }
+
             if (node->strct.is_union)
             {
                 EMIT(ctx, "union");
@@ -244,10 +260,19 @@ static void emit_struct_defs_internal(ParserContext *ctx, ASTNode *node, Visited
                 // C requires at least one member in a struct.
                 EMIT(ctx, "char _placeholder;\n");
             }
+            if (tcc_layout && !node->strct.is_packed)
+            {
+                // Last, so positional initializers still match the fields.
+                EMIT(ctx, "_Alignas(%d) char _z_align[0];\n", node->strct.align);
+            }
             emitter_dedent(&ctx->cg.emitter);
             EMIT(ctx, "}");
 
             EMIT(ctx, ";\n\n");
+            if (tcc_layout && node->strct.is_packed)
+            {
+                EMIT(ctx, "#pragma pack(pop)\n");
+            }
             if (node->cfg_condition)
             {
                 EMIT(ctx, "#endif\n");

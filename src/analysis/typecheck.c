@@ -260,6 +260,24 @@ static Type *destructured_type(ParserContext *ctx, ASTNode *node, int i)
     return value && value->kind == TYPE_TUPLE && i < value->count ? value->args[i] : NULL;
 }
 
+// tcc can't make a packed struct more aligned: it honors @packed only through #pragma pack, which
+// caps a member's alignment at 1 (codegen_decl_struct.c). The C written for tcc then has another
+// layout than the source asks for, so say so.
+static void check_struct_layout_for_tcc(TypeChecker *tc, ASTNode *node)
+{
+    if (!node->strct.is_packed || node->strct.align <= 1 ||
+        !z_path_match_compiler(tc->pctx->config->cc, "tcc"))
+    {
+        return;
+    }
+    char msg[256];
+    snprintf(msg, sizeof(msg),
+             "tcc can't make a @packed struct more aligned: '%s' will have alignment 1, not %d, "
+             "when tcc compiles it",
+             node->strct.name ? node->strct.name : "(anonymous)", node->strct.align);
+    tc_warning(tc, node->token, msg);
+}
+
 void check_node(TypeChecker *tc, ASTNode *node, int depth)
 {
     if (!node || !tc)
@@ -645,6 +663,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         {
             misra_check_reserved_identifier(tc->pctx, declared_type_c_name(node), node->token);
             misra_check_struct_decl(tc->pctx, node);
+            check_struct_layout_for_tcc(tc, node);
             if (node->strct.is_union)
             {
                 misra_check_union(tc->pctx, node->token);
