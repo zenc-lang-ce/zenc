@@ -986,6 +986,40 @@ static void test_unclosed_include_keeps_server_alive(void)
     printf("PASS: test_unclosed_include_keeps_server_alive\n");
 }
 
+static void test_position_off_the_line_keeps_server_alive(void)
+{
+    printf("Running test_position_off_the_line_keeps_server_alive...\n");
+    // A hover read the word at the column of the request without looking at the length of the
+    // line: a column far past its end, or below zero, read outside the text and the server died.
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"textDocument/didOpen\", \"params\": "
+                 "{\"textDocument\": {\"uri\": \"file:///tmp/test_position_off_line.zc\", "
+                 "\"languageId\": \"zenc\", \"version\": 1, \"text\": "
+                 "\"fn main() {\\n    let x = 1;\\n}\\n\"}}}");
+    usleep(100000);
+
+    const char *requests[] = {"textDocument/hover", "textDocument/hover",
+                              "textDocument/signatureHelp", "textDocument/signatureHelp"};
+    const int columns[] = {1073741824, -1073741824, 1073741824, -1073741824};
+    for (int i = 0; i < 4; i++)
+    {
+        char request[512];
+        snprintf(request, sizeof(request),
+                 "{\"jsonrpc\": \"2.0\", \"id\": %d, \"method\": \"%s\", \"params\": "
+                 "{\"textDocument\": {\"uri\": \"file:///tmp/test_position_off_line.zc\"}, "
+                 "\"position\": {\"line\": 1, \"character\": %d}}}",
+                 611 + i, requests[i], columns[i]);
+        send_request(request);
+        char *resp = wait_for_response(611 + i);
+        if (!resp)
+        {
+            printf("%s at character %d\n", requests[i], columns[i]);
+            fail("The server must answer a position off the line");
+        }
+        free(resp);
+    }
+    printf("PASS: test_position_off_the_line_keeps_server_alive\n");
+}
+
 static void test_generic_impls_keep_server_alive(void)
 {
     printf("Running test_generic_impls_keep_server_alive...\n");
@@ -4640,6 +4674,7 @@ int main(void)
     test_hover();
     test_hover_signature();
     test_unclosed_include_keeps_server_alive();
+    test_position_off_the_line_keeps_server_alive();
     test_fstring_interpolation_lookup();
     test_hover_parameters();
     test_method_reference();

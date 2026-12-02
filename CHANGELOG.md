@@ -27,6 +27,7 @@ Mainly a bug-fix release, with some improvements and new features.
 - The generic parameters of a forward declaration (`struct Node<T>;`) end with it: a type `T` declared after it was read as the parameter. More than 1024 generic parameters at once is the error "Too many generic parameters at once"; the compiler crashed, also with that many forward declarations.
 - The error "Type mismatch in binary operation" for two opaque aliases that do not match no longer crashes the compiler when their names are long (more than about 2000 characters together).
 - A placeholder of more than 63 characters in an `asm` block (`{name}`) no longer crashes the compiler.
+- The language server no longer dies on a hover whose column is far past the end of the line or below zero; signature help reads the column within its line.
 - `zc check`, `zc-doc` and the language server no longer load the library of an `import plugin` nor run its plugin: opening a project in the editor, or checking it, ran the code of any library it named (`import plugin "./name"`). They keep the call as written; only a build loads and runs plugins, and a missing plugin is reported there.
 - `@derive` generates complete methods for types with many fields, long field names, or many enum variants.
 - The value of a `def` can name a declaration written further down, as a global `let` already could: `def TOP: Speed = Speed::Fast;` before `enum Speed` compiles.

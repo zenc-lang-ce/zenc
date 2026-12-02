@@ -428,27 +428,29 @@ static char *primitive_hover(const char *word)
     return hover;
 }
 
+// The byte of `source` at (line, col) of the protocol, or the end of that line when `col` is past
+// it.
+static const char *source_at(const char *source, int line, int col)
+{
+    const char *p = source;
+    for (int l = 0; *p && l < line; p++)
+    {
+        l += *p == '\n';
+    }
+    for (int c = 0; *p && *p != '\n' && c < col; c++)
+    {
+        p++;
+    }
+    return p;
+}
+
 static char *get_word_at(const char *src, int line, int col)
 {
     if (!src)
     {
         return NULL;
     }
-    int curr_line = 0;
-    const char *p = src;
-    while (curr_line < line && *p)
-    {
-        if (*p == '\n')
-        {
-            curr_line++;
-        }
-        p++;
-    }
-    if (curr_line != line)
-    {
-        return NULL;
-    }
-    p += col;
+    const char *p = source_at(src, line, col);
 
     // Boundary checks: move start to beginning of word
     const char *start = p;
@@ -2988,29 +2990,11 @@ cJSON *lsp_signature_help(const char *uri, int line, int col)
         return NULL;
     }
 
-    // ... [Scan backwards logic same as before] ...
-    char *ptr = pf->source;
-    int cur_line = 0;
-    while (*ptr && cur_line < line)
-    {
-        if (*ptr == '\n')
-        {
-            cur_line++;
-        }
-        ptr++;
-    }
-    if (col > 0)
-    {
-        ptr += col;
-    }
-
-    if (ptr > pf->source + strlen(pf->source))
-    {
-        return NULL;
-    }
+    // From the cursor back to the `(` of the call it is in.
+    const char *ptr = source_at(pf->source, line, col);
 
     cJSON *result = NULL;
-    char *p = ptr - 1;
+    const char *p = ptr - 1;
     while (p >= pf->source)
     {
         if (*p == ')')
@@ -3020,7 +3004,7 @@ cJSON *lsp_signature_help(const char *uri, int line, int col)
         if (*p == '(')
         {
             // Found open paren
-            char *ident_end = p - 1;
+            const char *ident_end = p - 1;
             while (ident_end >= pf->source && isspace(*ident_end))
             {
                 ident_end--;
@@ -3029,7 +3013,7 @@ cJSON *lsp_signature_help(const char *uri, int line, int col)
             {
                 break;
             }
-            char *ident_start = ident_end;
+            const char *ident_start = ident_end;
             while (ident_start >= pf->source && (isalnum(*ident_start) || *ident_start == '_'))
             {
                 ident_start--;
@@ -3058,7 +3042,7 @@ cJSON *lsp_signature_help(const char *uri, int line, int col)
 
                     // Calculate Active Parameter
                     int active = 0;
-                    char *active_p = ptr - 1;
+                    const char *active_p = ptr - 1;
                     while (active_p > p)
                     {
                         if (*active_p == ',')
@@ -3186,22 +3170,6 @@ cJSON *lsp_rename(const char *uri, int line, int col, const char *new_name)
 
     cJSON_AddItemToObject(result, "changes", changes);
     return result;
-}
-
-// The byte of `source` at (line, col) of the protocol, or the end of that line when `col` is past
-// it.
-static const char *source_at(const char *source, int line, int col)
-{
-    const char *p = source;
-    for (int l = 0; *p && l < line; p++)
-    {
-        l += *p == '\n';
-    }
-    for (int c = 0; *p && *p != '\n' && c < col; c++)
-    {
-        p++;
-    }
-    return p;
 }
 
 // Adds to `range` the protocol's position of `at`, a byte of `source`, under `key`.
