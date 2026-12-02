@@ -474,7 +474,8 @@ static CValue eval_binary(CInterp *ci, ASTNode *node)
     }
 
     long long folded = 0;
-    FoldResult result = fold_int_binary(kind, (long long)left.as.i, (long long)right.as.i, &folded);
+    FoldResult result =
+        fold_int_binary(kind, (long long)left.as.i, (long long)right.as.i, 0, &folded);
     CValue r = {VAL_INT, {0}};
     switch (result)
     {

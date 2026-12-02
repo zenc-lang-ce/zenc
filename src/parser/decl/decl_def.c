@@ -12,22 +12,23 @@
 #include "utils/utils.h"
 #include "ast/primitives.h"
 
-void set_def_value(ZenSymbol *s, long long val)
+void set_def_value(ZenSymbol *s, long long val, ASTNode *value)
 {
     s->is_const_value = 1;
     s->const_int_val = val;
     s->is_def = 1;
 
-    // Auto-infer type for def if unknown: `int`, or `i64` when the
-    // value does not fit in 32 bits.
+    // Auto-infer type for def if unknown: `int`, `i64` when the value does not fit in 32 bits,
+    // and `u64` for one of 2^63 or more (`18446744073709551615`), as C types the literal.
     if (!s->type_info || s->type_info->kind == TYPE_UNKNOWN)
     {
-        int is_wide = val < INT32_MIN || val > INT32_MAX;
+        int is_huge = const_int_is_huge(value, val);
+        int is_wide = is_huge || val < INT32_MIN || val > INT32_MAX;
         if (s->type_info)
         {
             zfree(s->type_info);
         }
-        s->type_info = type_new(is_wide ? TYPE_I64 : TYPE_I32);
+        s->type_info = type_new(is_huge ? TYPE_U64 : is_wide ? TYPE_I64 : TYPE_I32);
         s->is_untyped = !is_wide;
         s->type_info->is_const = 1;
     }
@@ -53,7 +54,7 @@ void read_def_value(ParserContext *ctx, Lexer *l, ASTNode *node, ZenSymbol *symb
     long long val;
     if (eval_const_int_expr(value, ctx, &val))
     {
-        set_def_value(symbol, val);
+        set_def_value(symbol, val, value);
     }
     else if (may_wait)
     {

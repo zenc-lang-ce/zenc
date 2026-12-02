@@ -856,6 +856,11 @@ Type *type_seen_from(Type *t, const char *file)
 int integer_type_width(Type *t)
 {
     const IntegerKind *facts = integer_facts(t);
+    // `i24`, `u48`: a bit-precise integer keeps its width in array_size.
+    if (facts && (t->kind == TYPE_BITINT || t->kind == TYPE_UBITINT))
+    {
+        return t->array_size;
+    }
     return facts ? facts->width : 0;
 }
 

@@ -1622,7 +1622,7 @@ void resolve_pending_constants(ParserContext *ctx);
  * @brief Gives the `def` whose symbol is `s` the integer value `val`, and the type `int` (or
  *        `i64` when it does not fit) if it has none.
  */
-void set_def_value(struct ZenSymbol *s, long long val);
+void set_def_value(struct ZenSymbol *s, long long val, ASTNode *value);
 /**
  * @brief Appends `pending` to the impls and derives that wait for the declarations.
  */
