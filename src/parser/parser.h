@@ -298,6 +298,7 @@ typedef struct ModuleState
     zmap_FileSet currently_parsing;  ///< Set: files whose import is in progress: not read again.
     const char *primary_file;        ///< The file the program starts in, as the command names it.
     char *primary_real_path;         ///< Its real path, the one an import of it resolves to.
+    char *shown_base;                ///< The directory paths are shown relative to, or NULL.
     zmap_PluginMap imported_plugins; ///< Map: alias → ImportedPlugin*.
     zmap_FileSet wildcard_imports;   ///< Set: module base names imported via `as *`.
     /// The same imports by the file that makes them (stage 4, step 5 of the architecture plan):
@@ -1475,6 +1476,12 @@ void begin_primary_file(ParserContext *ctx, const char *path);
  *        command gave for the file the program starts in, else `path`.
  */
 const char *known_file_name(ParserContext *ctx, const char *path);
+/**
+ * @brief The name a diagnostic or a #line shows for the file `path`, as the primary file's is
+ *        shown: relative to the current directory when the command named that one so (then
+ *        `shown_base` holds it). A path outside that directory is shown as it is.
+ */
+const char *shown_file_name(ParserContext *ctx, const char *path);
 /**
  * @brief Whether the headers of the C preamble declare `name` (strstr, fputs, va_end...): it
  *        can be called without a Zen C declaration, and a declaration needs no prototype.
