@@ -1043,6 +1043,28 @@ static void test_unfinished_import_keeps_server_alive(void)
     printf("PASS: test_unfinished_import_keeps_server_alive\n");
 }
 
+static void test_unclosed_vector_literal_keeps_server_alive(void)
+{
+    printf("Running test_unclosed_vector_literal_keeps_server_alive...\n");
+    // `V4{1.0, 2.0` at the end of the text, with `V4` a `@vector` struct: the loop over its
+    // values waited for a `}` and did not stop at the end of the file (the server hung).
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"textDocument/didOpen\", \"params\": "
+                 "{\"textDocument\": {\"uri\": \"file:///tmp/test_unclosed_vector.zc\", "
+                 "\"languageId\": \"zenc\", \"version\": 1, \"text\": "
+                 "\"@vector(4)\\nstruct V4 { v: float; }\\ndef G = V4{1.0, 2.0\"}}}");
+    usleep(100000);
+    send_request(
+        "{\"jsonrpc\": \"2.0\", \"id\": 631, \"method\": \"textDocument/documentSymbol\", "
+        "\"params\": {\"textDocument\": {\"uri\": \"file:///tmp/test_unclosed_vector.zc\"}}}");
+    char *resp = wait_for_response(631);
+    if (!resp)
+    {
+        fail("The server must still answer after a document with an unclosed vector literal");
+    }
+    free(resp);
+    printf("PASS: test_unclosed_vector_literal_keeps_server_alive\n");
+}
+
 static void test_generic_impls_keep_server_alive(void)
 {
     printf("Running test_generic_impls_keep_server_alive...\n");
@@ -1358,6 +1380,29 @@ static char *wait_for_diagnostics(const char *file_name)
         free(msg);
     }
     return NULL;
+}
+
+static void test_match_arm_without_arrow(void)
+{
+    printf("Running test_match_arm_without_arrow...\n");
+    // An arm without its `=>` is reported, and the match goes on with the next arm: the second
+    // arm without `=>` is reported too. The recovery came after a `return` and never ran: the
+    // parse went on inside the arm, and gave "Variable '2' requires a type or initializer".
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"textDocument/didOpen\", \"params\": "
+                 "{\"textDocument\": {\"uri\": \"file:///tmp/test_match_arrow.zc\", "
+                 "\"languageId\": \"zenc\", \"version\": 1, \"text\": "
+                 "\"fn a(x: int) -> int {\\n    return match x {\\n        1 2,\\n        2 => 5,\\n"
+                 "        3 4,\\n        _ => 3\\n    };\\n}\\n\"}}}");
+    char *diagnostics = wait_for_diagnostics("/test_match_arrow.zc");
+    const char *first = diagnostics ? strstr(diagnostics, "Expected => after match pattern") : NULL;
+    if (!first || !strstr(first + 1, "Expected => after match pattern") ||
+        strstr(diagnostics, "requires a type or initializer"))
+    {
+        printf("%s\n", diagnostics ? diagnostics : "(no diagnostics)");
+        fail("Each match arm without '=>' must be reported, and nothing else");
+    }
+    free(diagnostics);
+    printf("PASS: test_match_arm_without_arrow\n");
 }
 
 static void test_type_errors_keep_recursion_depth(void)
@@ -4699,6 +4744,7 @@ int main(void)
     test_unclosed_include_keeps_server_alive();
     test_position_off_the_line_keeps_server_alive();
     test_unfinished_import_keeps_server_alive();
+    test_unclosed_vector_literal_keeps_server_alive();
     test_fstring_interpolation_lookup();
     test_hover_parameters();
     test_method_reference();
@@ -4737,6 +4783,7 @@ int main(void)
     test_empty_source();
     test_did_change();
     test_type_errors_keep_recursion_depth();
+    test_match_arm_without_arrow();
     test_completion_prefix();
     test_unknown_method();
     test_string_id();

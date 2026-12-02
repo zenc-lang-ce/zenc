@@ -1261,9 +1261,8 @@ void misra_check_reserved_identifier(struct ParserContext *ctx, const char *name
 }
 
 void misra_check_unsigned_wrap(struct ParserContext *ctx, OperatorKind op, long long left,
-                               long long right, long long res, struct Type *type, Token token)
+                               long long right, struct Type *type, Token token)
 {
-    (void)res;
     if (!ctx->config->misra_mode || !type)
     {
         return;

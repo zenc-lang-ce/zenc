@@ -971,6 +971,7 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
                         {
                             break;
                         }
+                        TOK_EOF_GUARD(lexer_peek(l));
                         ASTNode *val = parse_expression(ctx, l);
                         ASTNode *assign = ast_create(NODE_FIELD_INIT);
                         char name[16];

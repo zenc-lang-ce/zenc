@@ -221,6 +221,11 @@ impl Vec<T> {
         let old_cap = self.cap;
         if (self.cap == 0) { self.cap = 8; }
         while self.cap < new_len {
+            // Doubling past half of a usize would wrap around: take the length asked for.
+            if (self.cap > ~(usize)0 / 2) {
+                self.cap = new_len;
+                break;
+            }
             self.cap = self.cap * 2;
         }
 

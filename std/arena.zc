@@ -14,7 +14,8 @@ impl Arena {
 
     fn alloc_bytes(self, size: usize) -> void* {
         let aligned = (self.used + 7) & ~7;
-        if (aligned + size > self.capacity) {
+        // `aligned + size` could wrap around past the capacity: compare with what is left.
+        if (aligned > self.capacity || size > self.capacity - aligned) {
             return 0;
         }
         let ptr: void* = (char*)self.data + aligned;
@@ -31,6 +32,9 @@ impl Arena {
     }
 
     fn alloc_n<T>(self, count: usize) -> T* {
+        if (!_z_count_fits(count, sizeof(T))) {
+            return NULL;
+        }
         let size = sizeof(T) * count;
         let ptr: T* = (T*)self.alloc_bytes(size);
         if (ptr != NULL) {

@@ -25,7 +25,8 @@ impl StaticArena {
     fn alloc_bytes(self, size: usize) -> void* {
         // Simple 8-byte alignment
         let aligned = (self.used + 7) & ~7;
-        if (aligned + size > self.capacity) {
+        // `aligned + size` could wrap around past the capacity: compare with what is left.
+        if (aligned > self.capacity || size > self.capacity - aligned) {
             // In MISRA mode, we panic on exhaustion rather than returning NULL
             // to ensure deterministic failure.
             panic("MISRA Static Arena exhausted!");
@@ -44,6 +45,9 @@ impl StaticArena {
     }
 
     fn alloc_n<T>(self, count: usize) -> T* {
+        if (!_z_count_fits(count, sizeof(T))) {
+            panic("MISRA Static Arena exhausted!");
+        }
         let size = sizeof(T) * count;
         let ptr: T* = (T*)self.alloc_bytes(size);
         if (ptr != NULL) {
@@ -53,6 +57,9 @@ impl StaticArena {
     }
 
     fn realloc<T>(self, old_ptr: T*, old_count: usize, new_count: usize) -> T* {
+        if (!_z_count_fits(new_count, sizeof(T))) {
+            panic("MISRA Static Arena exhausted!");
+        }
         let new_size = sizeof(T) * new_count;
         let old_size = sizeof(T) * old_count;
 
@@ -160,11 +167,18 @@ fn zalloc<T>() -> T* {
     return (T*)_z_internal_zalloc_bytes(sizeof(T));
 }
 
+// NULL, as for memory that cannot be had, when `n` values of T do not fit in a usize.
 fn alloc_n<T>(n: usize) -> T* {
+    if (!_z_count_fits(n, sizeof(T))) {
+        return NULL;
+    }
     return (T*)_z_internal_alloc_bytes(sizeof(T) * n);
 }
 
 fn realloc_n<T>(ptr: T*, old_n: usize, new_n: usize) -> T* {
+    if (!_z_count_fits(new_n, sizeof(T))) {
+        return NULL;
+    }
     return (T*)_z_internal_realloc_bytes((void*)ptr, sizeof(T) * old_n, sizeof(T) * new_n);
 }
 
