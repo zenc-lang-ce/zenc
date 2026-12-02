@@ -1,0 +1,8 @@
+// ARGS: transpile
+// A placeholder in an asm block longer than 63 characters: its name was copied into a buffer of
+// 64 bytes. One that names no operand stays as written.
+fn main() {
+    asm {
+        "nop {not_an_operand_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx}"
+    }
+}
