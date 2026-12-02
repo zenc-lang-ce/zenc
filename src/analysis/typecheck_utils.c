@@ -406,22 +406,9 @@ int tc_storage_depth(TypeChecker *tc, ASTNode *place)
     }
 }
 
-// A type error stops `zc check`; in `zc build` (0.5) it is a warning that says so.
-static int type_error_as_warning(TypeChecker *tc, Token t, const char *msg,
-                                 const char *const *hints)
-{
-    if (!tc->type_errors_as_warnings)
-    {
-        return 0;
-    }
-    zwarn_until_0_6(t, DIAG_CHECK_ERROR_FROM_0_6, msg, hints);
-    tc->warning_count++;
-    return 1;
-}
-
 void tc_error(TypeChecker *tc, Token t, const char *msg)
 {
-    if (tc->rechecking || tc_in_std(tc, t) || type_error_as_warning(tc, t, msg, NULL))
+    if (tc->rechecking || tc_in_std(tc, t))
     {
         return;
     }
@@ -496,7 +483,7 @@ void tc_unreachable_code(TypeChecker *tc, Token t)
 
 void tc_error_with_hints(TypeChecker *tc, Token t, const char *msg, const char *const *hints)
 {
-    if (tc->rechecking || tc_in_std(tc, t) || type_error_as_warning(tc, t, msg, hints))
+    if (tc->rechecking || tc_in_std(tc, t))
     {
         return;
     }

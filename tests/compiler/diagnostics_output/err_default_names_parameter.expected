@@ -17,4 +17,5 @@ error: The default value of 'b' uses the parameter 'c'
 8  | fn before(b: int = c, c: int = 7) -> int {
    |                    ^ here
    |
+     error: semantic analysis found 3 errors
 [exit 1]

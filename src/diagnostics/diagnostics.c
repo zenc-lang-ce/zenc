@@ -90,8 +90,6 @@ ZEN_CONST const char *diag_transition_text(DiagnosticTransition transition)
     {
     case DIAG_ERROR_FROM_0_6:
         return "this will be an error from 0.6";
-    case DIAG_CHECK_ERROR_FROM_0_6:
-        return "`zc check` rejects this; `zc build` will too from 0.6";
     case DIAG_SAME_IN_0_6:
     default:
         return NULL;
@@ -162,7 +160,6 @@ void diag_render_json(void *data, const ZenDiagnostic *d)
     if (d->transition != DIAG_SAME_IN_0_6)
     {
         cJSON_AddStringToObject(root, "error_from", "0.6");
-        cJSON_AddBoolToObject(root, "check_rejects", d->transition == DIAG_CHECK_ERROR_FROM_0_6);
     }
 
     char *json = cJSON_PrintUnformatted(root);
