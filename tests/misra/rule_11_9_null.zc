@@ -1,0 +1,16 @@
+// MISRA Rules 11.3, 11.5 and 11.9: `null` converts nothing.
+// EXPECT: PASS
+//
+// `null` is the null pointer constant the rules ask for (it is written as NULL): set to a
+// pointer to an object or compared with one, it is no integer made a pointer (11.9) and no
+// `void*` or other pointer converted into it (11.5, 11.3).
+
+fn main() -> int {
+    let p: int* = null;
+    let result: int = 1;
+    if p == null {
+        result = 0;
+    }
+    p = null;
+    return result;
+}

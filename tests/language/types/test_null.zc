@@ -1,0 +1,66 @@
+// types: `null` is the null pointer constant, of any pointer type: a pointer, a string or a
+// function pointer. Where no pointer type is expected it is a `void*`. `zc check` accepts what
+// `zc run` does.
+
+struct P {
+    a: int;
+}
+
+fn twice(x: int) -> int {
+    return x * 2;
+}
+
+fn first(p: int*) -> int {
+    if p == null {
+        return -1;
+    }
+    return *p;
+}
+
+test "null as the value of each kind of pointer" {
+    let p: int* = null;
+    let v: void* = null;
+    let s: string = null;
+    let sp: P* = null;
+    let pp: int** = null;
+    let f: fn*(int) -> int = null;
+    assert(p == null && v == null && s == null && sp == null && pp == null, "null pointers");
+    assert(f == null, "a null function pointer");
+    assert(null == p, "null on the left of ==");
+}
+
+test "null as an argument and in an assignment" {
+    assert(first(null) == -1, "null passed for an int*");
+    let x = 5;
+    let p: int* = &x;
+    assert(p != null && first(p) == 5, "a pointer that is not null");
+    p = null;
+    assert(p == null, "null assigned");
+    let f: fn*(int) -> int = null;
+    f = twice;
+    assert(f != null && f(3) == 6, "a function pointer that is not null");
+}
+
+test "null without a pointer type expected" {
+    let unknown = null;
+    assert(unknown == null, "a void*");
+    let x = 7;
+    let p: int* = null;
+    let q = p ?? &x;
+    assert(*q == 7, "?? takes the other side of a null");
+}
+
+test "null is a name after ::" {
+    let zero = Maker::null();
+    assert(zero.a == 0, "a method named null");
+}
+
+struct Maker {
+    a: int;
+}
+
+impl Maker {
+    fn null() -> Maker {
+        return Maker{a: 0};
+    }
+}

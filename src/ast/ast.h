@@ -36,7 +36,8 @@ typedef enum
     LITERAL_STRING = 2,     ///< String literal.
     LITERAL_CHAR = 3,       ///< Character literal.
     LITERAL_RAW_STRING = 4, ///< Raw string literal.
-    LITERAL_BOOL = 5        ///< `true` or `false`; int_val is 1 or 0.
+    LITERAL_BOOL = 5,       ///< `true` or `false`; int_val is 1 or 0.
+    LITERAL_NULL = 6 ///< `null`, the null pointer constant: `void*` where nothing else is expected.
 } LiteralKind;
 
 /**

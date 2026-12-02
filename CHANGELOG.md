@@ -22,6 +22,7 @@ Mainly a bug-fix release, with some improvements and new features.
 - `Map::remove` leaves no removed slots in the table, so looking up a key that is not in the `Map` stays fast after many removals. The `deleted` field of `Map` and `MapIter` is gone.
 
 ### Fixes
+- `null` is the null pointer constant in `zc check` too, of any pointer type (a pointer, a `string`, a function pointer) and a `void*` where none is expected; `zc check` rejected it as an undefined variable. Where something else is expected (`let n: int = null;`) it is an error, as in C. It is written as `NULL` (`nullptr` with `--cpp`), so it also compiles with `--misra`, where it is the form Rule 11.9 asks for, and `--freestanding`, whose C did not define `null`. [#512](https://github.com/zenc-lang-ce/zenc/issues/512)
 - The REPL's `:vars` lists any number of variables, with names of any length; with more than about 4 KB of them, or a name longer than 127 characters, it wrote past its buffers (the REPL crashed, or ran a broken program).
 - `zc check` rejects an assignment to something that is not a place, also with `+=`: a `def` (`step += 2;`), a literal, a call's result or an operation ("Cannot assign to 'step'"). It accepted them, and the C compiler rejected them ("expression is not assignable").
 - A lambda whose parameter has no type, passed to itself (`f(f)`), no longer makes its type hold itself: printing it, in a type mismatch, crashed the compiler. The parameter stays of unknown type.

@@ -285,6 +285,16 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
         node->type_info = type_new(TYPE_BOOL);
     }
 
+    // `null` is the null pointer constant (a reserved word, as `true` and `false` are). Where no
+    // pointer type is expected it is a `void*`; what accepts a literal 0 as a pointer accepts it.
+    else if (t.kind == TOK_IDENT && is_token(t, "null") && lexer_peek(l).kind != TOK_DCOLON)
+    {
+        node = ast_create(NODE_EXPR_LITERAL);
+        node->token = t;
+        node->literal.kind = LITERAL_NULL;
+        node->type_info = type_new_ptr(type_new(TYPE_VOID));
+    }
+
     else if (t.kind == TOK_IDENT)
     {
         if (t.len == 2 && strncmp(t.start, "fn", 2) == 0 &&

@@ -277,6 +277,9 @@ static void json_emit_node(ParserContext *ctx, ASTNode *node, int pretty, int de
             emitter_printf(&ctx->cg.emitter, ",\"value\":%s",
                            node->literal.int_val ? "true" : "false");
             break;
+        case LITERAL_NULL:
+            emitter_printf(&ctx->cg.emitter, ",\"value\":null");
+            break;
         default:
             break;
         }

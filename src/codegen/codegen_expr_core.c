@@ -14,7 +14,7 @@
 #include "zprep_plugin.h"
 #include "codegen_internal.h"
 
-// Emit literal expression (int, float, string, char)
+// Emit literal expression (int, float, string, char, bool, null)
 static void codegen_literal_expr(ParserContext *ctx, ASTNode *node)
 {
     if (node->literal.kind == LITERAL_STRING || node->literal.kind == LITERAL_RAW_STRING)
@@ -81,6 +81,11 @@ static void codegen_literal_expr(ParserContext *ctx, ASTNode *node)
     else if (node->literal.kind == LITERAL_BOOL)
     {
         EMIT(ctx, "%s", node->literal.int_val ? "true" : "false");
+    }
+    else if (node->literal.kind == LITERAL_NULL)
+    {
+        // The macro of <stddef.h>, which every preamble (MISRA, freestanding) includes.
+        EMIT(ctx, "%s", ctx->config->use_cpp ? "nullptr" : "NULL");
     }
     else // LITERAL_INT
     {
