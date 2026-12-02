@@ -16,6 +16,7 @@
 #ifndef ZVEC_H
 #define ZVEC_H
 
+#include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
 #include <assert.h>
@@ -57,6 +58,8 @@
     {                                                                                              \
         if (new_cap <= v->capacity)                                                                \
             return Z_OK;                                                                           \
+        if (new_cap > SIZE_MAX / sizeof(T))                                                        \
+            return Z_ENOMEM;                                                                       \
         T *new_data = (T *)ZVEC_REALLOC(v->data, new_cap * sizeof(T));                             \
         if (!new_data)                                                                             \
             return Z_ENOMEM;                                                                       \
