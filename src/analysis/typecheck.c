@@ -1288,7 +1288,13 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
     case NODE_COMPTIME:
     {
         // The body runs in the comptime interpreter, with its own rules (`+` joins strings) and
-        // its own errors; only the code it yields is program code to check.
+        // its own errors; only the code it yields is program code to check. The comptime blocks
+        // in that code go on with what this one left of the limits.
+        if (tc->pctx->comptime_nesting == 0)
+        {
+            tc->pctx->comptime_steps = 0;
+            tc->pctx->comptime_memory = 0;
+        }
         char *output =
             interpret_comptime(tc->pctx, node->comptime.body, tc->pctx->current_filename);
         if (!output)
@@ -1318,12 +1324,14 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
             }
 
             // Type-check generated nodes
+            tc->pctx->comptime_nesting++;
             ASTNode *gen = node->comptime.generated;
             while (gen)
             {
                 check_node(tc, gen, depth + 1);
                 gen = gen->next;
             }
+            tc->pctx->comptime_nesting--;
         }
         zfree(output);
         break;

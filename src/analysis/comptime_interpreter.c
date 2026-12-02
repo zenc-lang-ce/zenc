@@ -12,6 +12,9 @@
 #define MAX_RECURSION 64
 // Max yield buffer
 #define MAX_YIELD (1024 * 1024)
+// Max memory the values of a comptime block take (with the blocks the code it yields holds): the
+// arena keeps every allocation until the end, so it is what they add up to
+#define MAX_MEMORY (64 * 1024 * 1024)
 
 // Tagged value type
 typedef enum
@@ -69,6 +72,8 @@ typedef struct
     size_t yield_len;
     const char *source_file;
     int step_count;
+    size_t memory; ///< What the values have taken, up to MAX_MEMORY.
+    Token at;      ///< The statement being run, where a limit is reported.
     int rec_depth;
     int error_happened;
     CFlow flow;
@@ -130,18 +135,44 @@ static CValue *scope_find(CScope *head, const char *name)
     return NULL;
 }
 
-static CValue val_string(const char *s)
+// Counts `bytes` more against the memory of the block; 0, with the error, when they do not fit.
+static int take_memory(CInterp *ci, size_t bytes)
 {
+    if (bytes > MAX_MEMORY - ci->memory)
+    {
+        if (!ci->error_happened)
+        {
+            zerror_at(ci->at, "comptime: memory limit exceeded (%d MiB)", MAX_MEMORY >> 20);
+        }
+        ci->error_happened = 1;
+        return 0;
+    }
+    ci->memory += bytes;
+    return 1;
+}
+
+static CValue val_string(CInterp *ci, const char *s)
+{
+    s = s ? s : "";
+    if (!take_memory(ci, strlen(s) + 1))
+    {
+        return val_null;
+    }
     CValue v = {VAL_STRING, {0}};
-    v.as.s = xstrdup(s ? s : "");
+    v.as.s = xstrdup(s);
     return v;
 }
 
 // The value of a string literal: its characters (string_literal_text).
-static CValue string_literal_value(ASTNode *node)
+static CValue string_literal_value(CInterp *ci, ASTNode *node)
 {
+    char *text = string_literal_text(node);
+    if (!take_memory(ci, strlen(text) + 1))
+    {
+        return val_null;
+    }
     CValue v = {VAL_STRING, {0}};
-    v.as.s = string_literal_text(node);
+    v.as.s = text;
     return v;
 }
 
@@ -171,7 +202,20 @@ static void val_free(CValue *v)
 // Deep copy a CValue so that assigning or reading an array element does not
 // alias the storage of another value. Scalars copy by value; strings and
 // arrays allocate fresh storage.
-static CValue val_deep_copy(const CValue *v)
+static CValue val_new_array(CInterp *ci, size_t len)
+{
+    if (!take_memory(ci, len > MAX_MEMORY / sizeof(CValue) ? MAX_MEMORY + (size_t)1
+                                                           : (len ? len : 1) * sizeof(CValue)))
+    {
+        return val_null;
+    }
+    CValue v = {VAL_ARRAY, {0}};
+    v.as.arr.len = len;
+    v.as.arr.data = xcalloc(len ? len : 1, sizeof(CValue));
+    return v;
+}
+
+static CValue val_deep_copy(CInterp *ci, const CValue *v)
 {
     if (!v)
     {
@@ -179,28 +223,18 @@ static CValue val_deep_copy(const CValue *v)
     }
     if (v->kind == VAL_STRING)
     {
-        return val_string(v->as.s);
+        return val_string(ci, v->as.s);
     }
     if (v->kind == VAL_ARRAY)
     {
-        CValue out = {VAL_ARRAY, {0}};
-        out.as.arr.len = v->as.arr.len;
-        out.as.arr.data = xcalloc(v->as.arr.len ? v->as.arr.len : 1, sizeof(CValue));
-        for (size_t k = 0; k < v->as.arr.len; k++)
+        CValue out = val_new_array(ci, v->as.arr.len);
+        for (size_t k = 0; k < v->as.arr.len && !ci->error_happened; k++)
         {
-            out.as.arr.data[k] = val_deep_copy(&v->as.arr.data[k]);
+            out.as.arr.data[k] = val_deep_copy(ci, &v->as.arr.data[k]);
         }
         return out;
     }
     return *v;
-}
-
-static CValue val_new_array(size_t len)
-{
-    CValue v = {VAL_ARRAY, {0}};
-    v.as.arr.len = len;
-    v.as.arr.data = xcalloc(len ? len : 1, sizeof(CValue));
-    return v;
 }
 
 static void yield_append(CInterp *ci, const char *s)
@@ -221,6 +255,10 @@ static void yield_append(CInterp *ci, const char *s)
         {
             zerror_at(TOKEN_UNKNOWN, "comptime yield buffer exceeded max size (1 MiB)");
             ci->error_happened = 1;
+            return;
+        }
+        if (!take_memory(ci, new_cap - ci->yield_cap))
+        {
             return;
         }
         ci->yield_buf = xrealloc(ci->yield_buf, new_cap);
@@ -255,7 +293,7 @@ static CValue eval_literal(CInterp *ci, ASTNode *node)
         break;
     case LITERAL_STRING:
     case LITERAL_RAW_STRING:
-        v = string_literal_value(node);
+        v = string_literal_value(ci, node);
         break;
     case LITERAL_CHAR:
         v.kind = VAL_INT;
@@ -283,11 +321,11 @@ static CValue eval_var(CInterp *ci, ASTNode *node)
     // Builtin variables
     if (strcmp(name, "__COMPTIME_TARGET__") == 0)
     {
-        return val_string(z_get_system_name());
+        return val_string(ci, z_get_system_name());
     }
     if (strcmp(name, "__COMPTIME_FILE__") == 0)
     {
-        return val_string(ci->source_file ? ci->source_file : "");
+        return val_string(ci, ci->source_file ? ci->source_file : "");
     }
 
     CValue *found = scope_find(ci->scope, name);
@@ -300,12 +338,12 @@ static CValue eval_var(CInterp *ci, ASTNode *node)
     CValue v;
     if (found->kind == VAL_STRING)
     {
-        v = val_string(found->as.s);
+        v = val_string(ci, found->as.s);
     }
     else if (found->kind == VAL_ARRAY)
     {
         // Deep copy so reads never alias the scope's array storage.
-        v = val_deep_copy(found);
+        v = val_deep_copy(ci, found);
     }
     else
     {
@@ -369,6 +407,12 @@ static CValue eval_binary(CInterp *ci, ASTNode *node)
             return val_null;
         }
         size_t sz = strlen(left.as.s) + strlen(right.as.s) + 1;
+        if (!take_memory(ci, sz))
+        {
+            val_free(&left);
+            val_free(&right);
+            return val_null;
+        }
         char *buf = xmalloc(sz);
         snprintf(buf, sz, "%s%s", left.as.s, right.as.s);
         val_free(&left);
@@ -687,34 +731,44 @@ static CValue call_comptime_fn(CInterp *ci, ASTNode *fn_node, ASTNode *args)
 
 static CValue eval_index(CInterp *ci, ASTNode *node)
 {
-    CValue arr = eval_expr(ci, node->index.array);
+    int64_t idx = eval_int(ci, node->index.index);
     if (ci->error_happened)
     {
         return val_null;
     }
-    if (arr.kind != VAL_ARRAY)
+    // An array variable is read where it is; only another expression is evaluated to a copy.
+    CValue copy = val_null;
+    CValue *arr = node->index.array && node->index.array->kind == NODE_EXPR_VAR &&
+                          node->index.array->var_ref.name
+                      ? scope_find(ci->scope, node->index.array->var_ref.name)
+                      : NULL;
+    if (!arr)
     {
-        val_free(&arr);
+        copy = eval_expr(ci, node->index.array);
+        if (ci->error_happened)
+        {
+            val_free(&copy);
+            return val_null;
+        }
+        arr = &copy;
+    }
+    if (arr->kind != VAL_ARRAY)
+    {
+        val_free(&copy);
         zerror_at(node->token, "comptime: cannot index a non-array value");
         ci->error_happened = 1;
         return val_null;
     }
-    int64_t idx = eval_int(ci, node->index.index);
-    if (ci->error_happened)
+    if (idx < 0 || (uint64_t)idx >= arr->as.arr.len)
     {
-        val_free(&arr);
-        return val_null;
-    }
-    if (idx < 0 || (uint64_t)idx >= arr.as.arr.len)
-    {
-        val_free(&arr);
         zerror_at(node->token, "comptime: array index %lld out of bounds (length %zu)",
-                  (long long)idx, arr.as.arr.len);
+                  (long long)idx, arr->as.arr.len);
         ci->error_happened = 1;
+        val_free(&copy);
         return val_null;
     }
-    CValue elem = val_deep_copy(&arr.as.arr.data[idx]);
-    val_free(&arr);
+    CValue elem = val_deep_copy(ci, &arr->as.arr.data[idx]);
+    val_free(&copy);
     return elem;
 }
 
@@ -784,7 +838,7 @@ static void exec_let(CInterp *ci, ASTNode *node)
              node->var_decl.type_info->array_size > 0)
     {
         // Materialize a zero-initialized fixed-size array (e.g. let fib: long[20];)
-        val = val_new_array((size_t)node->var_decl.type_info->array_size);
+        val = val_new_array(ci, (size_t)node->var_decl.type_info->array_size);
     }
     ci->scope = scope_push(ci->scope, name, val);
 }
@@ -950,6 +1004,7 @@ static void exec_stmt(CInterp *ci, ASTNode *node)
         ci->error_happened = 1;
         return;
     }
+    ci->at = node->token;
     switch (node->kind)
     {
     case NODE_ASSERT:
@@ -1139,6 +1194,9 @@ char *interpret_comptime(ParserContext *ctx, ASTNode *body, const char *source_f
     ci.yield_buf = NULL;
     ci.yield_cap = 0;
     ci.yield_len = 0;
+    // What the block that yielded this one, if any, left of the limits (comptime_steps).
+    ci.step_count = ctx->comptime_steps;
+    ci.memory = ctx->comptime_memory;
 
     // Execute body statements; a `return` ends the block
     for (ASTNode *stmt = body; stmt && !stops(&ci); stmt = stmt->next)
@@ -1151,6 +1209,8 @@ char *interpret_comptime(ParserContext *ctx, ASTNode *body, const char *source_f
 
     // Cleanup
     scope_pop_all(&ci.scope);
+    ctx->comptime_steps = ci.step_count;
+    ctx->comptime_memory = ci.memory;
 
     if (ci.error_happened)
     {

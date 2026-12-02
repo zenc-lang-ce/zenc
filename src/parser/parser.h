@@ -548,6 +548,11 @@ struct ParserContext
     PendingBody *pending_template_bodies_tail; ///< Last of `pending_template_bodies`.
     struct BodyCopy *body_copies; ///< Instances made before their template's body was read.
     int parse_depth;              ///< Nesting of parse_program_nodes; bodies are parsed at 0.
+    /// What a `comptime` block has used of its limits, with the blocks that the code it yields
+    /// holds (comptime_nesting deep in it): one budget of steps and of memory for all of them.
+    int comptime_steps;
+    size_t comptime_memory;
+    int comptime_nesting;
 
     // Internal tracking
     DeprecatedFunc *deprecated_funcs; ///< Registry of deprecated functions.

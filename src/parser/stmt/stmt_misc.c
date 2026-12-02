@@ -257,45 +257,15 @@ ASTNode *parse_macro_call(ParserContext *ctx, Lexer *l, char *macro_name)
 ASTNode *parse_comptime_body(ParserContext *ctx, Lexer *l)
 {
     z_parse_expect(l, TOK_COMPTIME, "comptime");
-    z_parse_expect(l, TOK_LBRACE, "expected { after comptime");
-
-    const char *start = l->src + l->pos;
-    int depth = 1;
-    while (depth > 0)
+    if (lexer_peek(l).kind != TOK_LBRACE)
     {
-        Token t = lexer_next(l);
-        if (t.kind == TOK_EOF)
-        {
-            zpanic_at(t, "Unexpected EOF in comptime block");
-            return NULL;
-        }
-        if (t.kind == TOK_STRING || t.kind == TOK_FSTRING || t.kind == TOK_RAW_STRING)
-        {
-            continue;
-        }
-        if (t.kind == TOK_LBRACE)
-        {
-            depth++;
-        }
-        if (t.kind == TOK_RBRACE)
-        {
-            depth--;
-        }
+        z_parse_expect(l, TOK_LBRACE, "expected { after comptime");
+        return NULL;
     }
-    ptrdiff_t len = (l->src + l->pos - 1) - start;
-    char *code = xmalloc((size_t)(len + 1));
-    strncpy(code, start, (size_t)(len));
-    code[len] = 0;
 
-    size_t wrapped_len = (size_t)len + 4;
-    char *wrapped = xmalloc((size_t)(wrapped_len + 1));
-    sprintf(wrapped, "{ %s }", code); /* safe */
-    zfree(code);
-
-    Lexer cl;
-    lexer_init(&cl, wrapped, ctx->config, ctx->current_filename);
-    ASTNode *block = parse_block(ctx, &cl);
-    zfree(wrapped);
+    // The body is read where it is written, so that its tokens, and the errors the interpreter
+    // reports at them, keep their place in the file.
+    ASTNode *block = parse_block(ctx, l);
     if (!block)
     {
         return NULL;

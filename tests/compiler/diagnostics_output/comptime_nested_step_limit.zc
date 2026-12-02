@@ -1,0 +1,8 @@
+// ARGS: check
+// A comptime block and the blocks the code it yields holds share one step limit: three
+// nested blocks of 120000 iterations each pass it, as one block of 360000 does. Each one
+// started from zero.
+comptime { let n = 0; for i in 0..120000 { n = n + 1; } yield("comptime { let n = 0; for i in 0..120000 { n = n + 1; } yield(\"comptime { let n = 0; for i in 0..120000 { n = n + 1; } }\"); }"); }
+
+fn main() {
+}
