@@ -1,0 +1,8 @@
+   Compiling tests/compiler/diagnostics_output/label_with_quote.zc...
+error: A label is a name, without a quote: 'break outer;'
+  --> tests/compiler/diagnostics_output/label_with_quote.zc:8:23
+   |
+8  |                 break 'outer;
+   |                       ^ here
+   |
+[exit 1]

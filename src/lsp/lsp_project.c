@@ -269,35 +269,40 @@ void lsp_project_rebuild(ZarenaMark base, const ZenCompiler *base_compiler)
     fprintf(stderr, "zls: project rebuilt, arena in use: %zu KB\n", g_built_total / 1024);
 }
 
-// `*` and `?` match within a path component, as in .gitignore.
+// `*` and `?` match within a path component, as in .gitignore. On a mismatch only the last `*`
+// takes one more character: trying every `*` again, as a recursion on each one does, takes
+// exponential time on a pattern such as `*a*a*a*a*b`.
 static int glob_match(const char *pattern, const char *text)
 {
-    while (*pattern)
+    const char *after_star = NULL; // the pattern after the last `*`
+    const char *star_end = NULL;   // the text that `*` matches up to
+    while (*text)
     {
         if (*pattern == '*')
         {
-            pattern++;
-            for (;;)
-            {
-                if (glob_match(pattern, text))
-                {
-                    return 1;
-                }
-                if (!*text || *text == '/')
-                {
-                    return 0;
-                }
-                text++;
-            }
+            after_star = ++pattern;
+            star_end = text;
+            continue;
         }
-        if (!*text || (*pattern == '?' ? *text == '/' : *pattern != *text))
+        if (*pattern && (*pattern == '?' ? *text != '/' : *pattern == *text))
         {
-            return 0;
+            pattern++;
+            text++;
+            continue;
         }
-        pattern++;
-        text++;
+        if (after_star && *star_end != '/')
+        {
+            pattern = after_star;
+            text = ++star_end;
+            continue;
+        }
+        return 0;
     }
-    return !*text;
+    while (*pattern == '*')
+    {
+        pattern++;
+    }
+    return !*pattern;
 }
 
 // Turns one line of .gitignore syntax into a rule; `line` is modified and kept by the rule.

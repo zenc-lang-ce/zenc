@@ -1,0 +1,4 @@
+// Imported by test_cfg_import*.zc under the name of the system zc runs on.
+fn cfg_host_value() -> int {
+    return 9;
+}
