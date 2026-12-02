@@ -862,6 +862,13 @@ int is_token(Token t, const char *s);
 Token z_parse_expect(Lexer *l, ZenTokenType type, const char *msg);
 
 /**
+ * @brief An error in a type: reported as zpanic_at reports it, except in a speculative parse
+ *        (ctx->is_speculative), a lookahead asking whether a type is there, which only gets no
+ *        type: the caller returns NULL either way.
+ */
+ZEN_FORMAT_PRINTF(3, 4) void type_parse_error(ParserContext *ctx, Token t, const char *fmt, ...);
+
+/**
  * @brief Skips comments in the lexer.
  */
 void skip_comments(Lexer *l);

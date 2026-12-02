@@ -36,8 +36,9 @@ static Type *parse_type_formal_impl(ParserContext *ctx, Lexer *l)
 
     if (lexer_peek(l).kind == TOK_OP && lexer_peek(l).start[0] == '*')
     {
-        zpanic_at(lexer_peek(l), "Zen C uses postfix pointers (e.g. 'Type*'). Prefix pointer "
-                                 "syntax ('*Type') is not supported.");
+        type_parse_error(ctx, lexer_peek(l),
+                         "Zen C uses postfix pointers (e.g. 'Type*'). Prefix pointer "
+                         "syntax ('*Type') is not supported.");
         return NULL;
     }
 
@@ -83,6 +84,10 @@ static Type *parse_type_formal_impl(ParserContext *ctx, Lexer *l)
             wrapped = type_new_ptr(wrapped);
         }
 
+        if (ctx->is_speculative && lexer_peek(l).kind != TOK_LPAREN)
+        {
+            return NULL;
+        }
         z_parse_expect(l, TOK_LPAREN, "Expected '(' for function type");
 
         // Parse Arguments
@@ -115,6 +120,10 @@ static Type *parse_type_formal_impl(ParserContext *ctx, Lexer *l)
             {
                 break;
             }
+        }
+        if (ctx->is_speculative && lexer_peek(l).kind != TOK_RPAREN)
+        {
+            return NULL;
         }
         z_parse_expect(l, TOK_RPAREN, "Expected ')' after function args");
 
@@ -204,7 +213,7 @@ static Type *parse_type_formal_impl(ParserContext *ctx, Lexer *l)
         ASTNode *size_expr = parse_constant_expression(ctx, l);
         if (!size_expr)
         {
-            zpanic_at(lexer_peek(l), "Expected array size expression");
+            type_parse_error(ctx, lexer_peek(l), "Expected array size expression");
             return NULL;
         }
         int size = 0;
@@ -220,20 +229,20 @@ static Type *parse_type_formal_impl(ParserContext *ctx, Lexer *l)
             // may have a corrupted start position from malformed input.
             if (ctx->config->misra_mode)
             {
-                zpanic_at(lexer_peek(l), "MISRA Rule 18.8");
+                type_parse_error(ctx, lexer_peek(l), "MISRA Rule 18.8");
                 return NULL;
             }
             else
             {
-                zpanic_at(lexer_peek(l),
-                          "Array size must be a known compile-time constant integer");
+                type_parse_error(ctx, lexer_peek(l),
+                                 "Array size must be a known compile-time constant integer");
                 return NULL;
             }
         }
 
         if (lexer_next(l).kind != TOK_RBRACKET)
         {
-            zpanic_at(lexer_peek(l), "Expected ']' in array type");
+            type_parse_error(ctx, lexer_peek(l), "Expected ']' in array type");
             return NULL;
         }
 
@@ -252,7 +261,10 @@ static Type *parse_type_formal_impl(ParserContext *ctx, Lexer *l)
         arr->array_size = dims[i];
         if (dim_sizes[i])
         {
-            wait_for_constant(ctx, dim_sizes[i], arr, NULL, dim_tokens[i], &dim_starts[i]);
+            if (!ctx->is_speculative)
+            {
+                wait_for_constant(ctx, dim_sizes[i], arr, NULL, dim_tokens[i], &dim_starts[i]);
+            }
         }
         t = arr;
     }

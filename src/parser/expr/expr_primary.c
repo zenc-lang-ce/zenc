@@ -13,11 +13,13 @@
 
 ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l);
 
-// Whether `(name)` (or `(A::B)`, `(T*)`) followed by `next` is a cast, as C decides it: a name
-// that is a value in scope is a parenthesized expression (`(x) * y`); a type, or a pointer type,
-// is a cast of whatever expression follows (`(i64) -x`). A path, which may name an enum variant,
-// and a name that is neither keep the rule of the token that follows.
-static int cast_starts_here(ParserContext *ctx, Token name_token, int has_path, int has_stars,
+// Whether `(type)` followed by `next` is a cast, as C decides it. A type written as more than a
+// name or a path (`(T*) p`, `(Box<int>) b`, `(fn*(void*) -> int) f`, `(const char*) s`) is a
+// cast of whatever expression follows (`(i64*) -x`). Otherwise `name_token` decides: a name that
+// is a value in scope is a parenthesized expression (`(x) * y`, `(a[i])`), a type is a cast,
+// and a path, which may name an enum variant, or a name that is neither keeps the rule of the
+// token that follows.
+static int cast_starts_here(ParserContext *ctx, Token name_token, int has_path, int type_form,
                             Token next)
 {
     int starts_operand = next.kind == TOK_STRING || next.kind == TOK_INT ||
@@ -33,20 +35,19 @@ static int cast_starts_here(ParserContext *ctx, Token name_token, int has_path, 
         starts_operand || next.kind == TOK_LBRACKET || next.kind == TOK_AT ||
         (next.kind == TOK_OP &&
          (is_token(next, "-") || is_token(next, "+") || is_token(next, "~")));
+    if (type_form)
+    {
+        return starts_typed_operand;
+    }
     if (has_path)
     {
         return starts_operand;
     }
     char *name = token_strdup(name_token);
-    int is_value = 0;
-    int is_type = has_stars;
-    if (!has_stars)
-    {
-        ZenSymbol *sym = find_symbol_entry(ctx, name);
-        is_value = sym && (sym->kind == SYM_VARIABLE || sym->kind == SYM_FUNCTION);
-        is_type = !is_value && (is_primitive_type_name(name) || find_struct_def(ctx, name) ||
+    ZenSymbol *sym = find_symbol_entry(ctx, name);
+    int is_value = sym && (sym->kind == SYM_VARIABLE || sym->kind == SYM_FUNCTION);
+    int is_type = !is_value && (is_primitive_type_name(name) || find_struct_def(ctx, name) ||
                                 find_type_alias_node(ctx, name) || is_known_generic(ctx, name));
-    }
     zfree(name);
     if (is_value)
     {
@@ -55,61 +56,47 @@ static int cast_starts_here(ParserContext *ctx, Token name_token, int has_path, 
     return is_type ? starts_typed_operand : starts_operand;
 }
 
-// Whether the tokens after a `(` are a cast's type and its `)`. A name, a path and stars
-// (`(T*) p`) are a cast when cast_starts_here says so. `fn` and stars begin a function pointer
-// type (`(fn*(void*) -> int) p`), and no expression starts with them, so they are always a cast.
+// Whether the tokens after a `(` are a cast's type and its `)`. The type is parsed as any type
+// is (parse_type_formal), speculatively: on a copy of the lexer, reporting and recording
+// nothing, so what does not parse as a type followed by `)` is not a cast, and every form of
+// type is known here as it is in a declaration. Whether a type that does parse is a cast is
+// cast_starts_here's question.
 static int cast_follows(ParserContext *ctx, Lexer *l)
 {
-    if (lexer_peek(l).kind != TOK_IDENT)
+    Token first = lexer_peek(l);
+    if (first.kind != TOK_IDENT)
     {
         return 0;
-    }
-    Lexer cast_look = *l;
-    Token cast_name = lexer_next(&cast_look);
-    int has_path = 0;
-    int has_stars = 0;
-    while (lexer_peek(&cast_look).kind == TOK_DCOLON)
-    { // handle A::B
-        has_path = 1;
-        lexer_next(&cast_look);
-        if (lexer_peek(&cast_look).kind == TOK_IDENT)
-        {
-            lexer_next(&cast_look);
-        }
-        else
-        {
-            break;
-        }
-    }
-    while (lexer_peek(&cast_look).kind == TOK_OP && lexer_peek(&cast_look).start[0] == '*')
-    {
-        Token st = lexer_peek(&cast_look);
-        int valid = 1;
-        for (size_t i = 0; i < st.len; i++)
-        {
-            if (st.start[i] != '*')
-            {
-                valid = 0;
-            }
-        }
-        if (!valid)
-        {
-            break;
-        }
-        has_stars = 1;
-        lexer_next(&cast_look);
     }
 
-    if (!has_path && has_stars && is_token(cast_name, "fn"))
+    // Where a bare name or path (`x`, `A::B`) would end.
+    Lexer name_end = *l;
+    lexer_next(&name_end);
+    int has_path = 0;
+    while (lexer_peek(&name_end).kind == TOK_DCOLON)
     {
-        return 1;
+        has_path = 1;
+        lexer_next(&name_end);
+        if (lexer_peek(&name_end).kind != TOK_IDENT)
+        {
+            break;
+        }
+        lexer_next(&name_end);
     }
-    if (lexer_peek(&cast_look).kind != TOK_RPAREN)
+
+    Lexer look = *l;
+    int saved_speculative = ctx->is_speculative;
+    ctx->is_speculative = 1;
+    Type *type = parse_type_formal(ctx, &look);
+    ctx->is_speculative = saved_speculative;
+    if (!type || lexer_peek(&look).kind != TOK_RPAREN)
     {
         return 0;
     }
-    lexer_next(&cast_look);
-    return cast_starts_here(ctx, cast_name, has_path, has_stars, lexer_peek(&cast_look));
+    // An array type (`(a[i])`) reads like an index, so only a name's meaning tells it apart.
+    int type_form = look.pos != name_end.pos && type->kind != TYPE_ARRAY;
+    lexer_next(&look);
+    return cast_starts_here(ctx, first, has_path, type_form, lexer_peek(&look));
 }
 
 // A cast, after its `(`: the type, the `)` and the expression cast. The node is placed at the
