@@ -1,0 +1,8 @@
+   Compiling tests/compiler/diagnostics_output/vector_literal_missing_comma.zc...
+error: Expected ',' or '}' after a value of the 'f32x4' literal
+  --> tests/compiler/diagnostics_output/vector_literal_missing_comma.zc:7:28
+   |
+7  |     let v = f32x4{1.0 -2.0 3.0 4.0};
+   |                            ^ here
+   |
+[exit 1]

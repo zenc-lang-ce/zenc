@@ -204,6 +204,24 @@ static int next_is_dot_variant(ParserContext *ctx, Lexer *l, const char *name, T
     return 0;
 }
 
+// After a value of a struct literal comes ',' or the closing '}'. Without the comma,
+// `f32x4{1.0 -2.0}` would read as the single value `1.0 - 2.0`.
+static int parse_literal_separator(Lexer *l, const char *struct_name)
+{
+    Token next = lexer_peek(l);
+    if (next.kind == TOK_COMMA)
+    {
+        lexer_next(l);
+        return 1;
+    }
+    if (next.kind == TOK_RBRACE)
+    {
+        return 1;
+    }
+    zpanic_at(next, "Expected ',' or '}' after a value of the '%s' literal", struct_name);
+    return 0;
+}
+
 ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
 {
     ASTNode *node = NULL;
@@ -936,7 +954,6 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
                 node->struct_init.struct_name = struct_name;
 
                 ASTNode *head = NULL, *tail = NULL;
-                int first = 1;
 
                 // Check if this is a vector type for positional init
                 int is_vector_init = 0;
@@ -963,14 +980,6 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
                     int idx = 0;
                     while (lexer_peek(l).kind != TOK_RBRACE)
                     {
-                        if (idx > 0 && lexer_peek(l).kind == TOK_COMMA)
-                        {
-                            lexer_next(l);
-                        }
-                        if (lexer_peek(l).kind == TOK_RBRACE)
-                        {
-                            break;
-                        }
                         ASTNode *val = parse_expression(ctx, l);
                         ASTNode *assign = ast_create(NODE_FIELD_INIT);
                         char name[16];
@@ -988,6 +997,10 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
                         }
                         tail = assign;
                         idx++;
+                        if (!parse_literal_separator(l, struct_name))
+                        {
+                            return NULL;
+                        }
                     }
                     lexer_next(l); // eat '}'
                 }
@@ -995,14 +1008,6 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
                 {
                     while (lexer_peek(l).kind != TOK_RBRACE)
                     {
-                        if (!first && lexer_peek(l).kind == TOK_COMMA)
-                        {
-                            lexer_next(l);
-                        }
-                        if (lexer_peek(l).kind == TOK_RBRACE)
-                        {
-                            break;
-                        }
                         Token fn = lexer_next(l);
                         if (lexer_next(l).kind != TOK_COLON)
                         {
@@ -1023,7 +1028,10 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
                             tail->next = assign;
                         }
                         tail = assign;
-                        first = 0;
+                        if (!parse_literal_separator(l, struct_name))
+                        {
+                            return NULL;
+                        }
                     }
                     lexer_next(l);
                 }
