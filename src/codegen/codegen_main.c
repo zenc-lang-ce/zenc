@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "analysis/drop_traits.h"
 
 // The C names of the types a struct or enum holds by value (its fields, or its
 // variants' payloads), collected once: topo_sort_structs compares every pair of
@@ -478,7 +479,7 @@ static void emit_auto_drop_glues(ParserContext *ctx, ASTNode *structs)
                         continue;
                     }
                     char lvalue[MAX_SHORT_MSG_LEN];
-                    snprintf(lvalue, sizeof(lvalue), "self->data.%s", v->variant.name);
+                    snprintf(lvalue, sizeof(lvalue), "self->data.%s", c_name(ctx, v->variant.name));
                     EMIT(ctx, "    case %s_Tag: %s break;\n",
                          mangle_variant_symbol(struct_c_type(s), v->variant.name),
                          drop_value_stmt(v->variant.payload, lvalue, 0));
@@ -793,9 +794,22 @@ void codegen_c_program(ParserContext *ctx, ASTNode *node)
         }
 
         // The structs of the tuples the program uses take part in the ordering: a tuple holding a
-        // struct by value must come after it, and an enum carrying a tuple after the tuple.
+        // struct by value must come after it, and an enum carrying a tuple after the tuple. Two
+        // tuples registered apart may be one now (`(Num, int)` read before `alias Num = int`).
+        zvec_Text emitted_tuples = {0};
         for (TupleType *tup = ctx->used_tuples; tup; tup = tup->next)
         {
+            char *name = type_mangle_spelling(tup->type);
+            int seen = 0;
+            for (size_t i = 0; i < emitted_tuples.length && !seen; i++)
+            {
+                seen = strcmp(emitted_tuples.data[i], name) == 0;
+            }
+            if (seen)
+            {
+                continue;
+            }
+            zvec_push_Text(&emitted_tuples, name);
             ASTNode *def = tuple_struct(tup->type);
             if (!merged)
             {

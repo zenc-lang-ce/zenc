@@ -123,8 +123,6 @@ typedef struct FuncSig
     Type **arg_types;         ///< Argument types.
     Type *ret_type;           ///< Return type.
     int is_varargs;           ///< 1 if variadic.
-    int required;             ///< 1 if return value must be used.
-    int is_pure;              ///< 1 if marked @pure.
     char *link_name;          ///< Overriding C identifier (from @link_name).
     const char *own_name;     ///< The name the program writes, when the C name adds to it:
                               ///< `push` of `Vec__int32_t__push`, `Rect` of `Shape__Rect`.
@@ -363,6 +361,43 @@ typedef struct PendingBody
 } PendingBody;
 
 /**
+ * @brief A default value read while the declarations are: it may name one declared further down,
+ *        so it is parsed once every declaration is read, before the bodies, whose calls copy it
+ *        (parse_pending_default_values).
+ */
+/**
+ * @brief A global's value read while the declarations are: it may name one declared further down,
+ *        so it is read once every declaration is, first in the round
+ *        (parse_pending_global_values).
+ */
+typedef struct PendingGlobalValue
+{
+    ASTNode *node;            ///< The global (NODE_VAR_DECL), whose value is still missing.
+    char *type;               ///< Its type as written (type_mangle_spelling), or NULL.
+    Lexer start;              ///< Lexer positioned at the value, after the `=`.
+    char *module_prefix;      ///< The module it was read in.
+    const char *filename;     ///< The file it was read in.
+    struct ZenSymbol *symbol; ///< The global's symbol, which takes the value's type.
+    struct PendingGlobalValue *next;
+} PendingGlobalValue;
+
+typedef struct PendingDefaultValue
+{
+    ASTNode **values;           ///< The parameters' default values; this one goes at `index`.
+    int index;                  ///< Its parameter.
+    char **param_names;         ///< The names of the parameters, which it cannot use.
+    int param_count;            ///< How many parameters.
+    Lexer start;                ///< Lexer positioned at the value, after the `=`.
+    Scope *scope;               ///< The scope of the signature.
+    char *module_prefix;        ///< The module it was read in.
+    const char *filename;       ///< The file it was read in.
+    Type *impl_target;          ///< The type of the impl the function is in, or NULL.
+    GenericParameter *generics; ///< The generic parameters in scope at the signature (`T`).
+    int generic_count;
+    struct PendingDefaultValue *next;
+} PendingDefaultValue;
+
+/**
  * @brief Where the prototype of a function a whole program may leave out (see
  *        prototype_span_begin) is in the C file being written: bytes [start, end).
  */
@@ -410,6 +445,13 @@ struct ParserContext
     struct PendingInstance *pending_instances;      ///< Instances waiting for the declarations.
     struct PendingInstance *pending_instances_tail; ///< Last of `pending_instances`.
     int declarations_read; ///< Set once every declaration is read: instances are made at once.
+    struct WaitingStruct *waiting_structs;      ///< Structs whose `use` waits for the declarations.
+    struct PendingTypeName *pending_type_names; ///< Type names read before their declaration.
+    struct PendingConstant *pending_constants;  ///< Constants read before what they name.
+    struct FileDependency *file_dependencies;   ///< Which file imports which (file_sees).
+    struct PendingDeclaration *pending_declarations;      ///< Impls and derives, in the order read.
+    struct PendingDeclaration *pending_declarations_tail; ///< Last of `pending_declarations`.
+    ASTNode *impl_slot; ///< The node an impl read now fills (parse_pending_declarations).
     ASTNode *instantiated_structs; ///< List of AST nodes for instantiated structs.
     ASTNode *instantiated_funcs;   ///< List of AST nodes for instantiated functions.
 
@@ -449,8 +491,11 @@ struct ParserContext
     int in_constant_expression;    ///< 1 while parse_constant_expression reads an expression.
 
     // Deferred function bodies
-    PendingBody *pending_bodies;               ///< First body waiting to be parsed (FIFO).
-    PendingBody *pending_bodies_tail;          ///< Last one, to append in O(1).
+    PendingGlobalValue *pending_global_values;   ///< Globals' values waiting, in reverse.
+    PendingDefaultValue *pending_default_values; ///< Default values waiting, in the order read.
+    PendingDefaultValue *pending_default_values_tail; ///< Last of `pending_default_values`.
+    PendingBody *pending_bodies;                      ///< First body waiting to be parsed (FIFO).
+    PendingBody *pending_bodies_tail;                 ///< Last one, to append in O(1).
     PendingBody *pending_template_bodies;      ///< Bodies of generic templates, parsed first.
     PendingBody *pending_template_bodies_tail; ///< Last of `pending_template_bodies`.
     struct BodyCopy *body_copies; ///< Instances made before their template's body was read.
@@ -611,6 +656,93 @@ typedef struct PendingInstance
     struct PendingInstance *next;
 } PendingInstance;
 
+/** @brief A `use` of a struct (`use Header;`), whose fields are copied into the struct that has it.
+ */
+typedef struct StructUse
+{
+    Type *type;     ///< The struct used (`Header`, `Header<int>`).
+    Token token;    ///< Where it was written.
+    ASTNode *after; ///< The struct's own field it follows; NULL before the first.
+    struct StructUse *next;
+} StructUse;
+
+/** @brief A struct that uses a struct not read yet, or not complete yet: its fields wait until
+ *         every declaration is read.
+ */
+typedef struct WaitingStruct
+{
+    ASTNode *strct;  ///< The struct, with only its own fields so far.
+    StructUse *uses; ///< Its `use`s, in the order written.
+    int resolving;   ///< Its uses are being copied: a struct it uses that uses it is an error.
+    int done;
+    struct WaitingStruct *next;
+} WaitingStruct;
+
+/** @brief A type name read with the declarations before anything declared it: the type keeps
+ *         the name as written until every declaration is read, and is then resolved in place
+ *         (resolve_pending_type_names): an alias, a template, or a type of its module.
+ */
+typedef struct PendingTypeName
+{
+    Type *type;           ///< The type, shared by whatever names it.
+    char *name;           ///< The name as written; the member of `scope` for `scope::name`.
+    char *scope;          ///< `m` of `m::Name`, a module imported further down; else NULL.
+    TypeAlias *alias;     ///< For a copy of a known alias whose type waits: the alias; else NULL.
+    Token token;          ///< Where it is written.
+    char *module_prefix;  ///< The module it was read in.
+    const char *filename; ///< The file it was read in.
+    enum
+    {
+        PENDING_TYPE_WAITING,
+        PENDING_TYPE_RESOLVING,
+        PENDING_TYPE_DONE
+    } state;
+    struct PendingTypeName *next;
+} PendingTypeName;
+
+/**
+ * @brief A constant read while the declarations are that names one not declared yet: the size of
+ *        an array type, or the value of a `def`. It is computed once every declaration is read,
+ *        first in the round (resolve_pending_constants).
+ */
+typedef struct PendingConstant
+{
+    ASTNode *expr;         ///< The expression, as read.
+    Type *array;           ///< The array type whose size it is; NULL for a `def`.
+    struct ZenSymbol *def; ///< The `def`'s symbol; NULL for an array size.
+    Token token;           ///< Where it is written.
+    char *module_prefix;   ///< The module it was read in.
+    const char *filename;  ///< The file it was read in.
+    int done;              ///< Computed.
+    struct PendingConstant *next;
+} PendingConstant;
+
+/** @brief One import: the file `importer` imports the module `imported` (file_sees). */
+typedef struct FileDependency
+{
+    const char *importer;
+    const char *imported;
+    struct FileDependency *next;
+} FileDependency;
+
+/** @brief An `impl` or a `@derive` read with the declarations, done once every declaration is
+ *         read, in the order written: what an impl means depends on the type it is for, which
+ *         may be declared further down, and a derive reads the impls of the fields' types.
+ */
+typedef struct PendingDeclaration
+{
+    ASTNode *impl;         ///< The impl's node, filled when it is read; NULL for an `impl Box<T>`.
+    int is_impl;           ///< An impl (`start`), else a derive (`derived`).
+    Lexer start;           ///< At the impl's `impl`.
+    ASTNode *derived;      ///< The struct or enum that derives.
+    char **derived_traits; ///< What it derives.
+    int derived_count;
+    char *module_prefix;  ///< The module it was read in.
+    const char *filename; ///< The file it was read in.
+    Scope *scope;         ///< The scope it was read in.
+    struct PendingDeclaration *next;
+} PendingDeclaration;
+
 typedef struct TypeUsage
 {
     char *name;
@@ -636,48 +768,6 @@ int is_known_type_name(ParserContext *ctx, const char *file, const char *name);
  * (FF_COMPATIBILITY_0_5) any file's import counts.
  */
 int imports_name(ParserContext *ctx, const char *file, const char *name);
-
-/**
- * @brief Warns that the type `use` names is unknown, with the closest known name as a hint.
- */
-void warn_unknown_type(ParserContext *ctx, const TypeUsage *use);
-
-/**
- * @brief Warns about every type name the parse read that names no type. Always returns 1:
- * the C compiler decides whether the name is an external C type.
- */
-int validate_types(ParserContext *ctx);
-
-/**
- * @brief Reports functions and methods defined twice under the same C name.
- *
- * Prototypes, externs, generic templates, `@cfg` definitions and definitions
- * inside a preprocessor `#if` block are not counted. Returns 0 on error.
- */
-int validate_function_definitions(ParserContext *ctx, ASTNode *root);
-
-/**
- * @brief Traverses all parsed structs and propagates `has_drop` from fields to their parent
- * structs.
- */
-void propagate_drop_traits(ParserContext *ctx);
-/**
- * @brief Whether a value of type `t` needs dropping: an owning closure, a struct with Drop, or a
- *        tuple or fixed-size array holding a value that needs dropping.
- */
-int type_needs_drop(ParserContext *ctx, Type *t);
-/**
- * @brief Whether a value of type `t` will be dropped, decided from the declarations alone: what
- *        type_needs_drop says once propagate_drop_traits has run, but also before it, while bodies
- *        are parsed (a struct with an `impl Drop` or a field that will be dropped).
- */
-int type_will_drop(ParserContext *ctx, Type *t);
-/**
- * @brief Whether `t` has drop glue: for a struct or enum, what its declaration says (its own
- * `impl Drop`, or a field or payload that needs dropping); for another type, such as an owning
- * closure, its own flag.
- */
-int type_has_drop(ParserContext *ctx, Type *t);
 
 // Token helpers
 
@@ -727,11 +817,6 @@ void report_not_a_field(Lexer *l, Token t);
  */
 
 // C reserved word warnings
-
-/**
- * @brief Checks if a name is a C reserved word.
- */
-int is_c_reserved_word(const char *name);
 
 // ZenSymbol table
 
@@ -819,7 +904,7 @@ const char *normalize_type_name(const char *name);
  */
 FuncSig *register_func(ParserContext *ctx, Scope *scope, const char *name, int count,
                        ASTNode **default_values, Type **arg_types, Type *ret_type, int is_varargs,
-                       int is_pure, const char *link_name, const char *own_name, Token decl_token,
+                       const char *link_name, const char *own_name, Token decl_token,
                        int is_export);
 
 /**
@@ -988,9 +1073,6 @@ char *resolve_struct_name_from_type(ParserContext *ctx, Type *t, int *is_ptr_out
  */
 ASTNode *parse_fstring_parts(ParserContext *ctx, Token srctoken, const char *content);
 
-/** @brief Rejects a plain "..." that interpolates or escapes braces (RFC 0001: only f"..."). */
-void reject_implicit_interpolation(ParserContext *ctx, Token t, const char *content);
-
 /**
  * @brief Checks if a token is a reserved keyword.
  */
@@ -1001,7 +1083,8 @@ int is_reserved_keyword(Token t);
  */
 void check_identifier(Token t);
 void check_reserved_keyword(Token t);
-void check_c_identifier(Token t);
+/** @brief The same for the name of a struct, enum, trait or alias: not a built-in type's either. */
+void check_type_name(Token t);
 
 /**
  * @brief Main loop to parse top-level nodes in a file.
@@ -1095,6 +1178,27 @@ ASTNode *parse_function(ParserContext *ctx, Lexer *l, int is_extern, const char 
 void push_pending_body(ParserContext *ctx, PendingBody *pending);
 void check_unused_parameters(ParserContext *ctx, Scope *scope, const char *func_name);
 void parse_pending_bodies(ParserContext *ctx);
+/**
+ * @brief Makes the value of the global `node`, at `start`, wait for the declarations.
+ */
+void wait_for_global_value(ParserContext *ctx, ASTNode *node, char *type, Lexer start);
+/**
+ * @brief Reads the values of the globals read while the declarations were (PendingGlobalValue), in
+ *        the order written, each in its module.
+ */
+void parse_pending_global_values(ParserContext *ctx);
+/**
+ * @brief Moves `l` past the expression it is on, as parse_expression would read it, without
+ *        reading it: up to the `,`, `;` or `)` that ends it. A `<` opens generic arguments where
+ *        parse_expression takes it so (tokens_could_be_generic_args). 0 when the expression runs
+ *        into the end of the file or a `]` or `}` it did not open.
+ */
+int skip_expression(Lexer *l);
+/**
+ * @brief Parses the default values read while the declarations were (PendingDefaultValue), in the
+ *        order read, each where its function is.
+ */
+void parse_pending_default_values(ParserContext *ctx);
 ASTNode *parse_struct(ParserContext *ctx, Lexer *l, int is_union, int is_packed, int align,
                       const char *link_name, int is_export);
 ASTNode *parse_enum(ParserContext *ctx, Lexer *l, const char *link_name, int is_export);
@@ -1238,6 +1342,15 @@ ASTNode *find_trait_def(ParserContext *ctx, const char *name);
 int is_trait(ParserContext *ctx, const char *name);
 int is_extern_symbol(ParserContext *ctx, const char *name);
 int is_file_imported(ParserContext *ctx, const char *path);
+/**
+ * @brief Records that the file `importer` imports the module `imported`.
+ */
+void record_file_dependency(ParserContext *ctx, const char *importer, const char *imported);
+/**
+ * @brief Whether the file `from` sees the declarations of the file `to`: it is that file, or
+ *        imports it, directly or through the modules it imports.
+ */
+int file_sees(ParserContext *ctx, const char *from, const char *to);
 void mark_file_imported(ParserContext *ctx, const char *path);
 /**
  * @brief Whether the headers of the C preamble declare `name` (strstr, fputs, va_end...): it
@@ -1308,15 +1421,75 @@ char *instantiate_function(ParserContext *ctx, FunctionInstance instance);
 GenericTemplate *find_generic_template(ParserContext *ctx, const char *name);
 /**
  * @brief Instantiates the generic a type names (`Vec<int>`), unless its arguments still name a
- * generic parameter.
+ * generic parameter. While declarations are read, it waits for them (resolve_pending_instances).
  */
 void instantiate_type(ParserContext *ctx, Type *instance, Token token);
 /**
- * @brief Instantiates the generic instances that declarations named before their template or an
- *        argument was declared, once every declaration is read; an alias argument is replaced by
- *        the type it names.
+ * @brief Instantiates the generic instances named while declarations were read, once every one
+ *        is.
  */
 void resolve_pending_instances(ParserContext *ctx);
+/**
+ * @brief The struct `strct` while it waits for a struct it uses, or NULL.
+ */
+WaitingStruct *find_waiting_struct(ParserContext *ctx, ASTNode *strct);
+/**
+ * @brief Copies into each waiting struct the fields of the structs it uses, once every
+ *        declaration is read.
+ */
+void resolve_waiting_structs(ParserContext *ctx);
+/**
+ * @brief Whether a type `name` written in the current file names something declared already: a
+ *        struct, an enum, a template, an alias, a trait, an imported or C type.
+ */
+int type_name_declared(ParserContext *ctx, const char *name);
+/**
+ * @brief Resolves, in place, the type names read before their declaration, each in its module,
+ *        once every declaration is read.
+ */
+void resolve_pending_type_names(ParserContext *ctx);
+/**
+ * @brief Whether `t` holds a type name that waits for its declaration, or an array size that
+ *        waits for a constant.
+ */
+int type_names_pending(ParserContext *ctx, Type *t);
+/**
+ * @brief The size `size_expr` of an array type, in *size: 1 when it is known now. While the
+ *        declarations are read, 0 for one that cannot be computed yet (it may name a constant
+ *        declared further down): the caller makes the array wait (wait_for_constant). -1 when it
+ *        is no constant integer.
+ */
+int array_size_now(ParserContext *ctx, ASTNode *size_expr, int *size);
+/**
+ * @brief Makes the size of `array`, or the value of the `def` whose symbol is `def`, wait for
+ *        the declarations: `expr` is computed then (resolve_pending_constants).
+ */
+void wait_for_constant(ParserContext *ctx, ASTNode *expr, Type *array, struct ZenSymbol *def,
+                       Token token);
+/**
+ * @brief Computes the constants that waited for the declarations, each in its module, in passes
+ *        until no more can be (a `def` may name another that waits), and reports an array size
+ *        that is still no constant.
+ */
+void resolve_pending_constants(ParserContext *ctx);
+/**
+ * @brief Gives the `def` whose symbol is `s` the integer value `val`, and the type `int` (or
+ *        `i64` when it does not fit) if it has none.
+ */
+void set_def_value(struct ZenSymbol *s, long long val);
+/**
+ * @brief Appends `pending` to the impls and derives that wait for the declarations.
+ */
+void push_pending_declaration(ParserContext *ctx, PendingDeclaration *pending);
+/**
+ * @brief Reads the impls and makes the derives that waited for the declarations, in the order
+ *        written, each in the module it was read in.
+ */
+void parse_pending_declarations(ParserContext *ctx);
+/**
+ * @brief Whether the struct or enum `type_name` derives `trait` with a derive not made yet.
+ */
+int derives_pending(ParserContext *ctx, const char *type_name, const char *trait);
 /**
  * @brief Gives the instances copied before their template's body was read a copy of that body,
  *        and instantiates the generics the copies name.
@@ -1358,6 +1531,12 @@ void register_in_all_symbols(ParserContext *ctx, ZenSymbol *s);
 // Rejects a name `@derive` does not know, listing the ones it does.
 void check_derivable_trait(Token t, const char *name);
 ASTNode *generate_derive_impls(ParserContext *ctx, ASTNode *strct, char **traits, int count);
+/**
+ * @brief Registers the declaration `node` where later code looks it up: a struct, an enum, a
+ *        function outside an impl, an impl and its methods, a type alias, a trait, or a global
+ *        constant or variable.
+ */
+void collect_declaration(ParserContext *ctx, ASTNode *node);
 
 // decl/ declarations
 void replace_it_with_var(ASTNode *node, char *var_name);

@@ -12,6 +12,27 @@
 #include "utils/utils.h"
 #include "ast/primitives.h"
 
+void set_def_value(ZenSymbol *s, long long val)
+{
+    s->is_const_value = 1;
+    s->const_int_val = val;
+    s->is_def = 1;
+
+    // Auto-infer type for def if unknown: `int`, or `i64` when the
+    // value does not fit in 32 bits.
+    if (!s->type_info || s->type_info->kind == TYPE_UNKNOWN)
+    {
+        int is_wide = val < INT32_MIN || val > INT32_MAX;
+        if (s->type_info)
+        {
+            zfree(s->type_info);
+        }
+        s->type_info = type_new(is_wide ? TYPE_I64 : TYPE_I32);
+        s->is_untyped = !is_wide;
+        s->type_info->is_const = 1;
+    }
+}
+
 ASTNode *parse_def(ParserContext *ctx, Lexer *l, int is_export)
 {
     lexer_next(l); // eat def
@@ -59,31 +80,20 @@ ASTNode *parse_def(ParserContext *ctx, Lexer *l, int is_export)
         {
             i = parse_expression(ctx, l);
 
-            // Try to evaluate constant expression for symbol table
+            // Its integer value, for the symbol table. One that names a declaration further
+            // down is computed once every declaration is read (resolve_pending_constants).
             long long val;
             if (eval_const_int_expr(i, ctx, &val))
             {
                 ZenSymbol *s = find_symbol_entry(ctx, ns);
                 if (s)
                 {
-                    s->is_const_value = 1;
-                    s->const_int_val = val;
-                    s->is_def = 1;
-
-                    // Auto-infer type for def if unknown: `int`, or `i64` when the
-                    // value does not fit in 32 bits.
-                    if (!s->type_info || s->type_info->kind == TYPE_UNKNOWN)
-                    {
-                        int is_wide = val < INT32_MIN || val > INT32_MAX;
-                        if (s->type_info)
-                        {
-                            zfree(s->type_info);
-                        }
-                        s->type_info = type_new(is_wide ? TYPE_I64 : TYPE_I32);
-                        s->is_untyped = !is_wide;
-                        s->type_info->is_const = 1;
-                    }
+                    set_def_value(s, val);
                 }
+            }
+            else if (!ctx->declarations_read && sym_entry)
+            {
+                wait_for_constant(ctx, i, NULL, sym_entry, n);
             }
             // Any other value without a type gives the `def` its type, as it gives a `let` its
             // own: a float or a string literal, a struct literal.
@@ -116,7 +126,7 @@ ASTNode *parse_def(ParserContext *ctx, Lexer *l, int is_export)
 
     if (!ctx->current_scope || !ctx->current_scope->parent)
     {
-        add_to_global_list(ctx, o);
+        collect_declaration(ctx, o);
     }
 
     return o;
@@ -131,6 +141,7 @@ ASTNode *parse_type_alias(ParserContext *ctx, Lexer *l, int is_opaque, int is_ex
         zpanic_at(n, "Expected identifier for type alias");
         return NULL;
     }
+    check_type_name(n);
 
     lexer_next(l); // consume '='
 
@@ -154,9 +165,9 @@ ASTNode *parse_type_alias(ParserContext *ctx, Lexer *l, int is_opaque, int is_ex
     node->type_alias.is_opaque = is_opaque;
     node->type_alias.defined_in_file =
         ctx->current_filename ? xstrdup(ctx->current_filename) : NULL;
+    node->type_alias.is_export = is_export;
 
-    register_type_alias(ctx, node->type_alias.alias, t, is_opaque, node->type_alias.defined_in_file,
-                        n, is_export);
+    collect_declaration(ctx, node);
 
     return node;
 }

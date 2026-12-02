@@ -497,16 +497,7 @@ void tc_error_from_0_6(TypeChecker *tc, Token t, const char *msg, const char *co
     {
         return;
     }
-    char text[MAX_ERROR_MSG_LEN];
-    snprintf(text, sizeof(text), "%s (an error from 0.6)", msg);
-    if (hints && hints[0])
-    {
-        zwarn_with_suggestion(t, text, hints[0]);
-    }
-    else
-    {
-        zwarn_at(t, "%s", text);
-    }
+    zwarn_until_0_6(t, DIAG_ERROR_FROM_0_6, msg, hints);
     tc->warning_count++;
 #else
     tc_error_with_hints(tc, t, msg, hints);
@@ -568,6 +559,11 @@ ZenSymbol *tc_add_symbol(TypeChecker *tc, const char *name, Type *type, Token t,
     {
         misra_check_shadowing(tc->pctx, name, t);
         misra_check_typographic_ambiguity(tc->pctx, name, t);
+    }
+    // Reported once: a loop's second pass declares its locals again.
+    if (!tc->rechecking)
+    {
+        audit_section_5(tc->pctx, tc->pctx->current_scope, name, NULL, t);
     }
     add_symbol_with_token(tc->pctx, name, type, t, 0);
     ZenSymbol *sym = symbol_lookup(tc->pctx->current_scope, name);
@@ -846,3 +842,29 @@ int get_asm_register_size(Type *t)
 }
 
 // EXPRESSION CHECKERS
+
+SymbolUse *tc_symbol_use(TypeChecker *tc, const ZenSymbol *sym)
+{
+    if (!tc->symbol_uses.hash_func)
+    {
+        tc->symbol_uses = zmap_init(UseBySymbol, zmap_hash_symbol, zmap_cmp_symbol);
+    }
+    SymbolUse **found = zmap_get(&tc->symbol_uses, sym);
+    if (found)
+    {
+        return *found;
+    }
+    SymbolUse *use = xcalloc(1, sizeof(SymbolUse));
+    zmap_put(&tc->symbol_uses, sym, use);
+    return use;
+}
+
+const SymbolUse *tc_symbol_use_found(const TypeChecker *tc, const ZenSymbol *sym)
+{
+    if (!tc || !tc->symbol_uses.hash_func)
+    {
+        return NULL;
+    }
+    SymbolUse **found = zmap_get((zmap_UseBySymbol *)&tc->symbol_uses, sym);
+    return found ? *found : NULL;
+}
