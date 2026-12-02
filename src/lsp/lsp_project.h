@@ -57,6 +57,8 @@ typedef struct
     char *root_path;           ///< Project root directory.
     zvec_Str exclude_patterns; ///< `exclude` of zenc.server.json, in .gitignore syntax.
     int use_gitignore;         ///< `use_gitignore` of zenc.server.json (default 1).
+    /// `files` by path (lsp_project_get_file_by_path).
+    zmap_FileByPath files_by_path;
 } LSPProject;
 
 // Global project instance

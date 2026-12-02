@@ -514,6 +514,49 @@ else
     check "emit-c #line of an imported method names the imported file" 0
 fi
 
+# --- Deeply nested imports -----------------------------------------------
+
+# A chain of imports (d0 imports d1, which imports d2...) puts the parser on the
+# stack again for every level. MAX_IMPORT_DEPTH (64) levels must work, on a 1 MB stack
+# too (the default on Windows); one more must be a clear error at the import, not a
+# stack overflow.
+make_import_chain() {
+    local dir="$1" n="$2" i
+    mkdir -p "$dir"
+    for ((i = 0; i < n; i++)); do
+        if [ $((i + 1)) -lt "$n" ]; then
+            printf 'import "d%d.zc"\n' $((i + 1)) > "$dir/d$i.zc"
+        else
+            : > "$dir/d$i.zc"
+        fi
+        printf 'fn d%d_f(x: int) -> int { return x + 1; }\n' "$i" >> "$dir/d$i.zc"
+    done
+    printf 'import "std/io.zc"\nimport "d0.zc"\nfn main() { println(f"deep-ok {d%d_f(1)}"); }\n' $((n - 1)) > "$dir/main.zc"
+}
+
+zc_abs="$(cd "$(dirname "$ZC")" && pwd)/$(basename "$ZC")"
+make_import_chain "$workdir/chain_ok" 64
+out=$(cd "$workdir/chain_ok" && ulimit -s 1024 2>/dev/null; "$zc_abs" run main.zc -o chain_ok 2>&1)
+if echo "$out" | grep -q "deep-ok 2"; then
+    check "imports nested 64 deep compile on a 1 MB stack" 1
+else
+    check "imports nested 64 deep compile on a 1 MB stack" 0
+    echo "$out" | head -5
+fi
+
+make_import_chain "$workdir/chain_deep" 65
+out=$(cd "$workdir/chain_deep" && "$zc_abs" transpile main.zc -o chain_deep.c 2>&1)
+rc=$?
+if [ "$rc" -eq 1 ] && echo "$out" | grep -q "Imports are nested more than 64 levels deep" &&
+    echo "$out" | grep -q "d63.zc:1:8"; then
+    check "imports nested 65 deep are an error at the import" 1
+else
+    check "imports nested 65 deep are an error at the import" 0
+    echo "rc=$rc"
+    echo "$out" | head -5
+fi
+
+
 # main's last mapped statement and helper are both on line 3, in different files.
 printf '// helper module\n\nfn helper() -> int { return 7; }\n' > "$workdir/same_line_helper.zc"
 printf 'import "same_line_helper.zc"\nfn main() {\n    printf("%%d\\n", helper());\n}\n' > "$workdir/same_line_main.zc"

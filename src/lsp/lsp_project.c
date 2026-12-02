@@ -576,14 +576,9 @@ ProjectFile *lsp_project_get_file_by_path(const char *path)
     {
         return NULL;
     }
-    for (ProjectFile *curr = g_project->files; curr; curr = curr->next)
-    {
-        if (curr->path && strcmp(curr->path, path) == 0)
-        {
-            return curr;
-        }
-    }
-    return NULL;
+    ProjectFile **found =
+        g_project->files_by_path.hash_func ? zmap_get(&g_project->files_by_path, path) : NULL;
+    return found ? *found : NULL;
 }
 
 static ProjectFile *add_project_file(const char *path)
@@ -594,6 +589,11 @@ static ProjectFile *add_project_file(const char *path)
 
     f->next = g_project->files;
     g_project->files = f;
+    if (!g_project->files_by_path.hash_func)
+    {
+        g_project->files_by_path = zmap_init(FileByPath, zmap_hash_cstr, zmap_cmp_cstr);
+    }
+    zmap_put(&g_project->files_by_path, f->path, f);
     return f;
 }
 

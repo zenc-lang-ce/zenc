@@ -356,25 +356,48 @@ void register_enum_variant(ParserContext *ctx, const char *vname, const char *en
     r->tag_id = tag;
     r->next = ctx->enum_variants;
     ctx->enum_variants = r;
+
+    // The indexes keep the newest registration of each key, the first one in the list.
+    if (!ctx->enum_variants_by_name.hash_func)
+    {
+        ctx->enum_variants_by_name = zmap_init(VariantByName, zmap_hash_cstr, zmap_cmp_cstr);
+        ctx->enum_variants_by_member = zmap_init(VariantByName, zmap_hash_cstr, zmap_cmp_cstr);
+        ctx->enum_variants_by_enum = zmap_init(VariantByName, zmap_hash_cstr, zmap_cmp_cstr);
+    }
+    if (r->variant_name)
+    {
+        zmap_put(&ctx->enum_variants_by_name, r->variant_name, r);
+    }
+    if (r->enum_name)
+    {
+        EnumVariantReg **first_of_enum = zmap_get(&ctx->enum_variants_by_enum, r->enum_name);
+        r->next_of_enum = first_of_enum ? *first_of_enum : NULL;
+        zmap_put(&ctx->enum_variants_by_enum, r->enum_name, r);
+        if (r->variant_name)
+        {
+            // Keyed by the enum's name and the variant's (name_pair_key).
+            zmap_put(&ctx->enum_variants_by_member,
+                     name_pair_key(r->enum_name, r->variant_name, NULL, 0), r);
+        }
+    }
 }
 
-static int variant_reg_is_of(EnumVariantReg *r, const char *enum_name)
+EnumVariantReg *enum_variants_of(ParserContext *ctx, const char *enum_name)
 {
-    return r->enum_name && strcmp(r->enum_name, enum_name) == 0;
+    EnumVariantReg **first = enum_name && ctx->enum_variants_by_enum.hash_func
+                                 ? zmap_get(&ctx->enum_variants_by_enum, enum_name)
+                                 : NULL;
+    return first ? *first : NULL;
 }
 
 // A variant written without its enum (`Red`): the first variant with that name. A qualified
 // one (`Color::Red`) is resolved where it is parsed, from the node's `var_ref.variant`.
 EnumVariantReg *find_enum_variant(ParserContext *ctx, const char *name)
 {
-    for (EnumVariantReg *r = ctx->enum_variants; r; r = r->next)
-    {
-        if (r->variant_name && strcmp(r->variant_name, name) == 0)
-        {
-            return r;
-        }
-    }
-    return NULL;
+    EnumVariantReg **found = name && ctx->enum_variants_by_name.hash_func
+                                 ? zmap_get(&ctx->enum_variants_by_name, name)
+                                 : NULL;
+    return found ? *found : NULL;
 }
 
 char *definition_link_name(ParserContext *ctx, const char *link_name, const char *name)
@@ -406,21 +429,15 @@ const char *link_name_of(void *ctx, const char *name)
 EnumVariantReg *find_enum_variant_of(ParserContext *ctx, const char *enum_name,
                                      const char *variant_name)
 {
-    if (!enum_name || !variant_name)
+    if (!enum_name || !variant_name || !ctx->enum_variants_by_member.hash_func)
     {
         return NULL;
     }
-    EnumVariantReg *r = ctx->enum_variants;
-    while (r)
-    {
-        if (r->variant_name && strcmp(r->variant_name, variant_name) == 0 &&
-            variant_reg_is_of(r, enum_name))
-        {
-            return r;
-        }
-        r = r->next;
-    }
-    return NULL;
+    // Looked up on the stack when the key fits: codegen asks once per pattern.
+    char small[256];
+    char *key = name_pair_key(enum_name, variant_name, small, sizeof(small));
+    EnumVariantReg **found = zmap_get(&ctx->enum_variants_by_member, key);
+    return found ? *found : NULL;
 }
 
 // Whether a case without a guard names `variant` in one of its alternatives.
@@ -503,14 +520,7 @@ const char *match_missing_variant(ParserContext *ctx, ASTNode *match, Type *scru
     }
 
     // An enum: the subject's type if it is one, else the enum of the first variant named.
-    const char *enum_name = NULL;
-    for (EnumVariantReg *r = ctx->enum_variants; r && subject_type && !enum_name; r = r->next)
-    {
-        if (strcmp(r->enum_name, subject_type) == 0)
-        {
-            enum_name = r->enum_name;
-        }
-    }
+    const char *enum_name = enum_variants_of(ctx, subject_type) ? subject_type : NULL;
     for (ASTNode *c = match->match_stmt.cases; c && !enum_name; c = c->next)
     {
         for (MatchPattern *p = c->match_case.patterns; p && !enum_name; p = p->next)
@@ -524,9 +534,9 @@ const char *match_missing_variant(ParserContext *ctx, ASTNode *match, Type *scru
         return "_";
     }
 
-    for (EnumVariantReg *r = ctx->enum_variants; r; r = r->next)
+    for (EnumVariantReg *r = enum_variants_of(ctx, enum_name); r; r = r->next_of_enum)
     {
-        if (strcmp(r->enum_name, enum_name) == 0 && !match_covers(match, r->variant_name))
+        if (!match_covers(match, r->variant_name))
         {
             return r->variant_name;
         }

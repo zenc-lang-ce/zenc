@@ -47,6 +47,10 @@ struct FuncSig;
 struct ASTNode;
 struct SymbolUse;
 struct CFunctionLocals;
+struct MoveEntry;
+struct EnumVariantReg;
+struct Instantiation;
+struct ProjectFile;
 
 // A symbol by its identity, not its content: two declarations of one name are two keys.
 static inline uint32_t zmap_hash_symbol(const struct ZenSymbol *k, uint32_t seed)
@@ -82,8 +86,66 @@ static inline int zmap_cmp_node(const struct ASTNode *a, const struct ASTNode *b
     X(const char *, struct ASTNode *, DeclByName)                                                  \
     X(const char *, const char *, CNameByDecl)                                                     \
     X(const struct ZenSymbol *, struct SymbolUse *, UseBySymbol)                                   \
-    X(const struct ASTNode *, struct CFunctionLocals *, LocalsByFunction)
+    X(const struct ASTNode *, struct CFunctionLocals *, LocalsByFunction)                          \
+    X(const struct ASTNode *, struct ASTNode *, NodeSet)                                           \
+    X(const char *, struct MoveEntry *, MoveEntryByName)                                           \
+    X(const char *, struct EnumVariantReg *, VariantByName)                                        \
+    X(const char *, struct Instantiation *, InstantiationByName)                                   \
+    X(const char *, struct ProjectFile *, FileByPath)
 
 #include "zmap.h"
+
+/**
+ * @brief The key of a name and what tells it from another of that name: "name", or the two
+ * joined by the unit separator (0x1f), which no name or condition holds.
+ *
+ * Written in `small` when it fits there (a key that is only looked up); in the arena otherwise,
+ * or when `small` is NULL (a key to keep).
+ */
+static inline char *name_pair_key(const char *name, const char *qualifier, char *small,
+                                  size_t small_size)
+{
+    size_t name_len = strlen(name);
+    size_t qualifier_len = qualifier ? strlen(qualifier) + 1 : 0;
+    size_t size = name_len + qualifier_len + 1;
+    char *key = small && size <= small_size ? small : (char *)xmalloc(size);
+    memcpy(key, name, name_len);
+    if (qualifier)
+    {
+        key[name_len] = '\x1f';
+        memcpy(key + name_len + 1, qualifier, qualifier_len - 1);
+    }
+    key[size - 1] = '\0';
+    return key;
+}
+
+/**
+ * @brief Adds `name`, qualified by `qualifier`, to a set of names (a FileSet, zeroed or not).
+ *
+ * Two entries are one when their names are equal and their qualifiers are both NULL or equal,
+ * as a `@cfg` condition distinguishes two definitions of a name.
+ *
+ * @return 1 if the entry is new, 0 if the set had it already.
+ */
+static inline int name_set_add(zmap_FileSet *set, const char *name, const char *qualifier)
+{
+    if (!set->hash_func)
+    {
+        *set = zmap_init(FileSet, zmap_hash_cstr, zmap_cmp_cstr);
+    }
+    // The key is looked up on the stack when it fits, and copied to the arena only to be added.
+    char small[256];
+    char *key = name_pair_key(name, qualifier, small, sizeof(small));
+    if (zmap_get(set, key))
+    {
+        return 0;
+    }
+    if (key == small)
+    {
+        key = xstrdup(small);
+    }
+    zmap_put(set, key, key);
+    return 1;
+}
 
 #endif
