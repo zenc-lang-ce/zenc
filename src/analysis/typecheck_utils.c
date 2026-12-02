@@ -565,6 +565,14 @@ void tc_exit_scope(TypeChecker *tc)
     exit_scope(tc->pctx);
 }
 
+// Whether the name being declared is a parameter of a function with no body (an `extern fn`, a
+// prototype): no code sees it, so it hides nothing.
+static int declares_bodiless_parameter(TypeChecker *tc)
+{
+    return tc->current_func && tc->current_func->kind == NODE_FUNCTION &&
+           !tc->current_func->func.body;
+}
+
 ZenSymbol *tc_add_symbol(TypeChecker *tc, const char *name, Type *type, Token t, int is_immutable)
 {
     CompilerConfig *cfg = &tc->pctx->compiler->config;
@@ -573,8 +581,9 @@ ZenSymbol *tc_add_symbol(TypeChecker *tc, const char *name, Type *type, Token t,
         misra_check_shadowing(tc->pctx, name, t);
         misra_check_typographic_ambiguity(tc->pctx, name, t);
     }
-    // Reported once: a loop's second pass declares its locals again.
-    if (!tc->rechecking)
+    // Reported once: a loop's second pass declares its locals again. MISRA mode keeps its
+    // Rule 5.3 check of a bodiless function's parameters.
+    if (!tc->rechecking && (cfg->misra_mode || !declares_bodiless_parameter(tc)))
     {
         audit_section_5(tc->pctx, tc->pctx->current_scope, name, NULL, t);
     }

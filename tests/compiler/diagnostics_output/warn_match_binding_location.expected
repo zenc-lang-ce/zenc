@@ -1,0 +1,9 @@
+   Compiling tests/compiler/diagnostics_output/warn_match_binding_location.zc...
+warning: Variable 'side' shadows a previous declaration
+  --> tests/compiler/diagnostics_output/warn_match_binding_location.zc:16:21
+   |
+16 |         Rect(width, side) => println(f"{width} {side}"),
+   |                     ^ here
+   |
+   = note: This can lead to confusion
+[exit 0]

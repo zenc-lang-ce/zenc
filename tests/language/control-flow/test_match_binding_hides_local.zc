@@ -1,0 +1,32 @@
+// language/control-flow: a match binding that hides a local of its function reads the payload,
+// and the local is the same after the match
+import "std/io.zc"
+
+enum Shape {
+    Circle(int),
+    Rect(int, int)
+}
+
+fn area(s: Shape) -> int {
+    let w = 100;
+    let result = 0;
+    match s {
+        Circle(w) => { result = w * w; },
+        Rect(w, h) => { result = w * h; },
+    }
+    return result + w;
+}
+
+test "a match binding that hides a local reads the payload" {
+    // Arrange
+    let circle = Shape::Circle(3);
+    let rect = Shape::Rect(2, 5);
+
+    // Act
+    let a = area(circle);
+    let b = area(rect);
+
+    // Assert
+    expect_eq(a, 109, "area(Circle(3)) should be 9 plus the local w (100)");
+    expect_eq(b, 110, "area(Rect(2, 5)) should be 10 plus the local w (100)");
+}

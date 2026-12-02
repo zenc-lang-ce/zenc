@@ -461,6 +461,7 @@ struct ASTNode
             char **binding_names;   // Multiple bindings
             int binding_count;      // Count
             int *binding_refs;      // Ref flags per binding
+            Token *binding_tokens;  ///< Where each binding is named.
             int is_destructuring;
             ASTNode *guard;
             ASTNode *body;
