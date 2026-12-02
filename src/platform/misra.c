@@ -235,7 +235,9 @@ void misra_check_shift_amount(ParserContext *ctx, long long amount, int width, T
 
 void misra_check_pointer_conversion(ParserContext *ctx, Type *target, Type *source, Token token)
 {
-    if (!ctx->config->misra_mode)
+    // A value can be without a type: the result of a C function the program knows only from an
+    // included header. Then there is nothing to compare.
+    if (!ctx->config->misra_mode || !target || !source)
     {
         return;
     }
