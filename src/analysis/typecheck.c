@@ -541,8 +541,8 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                                 {
                                     bt = type_new_ptr(bt);
                                 }
-                                ZenSymbol *sym =
-                                    tc_declare_local(tc, bname, bt, mcase->token, 0, NULL, 0);
+                                ZenSymbol *sym = tc_declare_local(
+                                    tc, bname, bt, mcase->match_case.binding_tokens[i], 0, NULL, 0);
                                 if (sym && !is_ref)
                                 {
                                     // Bound by value, the binding is a copy of the payload: the

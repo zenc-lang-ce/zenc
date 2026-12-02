@@ -284,6 +284,7 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
 
         char **bindings = NULL;
         int *binding_refs = NULL;
+        Token *binding_tokens = NULL;
         int binding_count = 0;
 
         skip_comments(l);
@@ -299,6 +300,7 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
 
             bindings = xcalloc(8, sizeof(char *));
             binding_refs = xcalloc(8, sizeof(int));
+            binding_tokens = xcalloc(8, sizeof(Token));
             int binding_cap = 8;
 
             while (lexer_peek(l).kind != TOK_RPAREN)
@@ -323,10 +325,13 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
                     binding_cap *= 2;
                     bindings = xrealloc(bindings, sizeof(char *) * (size_t)(binding_cap));
                     binding_refs = xrealloc(binding_refs, sizeof(int) * (size_t)(binding_cap));
+                    binding_tokens =
+                        xrealloc(binding_tokens, sizeof(Token) * (size_t)(binding_cap));
                 }
 
                 bindings[binding_count] = token_strdup(b);
                 binding_refs[binding_count] = is_r;
+                binding_tokens[binding_count] = b;
                 binding_count++;
 
                 if (lexer_peek(l).kind == TOK_COMMA)
@@ -537,7 +542,7 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
                 if (strcmp(binding, "parsed") == 0)
                 {
                 }
-                add_symbol(ctx, binding, binding_type_info, 0);
+                add_symbol_with_token(ctx, binding, binding_type_info, binding_tokens[i], 0);
             }
         }
 
@@ -587,6 +592,7 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
         c->match_case.binding_names = bindings;
         c->match_case.binding_count = binding_count;
         c->match_case.binding_refs = binding_refs;
+        c->match_case.binding_tokens = binding_tokens;
         c->match_case.is_destructuring = is_destructure;
         c->match_case.guard = guard;
         c->match_case.body = body;
