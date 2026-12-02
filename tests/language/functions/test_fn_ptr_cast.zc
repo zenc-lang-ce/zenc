@@ -1,0 +1,40 @@
+// language/functions: a cast to a function pointer type, `(fn*(...) -> T) value`
+
+fn add(a: int, b: int) -> int { return a + b; }
+fn twice(x: int) -> int { return x * 2; }
+fn touch(p: void*) { *(int*)p = 1; }
+
+test "fn_ptr_cast_from_void_ptr" {
+    let p: void* = (void*)add;
+    let f = (fn*(int, int) -> int) p;
+    assert(f(2, 3) == 5, "a void* cast back to its function pointer type should call add");
+    assert(((fn*(int) -> int) (void*)twice)(4) == 8, "a cast called straight away should call twice");
+}
+
+test "fn_ptr_cast_no_return" {
+    let p: void* = (void*)touch;
+    let flag = 0;
+    let g: fn*(void*) = (fn*(void*)) p;
+    g(&flag);
+    assert(flag == 1, "a function pointer without a return type should call touch");
+}
+
+test "fn_ptr_cast_between_types" {
+    let f: fn*(int) -> int = twice;
+    let raw = (fn*()) f;
+    let back = (fn*(int) -> int) raw;
+    assert(back(5) == 10, "a cast to another function pointer type and back should call twice");
+}
+
+test "fn_ptr_cast_to_pointer_to_fn_ptr" {
+    let p: void* = (void*)twice;
+    let pp: void** = &p;
+    let f = *(fn**(int) -> int) pp;
+    assert(f(6) == 12, "a cast to a pointer to a function pointer should reach twice");
+}
+
+test "fn_ptr_cast_of_null" {
+    let p: void* = null;
+    let f = (fn*(int) -> int) p;
+    assert(f == null, "a null void* cast to a function pointer should be null");
+}

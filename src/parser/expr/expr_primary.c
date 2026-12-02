@@ -55,6 +55,88 @@ static int cast_starts_here(ParserContext *ctx, Token name_token, int has_path, 
     return is_type ? starts_typed_operand : starts_operand;
 }
 
+// Whether the tokens after a `(` are a cast's type and its `)`. A name, a path and stars
+// (`(T*) p`) are a cast when cast_starts_here says so. `fn` and stars begin a function pointer
+// type (`(fn*(void*) -> int) p`), and no expression starts with them, so they are always a cast.
+static int cast_follows(ParserContext *ctx, Lexer *l)
+{
+    if (lexer_peek(l).kind != TOK_IDENT)
+    {
+        return 0;
+    }
+    Lexer cast_look = *l;
+    Token cast_name = lexer_next(&cast_look);
+    int has_path = 0;
+    int has_stars = 0;
+    while (lexer_peek(&cast_look).kind == TOK_DCOLON)
+    { // handle A::B
+        has_path = 1;
+        lexer_next(&cast_look);
+        if (lexer_peek(&cast_look).kind == TOK_IDENT)
+        {
+            lexer_next(&cast_look);
+        }
+        else
+        {
+            break;
+        }
+    }
+    while (lexer_peek(&cast_look).kind == TOK_OP && lexer_peek(&cast_look).start[0] == '*')
+    {
+        Token st = lexer_peek(&cast_look);
+        int valid = 1;
+        for (size_t i = 0; i < st.len; i++)
+        {
+            if (st.start[i] != '*')
+            {
+                valid = 0;
+            }
+        }
+        if (!valid)
+        {
+            break;
+        }
+        has_stars = 1;
+        lexer_next(&cast_look);
+    }
+
+    if (!has_path && has_stars && is_token(cast_name, "fn"))
+    {
+        return 1;
+    }
+    if (lexer_peek(&cast_look).kind != TOK_RPAREN)
+    {
+        return 0;
+    }
+    lexer_next(&cast_look);
+    return cast_starts_here(ctx, cast_name, has_path, has_stars, lexer_peek(&cast_look));
+}
+
+// A cast, after its `(`: the type, the `)` and the expression cast. The node is placed at the
+// expression.
+static ASTNode *parse_cast(ParserContext *ctx, Lexer *l)
+{
+    Type *cast_type_obj = parse_type_formal(ctx, l);
+    if (!cast_type_obj)
+    {
+        return NULL;
+    }
+    Token inner_t = lexer_next(l);
+    if (inner_t.kind != TOK_RPAREN)
+    {
+        zpanic_at(inner_t, "Expected ) after cast");
+        return NULL;
+    }
+    Token at = lexer_peek(l);
+    ASTNode *target = parse_expr_prec(ctx, l, PREC_UNARY);
+
+    ASTNode *node = ast_create(NODE_EXPR_CAST);
+    node->token = at;
+    node->cast.expr = target;
+    node->type_info = cast_type_obj;
+    return node;
+}
+
 ASTNode *parse_primary(ParserContext *ctx, Lexer *l)
 {
     return parse_primary_impl(ctx, l);
@@ -1494,78 +1576,10 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
                                             (int)params.length, 0);
         }
 
-        int saved = l->pos;
-
-        // SPECULATIVE CAST LOOKAHEAD (Identifiers and Suffix Pointers: T*)
-        if (lexer_peek(l).kind == TOK_IDENT)
+        if (cast_follows(ctx, l))
         {
-            Lexer cast_look = *l;
-            Token cast_name = lexer_next(&cast_look);
-            int has_path = 0;
-            int has_stars = 0;
-            while (lexer_peek(&cast_look).kind == TOK_DCOLON)
-            { // handle A::B
-                has_path = 1;
-                lexer_next(&cast_look);
-                if (lexer_peek(&cast_look).kind == TOK_IDENT)
-                {
-                    lexer_next(&cast_look);
-                }
-                else
-                {
-                    break;
-                }
-            }
-            while (lexer_peek(&cast_look).kind == TOK_OP && lexer_peek(&cast_look).start[0] == '*')
-            {
-                Token st = lexer_peek(&cast_look);
-                int valid = 1;
-                for (size_t i = 0; i < st.len; i++)
-                {
-                    if (st.start[i] != '*')
-                    {
-                        valid = 0;
-                    }
-                }
-                if (!valid)
-                {
-                    break;
-                }
-                has_stars = 1;
-                lexer_next(&cast_look);
-            }
-
-            if (lexer_peek(&cast_look).kind == TOK_RPAREN)
-            {
-                lexer_next(&cast_look);
-                Token next = lexer_peek(&cast_look);
-                if (cast_starts_here(ctx, cast_name, has_path, has_stars, next))
-                {
-
-                    Type *cast_type_obj = parse_type_formal(ctx, l);
-                    if (!cast_type_obj)
-                    {
-                        return NULL;
-                    }
-                    {
-                        Token inner_t = lexer_next(l);
-                        if (inner_t.kind != TOK_RPAREN)
-                        {
-                            zpanic_at(inner_t, "Expected ) after cast");
-                            return NULL;
-                        }
-                    }
-                    ASTNode *target = parse_expr_prec(ctx, l, PREC_UNARY);
-
-                    node = ast_create(NODE_EXPR_CAST);
-                    node->token = next;
-                    node->cast.expr = target;
-                    node->type_info = cast_type_obj;
-                    return node;
-                }
-            }
+            return parse_cast(ctx, l);
         }
-        l->pos = saved;
 
         ASTNode *expr = parse_expression(ctx, l);
 
