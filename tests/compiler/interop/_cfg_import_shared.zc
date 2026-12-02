@@ -1,0 +1,5 @@
+// Imported by _cfg_import_web.zc (itself imported under a @cfg) and by _cfg_import_user.zc
+// (plainly): it is read whether the web file is or not.
+fn cfg_shared_value() -> int {
+    return 40;
+}

@@ -1,0 +1,26 @@
+// Imported by test_cfg_import*.zc under a flag that is never defined: the file is not read.
+// zc would reject it (`cfg_platform_id` is in the file that is read too), and so would the C
+// compiler.
+include <zc_cfg_import_no_such_header.h>
+
+raw {
+    this is not C;
+}
+
+struct CfgNeverPoint {
+    x: int;
+}
+
+impl CfgNeverPoint {
+    fn get(self) -> int {
+        return zc_cfg_never_defined_anywhere(self.x);
+    }
+}
+
+extern fn zc_cfg_never_defined_anywhere(x: int) -> int;
+
+let cfg_never_global: int = 1;
+
+fn cfg_platform_id() -> int {
+    return zc_cfg_never_defined_anywhere(0);
+}
