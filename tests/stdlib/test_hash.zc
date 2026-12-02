@@ -2,6 +2,9 @@
 import "std/hash.zc"
 
 test "test_hash" {
+    // Chosen from the system's random source at startup, not the FNV-1a offset basis.
+    assert(hash_get_seed() != 14695981039346656037, "the seed is the constant one");
+
     assert(hash_get_seed() == __zen_hash_seed, "hash_get_seed differs from __zen_hash_seed");
     
     hash_set_seed(42);
