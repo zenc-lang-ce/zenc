@@ -577,7 +577,9 @@ void codegen_node_single(ParserContext *ctx, ASTNode *node)
             EMIT(ctx, "; memset(%s&", (ret_type && ret_type->is_const) ? "(void *)" : "");
             codegen_expression(ctx, node->ret.value);
             EMIT(ctx, ", 0, sizeof(_z_ret_mv)); ");
-            EMIT(ctx, "__z_drop_flag_%s = 0; ", var_ref_flag_name(node->ret.value));
+            // Its drop flag, as every move clears it (in a closure, the one of its context).
+            emit_moved_out(ctx, node->ret.value);
+            EMIT(ctx, "; ");
             emit_defers_down_to(ctx, ctx->cg.func_defer_boundary);
             EMIT(ctx, "_z_ret_mv; });\n");
 
