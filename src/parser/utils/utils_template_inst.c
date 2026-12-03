@@ -14,14 +14,10 @@
 // The instance of a generic whose C name is `name`, or NULL.
 Instantiation *find_instantiation(ParserContext *ctx, const char *name)
 {
-    for (Instantiation *inst = ctx->instantiations; inst; inst = inst->next)
-    {
-        if (strcmp(inst->name, name) == 0)
-        {
-            return inst;
-        }
-    }
-    return NULL;
+    Instantiation **found = name && ctx->instantiations_by_name.hash_func
+                                ? zmap_get(&ctx->instantiations_by_name, name)
+                                : NULL;
+    return found ? *found : NULL;
 }
 
 GenericTemplate *find_generic_template(ParserContext *ctx, const char *name)
@@ -387,6 +383,11 @@ static void instantiate_generic(ParserContext *ctx, const char *tpl, Type **args
     ni->count = count;
     ni->next = ctx->instantiations;
     ctx->instantiations = ni;
+    if (!ctx->instantiations_by_name.hash_func)
+    {
+        ctx->instantiations_by_name = zmap_init(InstantiationByName, zmap_hash_cstr, zmap_cmp_cstr);
+    }
+    zmap_put(&ctx->instantiations_by_name, ni->name, ni);
 
     Bindings b = template_bindings(t->struct_node, args, count);
     ASTNode *copy = NULL;

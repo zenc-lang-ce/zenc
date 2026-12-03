@@ -229,3 +229,25 @@ UTEST(parsed_lists, adding_many_globals_takes_linear_time)
     ASSERT_EQ(count, GLOBAL_COUNT);
     ASSERT_LT(seconds, 1.0);
 }
+
+// Every instance of a generic is found by its C name, as the list holds it.
+UTEST(find_instantiation, finds_every_instance_by_its_name)
+{
+    parse_source("struct Box<T> { v: T; }\n"
+                 "struct Pair<A, B> { a: A; b: B; }\n"
+                 "fn main() {\n"
+                 "    let a: Box<int>;\n"
+                 "    let b: Box<i64>;\n"
+                 "    let c: Pair<int, Box<int>>;\n"
+                 "}\n");
+    ParserContext *ctx = parse_source_context();
+    int count = 0;
+    for (Instantiation *inst = ctx->instantiations; inst; inst = inst->next)
+    {
+        ASSERT_TRUE(find_instantiation(ctx, inst->name) == inst);
+        count++;
+    }
+    ASSERT_GE(count, 3);
+    ASSERT_TRUE(find_instantiation(ctx, "Box") == NULL);
+    ASSERT_TRUE(find_instantiation(ctx, "Missing") == NULL);
+}

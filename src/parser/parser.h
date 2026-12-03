@@ -493,6 +493,8 @@ struct ParserContext
     Instantiation *instantiations;                  ///< Cache of instantiated generic types.
     struct PendingInstance *pending_instances;      ///< Instances waiting for the declarations.
     struct PendingInstance *pending_instances_tail; ///< Last of `pending_instances`.
+    /// `instantiations` by C name (find_instantiation).
+    zmap_InstantiationByName instantiations_by_name;
     int declarations_read; ///< Set once every declaration is read: instances are made at once.
     struct WaitingStruct *waiting_structs; ///< Structs whose `use` waits for the declarations.
     struct PendingCollection *pending_collections;      ///< Declarations read, not registered yet.
