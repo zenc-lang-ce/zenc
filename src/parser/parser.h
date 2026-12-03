@@ -462,6 +462,7 @@ struct ParserContext
     ZenCompiler *compiler;  ///< Reference to the unified compiler state.
     CompilerConfig *config; ///< Shortcut to compiler->config.
     int recursion_depth;    ///< Guard against stack overflow.
+    int block_depth;        ///< Blocks being parsed, one inside another (up to MAX_BLOCK_DEPTH).
     Scope *global_scope;    ///< Root of the unified symbol table.
     Scope *current_scope;   ///< Current lexical scope for variable lookup.
     /// Every function declared, by its C name: the one registered last (find_func).
@@ -701,6 +702,9 @@ struct ParserContext
 enum
 {
     MAX_RECURSION_DEPTH = 1024,
+    // Deepest nesting of blocks. Each level puts parse_statement and parse_block on the stack
+    // again, about 7 KB at -O0, so 128 levels fit in a 1 MB stack, the default on Windows.
+    MAX_BLOCK_DEPTH = 128,
     // Deepest chain of imports in progress at once (a imports b, which imports c...). Each
     // level puts the parser and the type checker on the stack again: at -O0, about 3 KB with gcc
     // and 5 KB with clang. On a 1 MB stack, the default on Windows, a chain overflows it at about
@@ -1599,7 +1603,7 @@ char *function_instance_name(FunctionInstance instance);
  * @brief Instantiates a generic function, unless its arguments still name a generic parameter.
  * @return Its C name, or NULL if `instance.name` is not a generic function.
  */
-char *instantiate_function(ParserContext *ctx, FunctionInstance instance);
+char *instantiate_function(ParserContext *ctx, FunctionInstance instance, Token token);
 /** @brief The generic struct or enum template named `name`, or NULL. */
 GenericTemplate *find_generic_template(ParserContext *ctx, const char *name);
 /**

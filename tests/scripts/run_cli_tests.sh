@@ -915,6 +915,16 @@ else
     check "a C variable gets the type its header declares" 0
 fi
 
+# Many comments in a row are skipped in a loop: the lexer called itself once per comment and ran
+# out of stack at about 20000 of them.
+awk 'BEGIN { printf "fn main() {\n    let _x = 1 + "; for (i = 0; i < 100000; i++) printf "/**/"; printf " 2;\n}\n" }' \
+    > "$workdir/comments.zc"
+if "$ZC" check "$workdir/comments.zc" > "$workdir/comments.txt" 2>&1; then
+    check "zc check reads 100000 comments in a row" 1
+else
+    check "zc check reads 100000 comments in a row" 0
+fi
+
 out=$("$ZC" cache 2>&1)
 if [ $? -ne 0 ] && echo "$out" | grep -q "usage: zc cache c-headers"; then
     check "zc cache without what to cache prints usage" 1

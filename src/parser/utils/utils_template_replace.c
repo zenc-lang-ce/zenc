@@ -251,23 +251,10 @@ static MatchPattern *copy_patterns_replacing(ParserContext *ctx, MatchPattern *p
     return head;
 }
 
-ASTNode *copy_ast_replacing(ParserContext *ctx, ASTNode *n, const Bindings *b, const char *os,
-                            const char *ns)
+// The children of `new_node`, a copy of `n`, copied with the bindings replaced.
+static void copy_children_replacing(ParserContext *ctx, ASTNode *new_node, ASTNode *n,
+                                    const Bindings *b, const char *os, const char *ns)
 {
-    if (!n)
-    {
-        return NULL;
-    }
-    ASTNode *new_node = ast_create(n->kind);
-    ASTNode *old_next =
-        new_node->next; // Preserve next if ast_create did something (it doesn't currently)
-    *new_node = *n;
-    new_node->next = old_next; // Restore next before recursion
-
-    new_node->type_info = replace_type_formal(ctx, n->type_info, b, os, ns);
-
-    new_node->next = copy_ast_replacing(ctx, n->next, b, os, ns);
-
     switch (n->kind)
     {
     case NODE_FUNCTION:
@@ -691,7 +678,44 @@ ASTNode *copy_ast_replacing(ParserContext *ctx, ASTNode *n, const Bindings *b, c
     default:
         break;
     }
-    return new_node;
+}
+
+ASTNode *copy_ast_replacing(ParserContext *ctx, ASTNode *n, const Bindings *b, const char *os,
+                            const char *ns)
+{
+    if (!n)
+    {
+        return NULL;
+    }
+    // A list of siblings is copied in a loop: one call for each took a stack frame per statement
+    // of a body. In the order the calls went: each node with its type first, then the children,
+    // from the last node back.
+    size_t count = 0;
+    for (ASTNode *s = n; s; s = s->next)
+    {
+        count++;
+    }
+    ASTNode **sources = xmalloc(count * sizeof(ASTNode *));
+    ASTNode **copies = xmalloc(count * sizeof(ASTNode *));
+    size_t i = 0;
+    for (ASTNode *s = n; s; s = s->next, i++)
+    {
+        ASTNode *copy = ast_create(s->kind);
+        *copy = *s;
+        copy->next = NULL;
+        copy->type_info = replace_type_formal(ctx, s->type_info, b, os, ns);
+        if (i > 0)
+        {
+            copies[i - 1]->next = copy;
+        }
+        sources[i] = s;
+        copies[i] = copy;
+    }
+    for (size_t k = count; k-- > 0;)
+    {
+        copy_children_replacing(ctx, copies[k], sources[k], b, os, ns);
+    }
+    return copies[0];
 }
 
 ASTNode *copy_default_value(ParserContext *ctx, FuncSig *sig, int index, Token call)
