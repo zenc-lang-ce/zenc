@@ -376,6 +376,6 @@ void analyze_lambda_captures(ParserContext *ctx, ASTNode *lambda)
     for (int i = 0; i < num_refs; i++)
     {
         zfree(all_refs[i]);
-        zfree(all_refs);
     }
+    zfree(all_refs);
 }
