@@ -98,14 +98,12 @@ __attribute__((used)) int LLVMFuzzerTestOneInput(const uint8_t *data, size_t siz
 
     if (root)
     {
-        propagate_vector_inner_types(&ctx);
-        propagate_drop_traits(&ctx);
-        if (validate_types(&ctx))
-        {
-            check_program(&ctx, root);
-        }
+        // The analysis zc runs between parsing and codegen, through its one entry point.
+        analyze_program(&ctx, root);
         ast_free(root);
     }
+    // The context's lists outside the arena (the headers of `include <x.h>`).
+    string_list_free(&ctx.c_system_includes);
 
     fclose(ctx.cg.hoist_out);
     zarena_reset(&g_arena);
