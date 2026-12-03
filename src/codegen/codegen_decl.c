@@ -75,7 +75,7 @@ void emit_source_mapping(ParserContext *ctx, ASTNode *node)
 
     if (!ctx->config->misra_mode)
     {
-        char *safe_file = sanitize_path_for_c_string(node->token.file);
+        char *safe_file = sanitize_path_for_c_string(shown_file_name(ctx, node->token.file));
         EMIT(ctx, "\n#line %i \"%s\"\n", node->token.line, safe_file);
         last_source_mapping_newlines = ctx->cg.emitter.newline_count;
     }

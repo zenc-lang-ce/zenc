@@ -34,8 +34,9 @@ static void check_struct_name(ParserContext *ctx, ASTNode *node, const char *nam
     if ((gp_count == 0 && tpl) || concrete)
     {
         ASTNode *other = tpl ? tpl->struct_node : concrete;
-        const char *where =
-            (other && other->strct.defined_in_file) ? other->strct.defined_in_file : "?";
+        const char *where = (other && other->strct.defined_in_file)
+                                ? shown_file_name(ctx, other->strct.defined_in_file)
+                                : "?";
         char msg[MAX_SHORT_MSG_LEN];
         snprintf(msg, sizeof(msg), "Struct '%s' clashes with the %s struct '%s' from %s", own_name,
                  gp_count == 0 ? "generic" : "concrete", own_name, where);
