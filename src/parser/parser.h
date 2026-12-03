@@ -216,6 +216,8 @@ typedef struct EnumVariantReg
     int tag_id;         ///< Integration tag value.
     int tag_pending; ///< The value waits for a constant (PendingConstant): `tag_id` is not it yet.
     struct EnumVariantReg *next;
+    /// The next variant of the same enum, in the order of `next` (enum_variants_of).
+    struct EnumVariantReg *next_of_enum;
 } EnumVariantReg;
 
 /**
@@ -524,6 +526,12 @@ struct ParserContext
     zmap_NodeSet parsed_funcs_set;
     zmap_NodeSet parsed_impls_set;
     zmap_NodeSet parsed_globals_set;
+    /// enum_variants by variant name, by enum and variant name (enum_variant_key), and by enum
+    /// name: the one registered last, which comes first in the list (find_enum_variant,
+    /// find_enum_variant_of, enum_variants_of).
+    zmap_VariantByName enum_variants_by_name;
+    zmap_VariantByName enum_variants_by_member;
+    zmap_VariantByName enum_variants_by_enum;
 
     // The std modules the compiler loads on its own (std/mem.zc for Drop…), as NODE_IMPORTs
     // for the typechecker: they are not in the tree.
@@ -1340,6 +1348,11 @@ const char *link_name_of(void *ctx, const char *name);
 char *definition_link_name(ParserContext *ctx, const char *link_name, const char *name);
 EnumVariantReg *find_enum_variant_of(ParserContext *ctx, const char *enum_name,
                                      const char *variant_name);
+/**
+ * @brief The variants registered for the enum `enum_name`, newest first as in
+ *        `ctx->enum_variants`, linked by `next_of_enum`; NULL when it has none.
+ */
+EnumVariantReg *enum_variants_of(ParserContext *ctx, const char *enum_name);
 /**
  * @brief The type a match on a value of type `scrutinee` takes apart: the value's type, with
  *        aliases and pointers followed.
