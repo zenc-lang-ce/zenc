@@ -519,6 +519,11 @@ struct ParserContext
     StructRef *parsed_globals_list; ///< List of all parsed global variables.
     EnumVariantReg *enum_variants;  ///< Registry of enum variants for global lookup.
     ImplReg *registered_impls;      ///< Cache of type/trait implementations.
+    /// The nodes of parsed_funcs_list, parsed_impls_list and parsed_globals_list, so that a node
+    /// is added once (add_to_func_list).
+    zmap_NodeSet parsed_funcs_set;
+    zmap_NodeSet parsed_impls_set;
+    zmap_NodeSet parsed_globals_set;
 
     // The std modules the compiler loads on its own (std/mem.zc for Drop…), as NODE_IMPORTs
     // for the typechecker: they are not in the tree.

@@ -161,7 +161,7 @@ UTEST(file_declarations, every_kind_by_the_name_written)
                  "fn first<T>(x: T) -> T { return x; }\n");
     ParserContext *ctx = parse_source_context();
     const char *names[] = {"Point", "Shade", "Named", "Count", "LIMIT", "total", "twice", "first"};
-    NodeType kinds[] = {NODE_STRUCT, NODE_ENUM,    NODE_TRAIT,    NODE_TYPE_ALIAS,
+    NodeType kinds[] = {NODE_STRUCT, NODE_ENUM,     NODE_TRAIT,    NODE_TYPE_ALIAS,
                         NODE_CONST,  NODE_VAR_DECL, NODE_FUNCTION, NODE_FUNCTION};
     for (int i = 0; i < 8; i++)
     {
@@ -171,4 +171,61 @@ UTEST(file_declarations, every_kind_by_the_name_written)
     }
     ASSERT_TRUE(find_file_declaration(ctx, "test.zc", "Missing") == NULL);
     ASSERT_TRUE(find_file_declaration(ctx, "other.zc", "Point") == NULL);
+}
+
+static int count_refs(StructRef *list, ASTNode *node)
+{
+    int count = 0;
+    for (StructRef *r = list; r; r = r->next)
+    {
+        count += r->node == node;
+    }
+    return count;
+}
+
+// The lists of functions, impls and globals hold each node once, however often it is added.
+UTEST(parsed_lists, a_node_added_twice_is_listed_once)
+{
+    parse_source("");
+    ParserContext *ctx = parse_source_context();
+    ASTNode *fn = ast_create(NODE_FUNCTION);
+    ASTNode *impl = ast_create(NODE_IMPL);
+    ASTNode *global = ast_create(NODE_VAR_DECL);
+    ASTNode *other = ast_create(NODE_VAR_DECL);
+    for (int i = 0; i < 2; i++)
+    {
+        add_to_func_list(ctx, fn);
+        add_to_impl_list(ctx, impl);
+        add_to_global_list(ctx, global);
+    }
+    add_to_global_list(ctx, other);
+    ASSERT_EQ(count_refs(ctx->parsed_funcs_list, fn), 1);
+    ASSERT_EQ(count_refs(ctx->parsed_impls_list, impl), 1);
+    ASSERT_EQ(count_refs(ctx->parsed_globals_list, global), 1);
+    ASSERT_EQ(count_refs(ctx->parsed_globals_list, other), 1);
+}
+
+// Adding a global must not walk the ones added before: 30,000 take milliseconds when each
+// costs the same, and seconds when each walks the list.
+UTEST(parsed_lists, adding_many_globals_takes_linear_time)
+{
+    parse_source("");
+    ParserContext *ctx = parse_source_context();
+    enum
+    {
+        GLOBAL_COUNT = 30000
+    };
+    clock_t start = clock();
+    for (int i = 0; i < GLOBAL_COUNT; i++)
+    {
+        add_to_global_list(ctx, ast_create(NODE_VAR_DECL));
+    }
+    double seconds = (double)(clock() - start) / CLOCKS_PER_SEC;
+    int count = 0;
+    for (StructRef *r = ctx->parsed_globals_list; r; r = r->next)
+    {
+        count++;
+    }
+    ASSERT_EQ(count, GLOBAL_COUNT);
+    ASSERT_LT(seconds, 1.0);
 }

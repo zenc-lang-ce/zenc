@@ -82,8 +82,51 @@ static inline int zmap_cmp_node(const struct ASTNode *a, const struct ASTNode *b
     X(const char *, struct ASTNode *, DeclByName)                                                  \
     X(const char *, const char *, CNameByDecl)                                                     \
     X(const struct ZenSymbol *, struct SymbolUse *, UseBySymbol)                                   \
-    X(const struct ASTNode *, struct CFunctionLocals *, LocalsByFunction)
+    X(const struct ASTNode *, struct CFunctionLocals *, LocalsByFunction)                          \
+    X(const struct ASTNode *, struct ASTNode *, NodeSet)
 
 #include "zmap.h"
+
+/**
+ * @brief Adds `name`, qualified by `qualifier`, to a set of names (a FileSet, zeroed or not).
+ *
+ * Two entries are one when their names are equal and their qualifiers are both NULL or equal,
+ * as a `@cfg` condition distinguishes two definitions of a name.
+ *
+ * @return 1 if the entry is new, 0 if the set had it already.
+ */
+static inline int name_set_add(zmap_FileSet *set, const char *name, const char *qualifier)
+{
+    if (!set->hash_func)
+    {
+        *set = zmap_init(FileSet, zmap_hash_cstr, zmap_cmp_cstr);
+    }
+    // The unit separator, which no name or condition holds, joins the two. The key is looked up
+    // on the stack when it fits, and copied to the arena only to be added.
+    size_t name_len = strlen(name);
+    size_t qualifier_len = qualifier ? strlen(qualifier) + 1 : 0;
+    char small[256];
+    char *key = name_len + qualifier_len < sizeof(small)
+                    ? small
+                    : (char *)xmalloc(name_len + qualifier_len + 1);
+    memcpy(key, name, name_len);
+    if (qualifier)
+    {
+        key[name_len] = '\x1f';
+        memcpy(key + name_len + 1, qualifier, qualifier_len - 1);
+    }
+    key[name_len + qualifier_len] = '\0';
+    if (zmap_get(set, key))
+    {
+        return 0;
+    }
+    if (key == small)
+    {
+        key = (char *)xmalloc(name_len + qualifier_len + 1);
+        memcpy(key, small, name_len + qualifier_len + 1);
+    }
+    zmap_put(set, key, key);
+    return 1;
+}
 
 #endif
