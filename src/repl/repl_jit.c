@@ -30,6 +30,12 @@ int repl_jit_execute(const char *c_code, CompilerConfig *cfg)
     tcc_set_error_func(s, NULL, tcc_error_handler);
     tcc_set_output_type(s, TCC_OUTPUT_MEMORY);
 
+    // libtcc can't run thread-local storage in memory: an old one doesn't know _Thread_local, a
+    // newer one refuses it ("not supported with -run"). The standard library has some
+    // (_z_str_rune in std/core.zc), so here it is plain static storage, which the threads of a
+    // program share if it starts any.
+    tcc_define_symbol(s, "_Thread_local", "");
+
     /* Add standard include paths if available */
     if (cfg->root_path)
     {
