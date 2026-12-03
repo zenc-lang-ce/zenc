@@ -34,63 +34,42 @@ impl Command {
         return self;
     }
     
-    fn _build_cmd(self) -> String {
-        let cmd_str = self.program.substring(0, self.program.length());
-        
-        for arg in &self.args {
-            let space = String::from(" ");
-            cmd_str.append(&space);
-            space.free();
-            
-            cmd_str.append(arg);
+    // The program and its arguments, as the NULL-terminated array a process starts with. The
+    // strings stay the Command's; free the array with dealloc.
+    fn _argv(self) -> char** {
+        let count = self.args.length();
+        let argv = alloc_n<char*>(count + 2);
+        argv[0] = self.program.c_str();
+        for (let i: usize = 0; i < count; i = i + 1) {
+            argv[i + 1] = self.args.get_ref(i).c_str();
         }
-        
-        return cmd_str;
+        argv[count + 1] = NULL;
+        return argv;
     }
-    
-    /// Returns the captured stdout.
+
+    /// Runs the program, without a shell, and returns its standard output and its exit code
+    /// (-1 when it cannot be started or does not exit normally).
     fn output(self) -> Output {
-        let cmd_str = self._build_cmd();
-        let cmd_c = cmd_str.c_str();
-        
-        let fp = popen(cmd_c, "r");
-        
-        if (fp == NULL) {
-            cmd_str.free();
-            return Output { 
-                std_out: String::from(""), 
-                exit_code: -1 
-            };
-        }
-        
-        let out = String::from("");
-        let buf_size: usize = 1024;
-        let buf = alloc_n<char>(buf_size);
-        
-        while (true) {
-            let fgets_res = fgets(buf, (c_int)buf_size, fp);
-            if (fgets_res == NULL) break;
-            
-            let chunk = String::from(buf);
-            out.append(&chunk);
-            chunk.free();
-        }
-        
-        let code = pclose(fp);
-        dealloc<char>(buf);
-        cmd_str.free();
-        
+        let argv = self._argv();
+        let buf: char* = NULL;
+        let len: usize = 0;
+        let code = _z_process_run(argv, 1, &buf, &len);
+        dealloc<char*>(argv);
+        let out = String::from(buf != NULL ? buf : "");
+        _z_process_free(buf);
         return Output {
             std_out: out,
-            exit_code: code
+            exit_code: (int)code
         };
     }
-    
+
+    /// Runs the program, without a shell, and returns its exit code (-1 when it cannot be
+    /// started or does not exit normally).
     fn status(self) -> int {
-        let cmd_str = self._build_cmd();
-        let code = system(cmd_str.c_str());
-        cmd_str.free();
-        return code;
+        let argv = self._argv();
+        let code = _z_process_run(argv, 0, NULL, NULL);
+        dealloc<char*>(argv);
+        return (int)code;
     }
 
     /// Frees the process resources.
