@@ -1,0 +1,10 @@
+// ARGS: check
+// The variants of an enum are separated by commas. Without them the enum was accepted, and any
+// other token between two variants was skipped.
+enum Color {
+    Red
+    Green
+    Blue
+}
+
+fn main() {}

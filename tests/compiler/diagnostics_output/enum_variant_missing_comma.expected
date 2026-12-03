@@ -1,0 +1,8 @@
+   Compiling tests/compiler/diagnostics_output/enum_variant_missing_comma.zc...
+error: Expected ',' or '}' after the variant 'Red' of enum 'Color'
+  --> tests/compiler/diagnostics_output/enum_variant_missing_comma.zc:6:5
+   |
+6  |     Green
+   |     ^ here
+   |
+[exit 1]

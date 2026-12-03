@@ -1,0 +1,11 @@
+// ARGS: check
+// The fields of a struct literal are separated by commas. Without one, the literal was accepted
+// as if it had one.
+struct Point {
+    x: int;
+    y: int;
+}
+
+fn main() {
+    let p = Point{x: 1 y: 2};
+}
