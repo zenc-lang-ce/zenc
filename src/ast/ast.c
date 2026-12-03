@@ -938,7 +938,8 @@ int is_float_type(Type *t)
 
 int float_significand_bits(Type *t)
 {
-    return resolve_alias(t)->kind == TYPE_F32 ? 24 : 53;
+    Type *resolved = resolve_alias(t);
+    return resolved && resolved->kind == TYPE_F32 ? 24 : 53;
 }
 
 int float_holds_integer_type(Type *float_type, Type *integer_type)
