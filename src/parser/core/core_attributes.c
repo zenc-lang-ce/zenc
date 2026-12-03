@@ -462,7 +462,7 @@ DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l)
                 {
                     Token inner_t = lexer_next(l);
                     new_attr->args =
-                        realloc(new_attr->args, sizeof(char *) * (size_t)(new_attr->count + 1));
+                        xrealloc(new_attr->args, sizeof(char *) * (size_t)(new_attr->count + 1));
 
                     if (inner_t.kind == TOK_STRING)
                     {
