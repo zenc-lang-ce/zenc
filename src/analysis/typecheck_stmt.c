@@ -263,8 +263,15 @@ void check_function(TypeChecker *tc, ASTNode *node, int depth)
             Token param_token = node->func.param_tokens && node->func.param_tokens[i].start
                                     ? node->func.param_tokens[i]
                                     : node->token;
-            tc_declare_local(tc, node->func.param_names[i], param_type, param_token,
-                             tc->pctx->config->misra_mode, NULL, 0);
+            ZenSymbol *param = tc_declare_local(tc, node->func.param_names[i], param_type,
+                                                param_token, tc->pctx->config->misra_mode, NULL, 0);
+            // A parameter lives in the function's frame, as the locals of its body do: one level
+            // inside the caller's storage, the depth a pointer parameter points to. `&param`
+            // escapes through `*out` or `return` as the address of a local does.
+            if (param)
+            {
+                param->scope_depth = tc->current_depth + 1;
+            }
         }
     }
 
