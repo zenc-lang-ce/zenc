@@ -1,0 +1,6 @@
+warning: Security Alert: Execution of 'pkg-config:' directive ( --define-variable=prefix=/tmp somelib) was BLOCKED: it takes package names only.
+  --> tests/compiler/diagnostics_output/pkg_config_option.zc
+warning: Security Alert: Execution of 'pkg-config:' directive ( somelib -x) was BLOCKED: it takes package names only.
+  --> tests/compiler/diagnostics_output/pkg_config_option.zc
+   Compiling tests/compiler/diagnostics_output/pkg_config_option.zc...
+[exit 0]

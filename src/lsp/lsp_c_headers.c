@@ -55,7 +55,7 @@ static const StringList *pkg_config_dirs(const char *spec)
 
     if (!is_safe_pkg_config_spec(spec))
     {
-        fprintf(stderr, "zls: pkg-config '%s' ignored: invalid characters\n", spec);
+        fprintf(stderr, "zls: pkg-config '%s' ignored: it takes package names only\n", spec);
         return &entry->dirs;
     }
 
