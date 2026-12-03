@@ -1,0 +1,194 @@
+// test_websocket_frames: WebSocket::recv reads every frame to its end, answers pings and closes, and joins fragments
+import "std/net/websocket.zc"
+import "std/thread.zc"
+
+fn accept_ws(port: int) -> WebSocket {
+    let l = TcpListener::bind("127.0.0.1", port).unwrap();
+    let stream = l.accept().unwrap();
+    let req: char[1024];
+    stream.read(&req[0], 1024);
+    return WebSocket::handshake(stream, String::new("dGhlIHNhbXBsZSBub25jZQ==")).unwrap();
+}
+
+fn connect_ws(port: int) -> TcpStream {
+    sleep_ms(100);
+    let c = TcpStream::connect("127.0.0.1", port).unwrap();
+    let req = "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    c.write((u8*)req, strlen(req));
+    let buf: char[1024];
+    c.read(&buf[0], 1024);
+    return c;
+}
+
+fn write_all(c: TcpStream*, data: u8*, len: usize) {
+    let done: usize = 0;
+    while (done < len) {
+        done = done + c.write(data + done, len - done).unwrap();
+    }
+}
+
+// Sends one masked frame, as a client does. `b0` holds FIN and the opcode.
+fn send_frame(c: TcpStream*, b0: u8, payload: char*, len: usize) {
+    let mask: u8[4] = [0x37, 0xfa, 0x21, 0x3d];
+    let frame = alloc_n<u8>(14 + len);
+    let pos: usize = 0;
+    frame[0] = b0;
+    if (len <= 125) {
+        frame[1] = (u8)(0x80 | len);
+        pos = 2;
+    } else if (len <= 65535) {
+        frame[1] = 0x80 | 126;
+        frame[2] = (u8)(len >> 8);
+        frame[3] = (u8)(len & 0xFF);
+        pos = 4;
+    } else {
+        frame[1] = 0x80 | 127;
+        let len64 = (u64)len;
+        for (let i = 0; i < 8; i = i + 1) {
+            frame[2 + i] = (u8)((len64 >> ((7 - i) * 8)) & 0xFF);
+        }
+        pos = 10;
+    }
+    for (let i = 0; i < 4; i = i + 1) {
+        frame[pos + i] = mask[i];
+    }
+    pos = pos + 4;
+    for (let i: usize = 0; i < len; i = i + 1) {
+        frame[pos + i] = (u8)payload[i] ^ mask[i % 4];
+    }
+    write_all(c, frame, pos + len);
+    dealloc<u8>(frame);
+}
+
+// Reads one short unmasked frame sent by the server; returns its first byte.
+fn read_reply(c: TcpStream*, payload: char*, len: usize*) -> u8 {
+    let head: u8[2];
+    c.read_exact((char*)&head[0], 2).unwrap();
+    *len = (usize)(head[1] & 0x7F);
+    c.read_exact(payload, *len).unwrap();
+    payload[*len] = 0;
+    return head[0];
+}
+
+fn recv_is(ws: WebSocket*, text: char*) -> bool {
+    let r = ws.recv();
+    if (r.is_err()) {
+        return false;
+    }
+    let m = r.unwrap();
+    return m.eq_str(text);
+}
+
+fn recv_err_is(ws: WebSocket*, err: char*) -> bool {
+    let r = ws.recv();
+    return r.is_err() && strcmp(r.err, err) == 0;
+}
+
+test "a ping is answered with a pong, and the next message is read" {
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9201);
+        assert(recv_is(&ws, "hi"), "recv after a ping should return the next message");
+    }).unwrap();
+    let c = connect_ws(9201);
+    send_frame(&c, 0x89, "abcd", 4);
+    send_frame(&c, 0x81, "hi", 2);
+    let reply: char[128];
+    let len: usize = 0;
+    assert(read_reply(&c, &reply[0], &len) == 0x8A, "the answer to a ping should be a pong");
+    assert(len == 4 && strcmp(&reply[0], "abcd") == 0, "the pong should carry the payload of the ping");
+    t.join();
+    c.close();
+}
+
+test "a pong and a binary message are read to their end" {
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9202);
+        assert(recv_err_is(&ws, "Not text"), "a binary message should give Not text");
+        assert(recv_is(&ws, "hi"), "recv after a binary message should return the next message");
+    }).unwrap();
+    let c = connect_ws(9202);
+    send_frame(&c, 0x8A, "xyz", 3);
+    send_frame(&c, 0x02, "ab", 2);
+    send_frame(&c, 0x80, "cd", 2);
+    send_frame(&c, 0x81, "hi", 2);
+    t.join();
+    c.close();
+}
+
+test "a fragmented message is joined, with a ping between its fragments" {
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9203);
+        assert(recv_is(&ws, "hello"), "the fragments should be joined");
+        assert(recv_is(&ws, "next"), "recv should then return the next message");
+    }).unwrap();
+    let c = connect_ws(9203);
+    send_frame(&c, 0x01, "he", 2);
+    send_frame(&c, 0x89, "", 0);
+    send_frame(&c, 0x00, "l", 1);
+    send_frame(&c, 0x80, "lo", 2);
+    send_frame(&c, 0x81, "next", 4);
+    let reply: char[128];
+    let len: usize = 0;
+    assert(read_reply(&c, &reply[0], &len) == 0x8A && len == 0, "an empty ping should get an empty pong");
+    t.join();
+    c.close();
+}
+
+test "frames with a 16-bit and a 64-bit length are read" {
+    let n: usize = 70000;
+    let big = alloc_n<char>(n + 1);
+    for (let i: usize = 0; i < n; i = i + 1) {
+        big[i] = 'a' + (char)(i % 26);
+    }
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9204);
+        let r1 = ws.recv();
+        assert(r1.is_ok(), "a 300-byte message should be read");
+        let m1 = r1.unwrap();
+        assert(m1.length() == 300, "the 300-byte message should be whole");
+        let r2 = ws.recv();
+        assert(r2.is_ok(), "a 70000-byte message should be read");
+        let m2 = r2.unwrap();
+        assert(m2.length() == 70000 && m2.vec.get(69999) == 'a' + (char)(69999 % 26), "the 70000-byte message should be whole");
+        assert(recv_is(&ws, "hi"), "recv should then return the next message");
+    }).unwrap();
+    let c = connect_ws(9204);
+    send_frame(&c, 0x81, big, 300);
+    send_frame(&c, 0x81, big, n);
+    send_frame(&c, 0x81, "hi", 2);
+    t.join();
+    c.close();
+    dealloc<char>(big);
+}
+
+test "a frame larger than 16 MiB is skipped" {
+    let n: usize = 16777217;
+    let big = alloc_n<char>(n);
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9205);
+        assert(recv_err_is(&ws, "Frame too large"), "a frame over 16 MiB should be rejected");
+        assert(recv_is(&ws, "hi"), "recv after a skipped frame should return the next message");
+    }).unwrap();
+    let c = connect_ws(9205);
+    send_frame(&c, 0x81, big, n);
+    send_frame(&c, 0x81, "hi", 2);
+    t.join();
+    c.close();
+    dealloc<char>(big);
+}
+
+test "a close is answered with a close that carries its status code" {
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9206);
+        assert(recv_err_is(&ws, "Closed"), "recv of a close should give Closed");
+    }).unwrap();
+    let c = connect_ws(9206);
+    let close: char[5] = [0x03, 0xE8, 'b', 'y', 'e'];
+    send_frame(&c, 0x88, &close[0], 5);
+    let reply: char[128];
+    let len: usize = 0;
+    assert(read_reply(&c, &reply[0], &len) == 0x88, "the answer to a close should be a close");
+    assert(len == 2 && (u8)reply[0] == 0x03 && (u8)reply[1] == 0xE8, "the close should carry the status code 1000");
+    t.join();
+    c.close();
+}
