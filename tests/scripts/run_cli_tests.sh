@@ -789,6 +789,22 @@ else
     echo "$out" | head -5
 fi
 
+# The zenc.json beside the stdlib is read from there too: PREFIX/share/zenc, for ZC_ROOT=PREFIX.
+# The C function it lists is called without "Undefined function".
+printf 'fn main() { zc_root_listed_fn(); }\n' > "$workdir/listed_fn.zc"
+unlisted=$(cd "$workdir" && ZC_ROOT="$prefix" "$workdir/bare/zc" transpile listed_fn.zc -o listed_fn.c 2>&1)
+printf '{ "c_functions": ["zc_root_listed_fn"] }\n' > "$prefix/share/zenc/zenc.json"
+rm -f "$workdir/listed_fn.c"
+out=$(cd "$workdir" && ZC_ROOT="$prefix" "$workdir/bare/zc" transpile listed_fn.zc -o listed_fn.c 2>&1)
+if echo "$unlisted" | grep -q "Undefined function 'zc_root_listed_fn'" &&
+    ! echo "$out" | grep -q "Undefined function" && [ -f "$workdir/listed_fn.c" ]; then
+    check "ZC_ROOT=PREFIX reads PREFIX/share/zenc/zenc.json" 1
+else
+    check "ZC_ROOT=PREFIX reads PREFIX/share/zenc/zenc.json" 0
+    echo "$out" | head -5
+fi
+rm -f "$prefix/share/zenc/zenc.json"
+
 # --- Cache of the C headers ----------------------------------------------------
 
 # A preamble header found through -I first, so the test controls what it declares.

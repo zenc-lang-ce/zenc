@@ -47,6 +47,25 @@ static void z_tool_crash(int sig)
     _exit(139);
 }
 
+// The directory under dir that holds the standard library: dir itself, or dir/share/zenc, where
+// `make install` puts std.zc and std/ (PREFIX/share/zenc). NULL when neither has std.zc.
+static char *find_stdlib_in(const char *dir)
+{
+    char check_path[MAX_PATH_SIZE + 32];
+    snprintf(check_path, sizeof(check_path), "%s/std.zc", dir);
+    if (access(check_path, F_OK) == 0)
+    {
+        return xstrdup(dir);
+    }
+    snprintf(check_path, sizeof(check_path), "%s/share/zenc/std.zc", dir);
+    if (access(check_path, F_OK) == 0)
+    {
+        snprintf(check_path, sizeof(check_path), "%s/share/zenc", dir);
+        return xstrdup(check_path);
+    }
+    return NULL;
+}
+
 // Shared initialization: signal handlers, terminal/config defaults, diagnostics
 // and std/ root-path discovery. Mirrors what `zc`'s main() used to do inline so
 // every binary (compiler and tools) boots the same way.
@@ -95,21 +114,11 @@ void z_compiler_setup(ZenCompiler *compiler)
 
         while (current_root[0])
         {
-            char check_path[MAX_PATH_SIZE + 32];
-            snprintf(check_path, sizeof(check_path), "%s/std.zc", current_root);
-            if (access(check_path, F_OK) == 0)
-            {
-                // Found it!
-                zfree(cfg->root_path);
-                cfg->root_path = xstrdup(current_root);
-                break;
-            }
-            snprintf(check_path, sizeof(check_path), "%s/share/zenc/std.zc", current_root);
-            if (access(check_path, F_OK) == 0)
+            char *found = find_stdlib_in(current_root);
+            if (found)
             {
                 zfree(cfg->root_path);
-                snprintf(check_path, sizeof(check_path), "%s/share/zenc", current_root);
-                cfg->root_path = xstrdup(check_path);
+                cfg->root_path = found;
                 break;
             }
 
@@ -135,27 +144,14 @@ void z_compiler_setup(ZenCompiler *compiler)
         }
     }
 
-    // ZC_ROOT names the standard library's location and wins over the discovery above. The
-    // portable build (ape/zc_entry.c) sets it to /zip, where its std is bundled.
+    // ZC_ROOT names the standard library's location, as its directory or an installation prefix,
+    // and wins over the discovery above. The portable build (ape/zc_entry.c) sets it to /zip,
+    // where its std is bundled.
     const char *env_root = getenv("ZC_ROOT");
     if (env_root && env_root[0])
     {
+        char *found = find_stdlib_in(env_root);
         zfree(cfg->root_path);
-        cfg->root_path = xstrdup(env_root);
-
-        // An installation prefix names it too, as the discovery above finds it there: PREFIX
-        // for PREFIX/share/zenc, where `make install` puts std.zc, std/ and tcc/.
-        char check_path[MAX_PATH_SIZE + 32];
-        snprintf(check_path, sizeof(check_path), "%s/std.zc", env_root);
-        if (access(check_path, F_OK) != 0)
-        {
-            snprintf(check_path, sizeof(check_path), "%s/share/zenc/std.zc", env_root);
-            if (access(check_path, F_OK) == 0)
-            {
-                zfree(cfg->root_path);
-                snprintf(check_path, sizeof(check_path), "%s/share/zenc", env_root);
-                cfg->root_path = xstrdup(check_path);
-            }
-        }
+        cfg->root_path = found ? found : xstrdup(env_root);
     }
 }
