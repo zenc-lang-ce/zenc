@@ -1,0 +1,37 @@
+// As test_cfg_import.zc, with the flag not defined: the native file is the one read.
+
+import "std/io.zc"
+
+@cfg(CFG_IMPORT_WEB)
+import "_cfg_import_web.zc"
+
+@cfg(not(CFG_IMPORT_WEB))
+import "_cfg_import_native.zc"
+
+// Never defined: the files are not read, in any form of the statement, and need not exist.
+@cfg(CFG_IMPORT_NEVER)
+import "_cfg_import_never.zc"
+@cfg(CFG_IMPORT_NEVER)
+import "_cfg_import_no_such_file.zc" as missing
+@cfg(all(CFG_IMPORT_NEVER, CFG_IMPORT_WEB))
+import { nothing, nothing_else as other } from "_cfg_import_no_such_file.zc"
+@cfg(any(CFG_IMPORT_NEVER))
+import "_cfg_import_no_such_file.zc" as *
+
+// The system zc runs on is defined without a flag.
+@cfg(any(linux, windows, macos))
+import "_cfg_import_host.zc"
+
+import "_cfg_import_user.zc"
+
+fn main() {
+    assert(cfg_platform_id() == 204, "the native file's function, raw block and include");
+    assert(cfg_platform_calls == 12, "the native file's global");
+    assert(CFG_PLATFORM_NAME[0] == 'n', "the native file's def");
+    assert(cfg_pick(1, 2) == 2, "the native file's generic");
+    let data = CfgPlatformData { fd: 6, flags: 2 };
+    assert(data.value() == 8, "the native file's struct");
+    assert(cfg_host_value() == 9, "the file imported under the system's name");
+    assert(cfg_user_value() == 42, "the shared file");
+    println("cfg import default test passed");
+}

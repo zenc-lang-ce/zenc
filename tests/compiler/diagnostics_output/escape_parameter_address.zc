@@ -1,0 +1,30 @@
+// ARGS: check
+// A parameter lives in the function's frame, as a local does: its address must not outlive the
+// call. `zc check` accepted it through a pointer the caller gave, a field, an element and a
+// `return`, and the caller kept a pointer into a frame that was gone.
+struct Holder {
+    p: int*;
+}
+
+fn through_pointer(out: int**, param: int) {
+    *out = &param;
+}
+
+fn through_field(h: Holder*, param: int) {
+    h.p = &param;
+}
+
+fn through_element(slots: int**, param: int) {
+    slots[0] = &param;
+}
+
+fn returned(param: int) -> int* {
+    return &param;
+}
+
+// What a pointer parameter points to is the caller's: it may go back to the caller.
+fn passed_on(out: int**, param: int*) {
+    *out = param;
+}
+
+fn main() {}
