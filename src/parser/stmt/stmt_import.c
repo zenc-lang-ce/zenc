@@ -170,6 +170,14 @@ ASTNode *parse_include(ParserContext *ctx, Lexer *l, int is_skipped)
     if (!is_system && path)
     {
         scan_c_header_contents(ctx, path, 0);
+        // The generated C is one file somewhere else, where C would not look for the header
+        // beside the file that writes it: the C includes the header found as zc read it (next
+        // to that file first), by its path, as `import "x.h"` does.
+        char *resolved = z_resolve_path(path, ctx->current_filename, ctx->config);
+        if (resolved)
+        {
+            n->include.path = resolved;
+        }
     }
 
     return n;
@@ -555,7 +563,7 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export, int is_ski
     }
 
     // The module's `//> link:`, `include:`... go to the build, as those of the file it compiles.
-    scan_build_directives(ctx, src);
+    scan_file_build_directives(ctx, src, fn);
 
     Lexer i;
     // The imported file's own path: tokens carry it into diagnostics and #line.

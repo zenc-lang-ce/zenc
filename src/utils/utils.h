@@ -42,7 +42,14 @@ void str_join(char *out, size_t size, const char *const *parts, const char *sep)
  *  next call: using what snprintf returns instead overflows once the text is cut.
  *  Returns 0 if the text did not fit. */
 ZEN_FORMAT_PRINTF(4, 5) int str_appendf(char *buf, size_t size, size_t *used, const char *fmt, ...);
+/// `word`, a path a file writes (in a `//>` directive, in `@link`), as it is used: from
+/// `base_dir` (the directory of that file, or NULL) when it is relative and names something
+/// there, as C's paths are; else as written, from where zc runs. `out` holds the joined path.
+const char *path_from_file_dir(const char *base_dir, const char *word, char *out, size_t out_size);
 void scan_build_directives(struct ParserContext *ctx, const char *src);
+/// The //> directives of `src`, the text of the file at `path`: a relative `include:` or `lib:`
+/// directory is taken from that file's directory when it is there. `path` may be NULL.
+void scan_file_build_directives(struct ParserContext *ctx, const char *src, const char *path);
 int resolve_build_directive(const char *raw, char *out, size_t out_size);
 int is_safe_pkg_config_spec(const char *libs);
 int levenshtein(const char *s1, const char *s2);
