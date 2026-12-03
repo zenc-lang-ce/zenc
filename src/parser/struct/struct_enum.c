@@ -83,11 +83,6 @@ ASTNode *parse_enum(ParserContext *ctx, Lexer *l, const char *link_name, int is_
             lexer_next(l);
             break;
         }
-        if (t.kind == TOK_COMMA)
-        {
-            lexer_next(l);
-            continue;
-        }
         if (t.kind == TOK_EOF)
         {
             zpanic_at(t, "Unexpected end of file in enum body");
@@ -213,10 +208,25 @@ ASTNode *parse_enum(ParserContext *ctx, Lexer *l, const char *link_name, int is_
                 tl->next = va;
             }
             tl = va;
+
+            // After a variant comes ',' or the closing '}', as after a field of a literal.
+            skip_comments(l);
+            Token next = lexer_peek(l);
+            if (next.kind == TOK_COMMA)
+            {
+                lexer_next(l);
+            }
+            else if (next.kind != TOK_RBRACE)
+            {
+                zpanic_at(next, "Expected ',' or '}' after the variant '%s' of enum '%s'", vname,
+                          own_name);
+                break;
+            }
         }
         else
         {
-            lexer_next(l);
+            zpanic_at(t, "Expected the name of a variant of enum '%s'", own_name);
+            break;
         }
     }
 

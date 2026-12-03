@@ -270,6 +270,16 @@ quit')
         check "struct definition + field access" 0
     fi
 
+    # Looping over an array brings in std/core.zc, which has thread-local storage (#531).
+    out=$(run_session 'let a = [1, 2, 3]
+for v in a { puts(f"v={v}") }
+quit')
+    if echo "$out" | grep -qx "v=3"; then
+        check "for over an array" 1
+    else
+        check "for over an array" 0
+    fi
+
     out=$(run_session ':plot [1, 5, 3]
 quit')
     if echo "$out" | grep -qF "5 | ########################################"; then
