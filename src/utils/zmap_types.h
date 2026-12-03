@@ -47,6 +47,7 @@ struct FuncSig;
 struct ASTNode;
 struct SymbolUse;
 struct CFunctionLocals;
+struct MoveEntry;
 
 // A symbol by its identity, not its content: two declarations of one name are two keys.
 static inline uint32_t zmap_hash_symbol(const struct ZenSymbol *k, uint32_t seed)
@@ -83,7 +84,8 @@ static inline int zmap_cmp_node(const struct ASTNode *a, const struct ASTNode *b
     X(const char *, const char *, CNameByDecl)                                                     \
     X(const struct ZenSymbol *, struct SymbolUse *, UseBySymbol)                                   \
     X(const struct ASTNode *, struct CFunctionLocals *, LocalsByFunction)                          \
-    X(const struct ASTNode *, struct ASTNode *, NodeSet)
+    X(const struct ASTNode *, struct ASTNode *, NodeSet)                                           \
+    X(const char *, struct MoveEntry *, MoveEntryByName)
 
 #include "zmap.h"
 

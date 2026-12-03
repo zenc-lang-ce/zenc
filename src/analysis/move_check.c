@@ -11,9 +11,55 @@
 #include "zprep.h"
 #include "analysis/drop_traits.h"
 
+// A list this short is as quick to walk as to index.
+#define MOVE_INDEX_MIN 32
+
+static void move_index_build(MoveState *state)
+{
+    state->index = zmap_init(MoveEntryByName, zmap_hash_cstr, zmap_cmp_cstr);
+    for (MoveEntry *e = state->entries; e; e = e->next)
+    {
+        zmap_put(&state->index, e->symbol_name, e);
+    }
+}
+
+// The entry of `path` in this state alone, or NULL.
+static MoveEntry *move_state_find(MoveState *state, const char *path)
+{
+    if (state->index.hash_func)
+    {
+        MoveEntry **found = zmap_get(&state->index, path);
+        return found ? *found : NULL;
+    }
+    for (MoveEntry *e = state->entries; e; e = e->next)
+    {
+        if (strcmp(e->symbol_name, path) == 0)
+        {
+            return e;
+        }
+    }
+    return NULL;
+}
+
+// Puts a new entry, of a name not in the state, at the head of its list.
+static void move_state_add(MoveState *state, MoveEntry *entry)
+{
+    entry->next = state->entries;
+    state->entries = entry;
+    state->count++;
+    if (state->index.hash_func)
+    {
+        zmap_put(&state->index, entry->symbol_name, entry);
+    }
+    else if (state->count >= MOVE_INDEX_MIN)
+    {
+        move_index_build(state);
+    }
+}
+
 MoveState *move_state_create(MoveState *parent)
 {
-    MoveState *s = xmalloc(sizeof(MoveState));
+    MoveState *s = xcalloc(1, sizeof(MoveState));
     s->entries = NULL;
     s->parent = parent;
     return s;
@@ -38,7 +84,12 @@ MoveState *move_state_clone(MoveState *src)
         new_entry->next = NULL;
         *tail = new_entry;
         tail = &new_entry->next;
+        new_state->count++;
         curr = curr->next;
+    }
+    if (new_state->count >= MOVE_INDEX_MIN)
+    {
+        move_index_build(new_state);
     }
     return new_state;
 }
@@ -105,24 +156,19 @@ static void mark_moved_in_state(MoveState *state, const char *path, Token t)
         return;
     }
 
-    MoveEntry *e = state->entries;
-    while (e)
+    MoveEntry *e = move_state_find(state, path);
+    if (e)
     {
-        if (strcmp(e->symbol_name, path) == 0)
-        {
-            e->status = MOVE_STATE_MOVED;
-            e->moved_at = t;
-            return;
-        }
-        e = e->next;
+        e->status = MOVE_STATE_MOVED;
+        e->moved_at = t;
+        return;
     }
 
     MoveEntry *new_entry = xmalloc(sizeof(MoveEntry));
     new_entry->symbol_name = xstrdup(path);
     new_entry->status = MOVE_STATE_MOVED;
     new_entry->moved_at = t;
-    new_entry->next = state->entries;
-    state->entries = new_entry;
+    move_state_add(state, new_entry);
 }
 
 // The entry of `path` in `state` or in the states it is nested in; NULL when there is none.
@@ -130,12 +176,10 @@ static MoveEntry *find_move_entry(MoveState *state, const char *path)
 {
     for (MoveState *s = path ? state : NULL; s; s = s->parent)
     {
-        for (MoveEntry *e = s->entries; e; e = e->next)
+        MoveEntry *e = move_state_find(s, path);
+        if (e)
         {
-            if (strcmp(e->symbol_name, path) == 0)
-            {
-                return e;
-            }
+            return e;
         }
     }
     return NULL;
@@ -429,24 +473,19 @@ static void mark_valid_in_state(MoveState *state, const char *path, Token t)
         return;
     }
 
-    MoveEntry *e = state->entries;
-    while (e)
+    MoveEntry *e = move_state_find(state, path);
+    if (e)
     {
-        if (strcmp(e->symbol_name, path) == 0)
-        {
-            e->status = MOVE_STATE_VALID;
-            e->moved_at = t;
-            return;
-        }
-        e = e->next;
+        e->status = MOVE_STATE_VALID;
+        e->moved_at = t;
+        return;
     }
 
     MoveEntry *new_entry = xmalloc(sizeof(MoveEntry));
     new_entry->symbol_name = xstrdup(path);
     new_entry->status = MOVE_STATE_VALID;
     new_entry->moved_at = t;
-    new_entry->next = state->entries;
-    state->entries = new_entry;
+    move_state_add(state, new_entry);
 }
 
 void mark_symbol_valid(ParserContext *ctx, ZenSymbol *sym, ASTNode *context_node)
