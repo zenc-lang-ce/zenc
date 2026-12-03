@@ -40,31 +40,16 @@ int validate_types(ParserContext *ctx)
     return 1;
 }
 
+// The C names of the functions and globals defined so far.
 typedef struct
 {
-    const char **names;
-    int count;
-    int cap;
+    zmap_FileSet names;
 } DefinedNames;
 
 // Adds the C name of a function or a global; returns 0 if it was already defined.
 static int defined_names_add(DefinedNames *set, const char *name)
 {
-    for (const char **n = set->names; n < set->names + set->count; n++)
-    {
-        if (strcmp(*n, name) == 0)
-        {
-            return 0;
-        }
-    }
-    if (set->count == set->cap)
-    {
-        set->cap = set->cap ? set->cap * 2 : 64;
-        set->names = xrealloc(set->names, sizeof(const char *) * (size_t)set->cap);
-    }
-    *(set->names + set->count) = name;
-    set->count++;
-    return 1;
+    return name_set_add(&set->names, name, NULL);
 }
 
 // A function with a body, emitted unconditionally under its C name.

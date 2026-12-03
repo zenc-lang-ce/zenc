@@ -145,16 +145,26 @@ void add_to_enum_list(ParserContext *ctx, ASTNode *node)
     }
 }
 
+// Adds `node` to a set of nodes; returns 0 if the set had it already.
+static int node_set_add(zmap_NodeSet *set, ASTNode *node)
+{
+    if (!set->hash_func)
+    {
+        *set = zmap_init(NodeSet, zmap_hash_node, zmap_cmp_node);
+    }
+    if (zmap_get(set, node))
+    {
+        return 0;
+    }
+    zmap_put(set, node, node);
+    return 1;
+}
+
 void add_to_func_list(ParserContext *ctx, ASTNode *node)
 {
-    StructRef *curr = ctx->parsed_funcs_list;
-    while (curr)
+    if (!node_set_add(&ctx->parsed_funcs_set, node))
     {
-        if (curr->node == node)
-        {
-            return;
-        }
-        curr = curr->next;
+        return;
     }
     StructRef *r = xmalloc(sizeof(StructRef));
     r->node = node;
@@ -164,14 +174,9 @@ void add_to_func_list(ParserContext *ctx, ASTNode *node)
 
 void add_to_impl_list(ParserContext *ctx, ASTNode *node)
 {
-    StructRef *curr = ctx->parsed_impls_list;
-    while (curr)
+    if (!node_set_add(&ctx->parsed_impls_set, node))
     {
-        if (curr->node == node)
-        {
-            return;
-        }
-        curr = curr->next;
+        return;
     }
     StructRef *r = xmalloc(sizeof(StructRef));
     r->node = node;
@@ -181,14 +186,9 @@ void add_to_impl_list(ParserContext *ctx, ASTNode *node)
 
 void add_to_global_list(ParserContext *ctx, ASTNode *node)
 {
-    StructRef *curr = ctx->parsed_globals_list;
-    while (curr)
+    if (!node_set_add(&ctx->parsed_globals_set, node))
     {
-        if (curr->node == node)
-        {
-            return;
-        }
-        curr = curr->next;
+        return;
     }
     StructRef *r = xmalloc(sizeof(StructRef));
     r->node = node;

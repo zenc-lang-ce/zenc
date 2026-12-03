@@ -12,8 +12,7 @@
 #include "analysis/drop_traits.h"
 
 // The C names of the types a struct or enum holds by value (its fields, or its
-// variants' payloads), collected once: topo_sort_structs compares every pair of
-// nodes.
+// variants' payloads): topo_sort_structs orders it after each struct or enum of those names.
 typedef struct
 {
     int count;
@@ -60,19 +59,6 @@ static void node_deps_build(ASTNode *node, NodeDeps *deps)
             }
         }
     }
-}
-
-// Whether a node holds by value the struct or enum named target_name.
-static int node_deps_match(const NodeDeps *deps, const char *target_name)
-{
-    for (int k = 0; k < deps->count; k++)
-    {
-        if (strcmp(deps->names[k], target_name) == 0)
-        {
-            return 1;
-        }
-    }
-    return 0;
 }
 
 static int count_sortable_nodes_internal(ASTNode *head, VisitedModules **visited, int depth)
@@ -188,7 +174,77 @@ static ASTNode *tuple_struct(Type *tuple)
     return def;
 }
 
+// A struct or enum by its C name, to find the types of a name by binary search.
+typedef struct
+{
+    const char *name;
+    int index;
+} SortName;
+
+static int sort_name_cmp(const void *a, const void *b)
+{
+    const SortName *x = a;
+    const SortName *y = b;
+    int by_name = strcmp(x->name, y->name);
+    if (by_name != 0)
+    {
+        return by_name;
+    }
+    return (x->index > y->index) - (x->index < y->index);
+}
+
+// The first of the `count` names equal to `name`, or NULL.
+static const SortName *sort_name_find(const SortName *names, int count, const char *name)
+{
+    int lo = 0;
+    int hi = count;
+    while (lo < hi)
+    {
+        int mid = lo + (hi - lo) / 2;
+        if (strcmp(names[mid].name, name) < 0)
+        {
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    return lo < count && strcmp(names[lo].name, name) == 0 ? &names[lo] : NULL;
+}
+
+// A node by the pass it is emitted in, then its place in the list.
+typedef struct
+{
+    int pass;
+    int index;
+} SortSlot;
+
+static int sort_slot_cmp(const void *a, const void *b)
+{
+    const SortSlot *x = a;
+    const SortSlot *y = b;
+    if (x->pass != y->pass)
+    {
+        return (x->pass > y->pass) - (x->pass < y->pass);
+    }
+    return (x->index > y->index) - (x->index < y->index);
+}
+
 // Topologically sort a list of struct/enum nodes.
+//
+// The order is that of a scan repeated until nothing changes: each pass goes through the
+// nodes in their order and emits a trait at once, and a struct or enum once every other
+// struct or enum it holds by value (NodeDeps) has been emitted. What is left (a cycle, or
+// what holds one) goes last, in order.
+//
+// The scan compares every node with every other, on every pass. The same order comes from
+// the pass each node is emitted in: a node goes in the first pass after each type it holds
+// has gone, or in the same pass when that type comes before it in the list. So
+//
+//     pass(i) = max(1, pass(d) + (d > i ? 1 : 0) for each type d that i holds)
+//
+// worked out in dependency order (Kahn's algorithm); then the nodes in (pass, index) order.
 static ASTNode *topo_sort_structs(ASTNode *head)
 {
     if (!head)
@@ -198,123 +254,143 @@ static ASTNode *topo_sort_structs(ASTNode *head)
 
     // Count all nodes (structs + enums + traits).
     int count = count_sortable_nodes(head);
-    if (count == 0)
+    if (count <= 0)
     {
         return head;
     }
 
-    // Build array of all nodes.
-    ASTNode **nodes = malloc((size_t)count * sizeof(ASTNode *));
-    int *emitted = calloc((size_t)count, sizeof(int));
+    ASTNode **nodes = xmalloc((size_t)count * sizeof(ASTNode *));
     int idx = 0;
     collect_sortable_nodes(head, nodes, &idx);
 
-    NodeDeps *deps = xcalloc((size_t)count, sizeof(NodeDeps));
-    for (int k = 0; k < count; k++)
+    // The structs and enums by C name. A trait is no type a field holds.
+    SortName *names = xmalloc((size_t)count * sizeof(SortName));
+    int name_count = 0;
+    for (int j = 0; j < count; j++)
     {
-        node_deps_build(nodes[k], &deps[k]);
-    }
-
-    // Build order array (indices in emission order).
-    int *order = malloc((size_t)count * sizeof(int));
-    int order_idx = 0;
-
-    int changed = 1;
-    int max_iterations = count * count;
-    int iterations = 0;
-
-    while (changed && iterations < max_iterations)
-    {
-        changed = 0;
-        iterations++;
-
-        for (int i = 0; i < count; i++)
+        const char *name = declared_type_c_name(nodes[j]);
+        if (name)
         {
-            if (emitted[i])
-            {
-                continue;
-            }
+            names[name_count].name = name;
+            names[name_count].index = j;
+            name_count++;
+        }
+    }
+    qsort(names, (size_t)name_count, sizeof(SortName), sort_name_cmp);
 
-            // Traits have no dependencies, emit first.
-            if (nodes[i]->kind == NODE_TRAIT)
+    // The edges d -> i (i holds d), each once.
+    int *need_count = xcalloc((size_t)count, sizeof(int));
+    int **needed_by = xcalloc((size_t)count, sizeof(int *));
+    int *needed_by_count = xcalloc((size_t)count, sizeof(int));
+    int *needed_by_cap = xcalloc((size_t)count, sizeof(int));
+    int *seen = xmalloc((size_t)count * sizeof(int)); // the last i that holds d
+    for (int j = 0; j < count; j++)
+    {
+        seen[j] = -1;
+    }
+    for (int i = 0; i < count; i++)
+    {
+        if (nodes[i]->kind == NODE_TRAIT)
+        {
+            continue; // Traits have no dependencies, emitted at once.
+        }
+        NodeDeps deps;
+        node_deps_build(nodes[i], &deps);
+        for (int k = 0; k < deps.count; k++)
+        {
+            const SortName *end = names + name_count;
+            for (const SortName *n = sort_name_find(names, name_count, deps.names[k]);
+                 n && n < end && strcmp(n->name, deps.names[k]) == 0; n++)
             {
-                order[order_idx++] = i;
-                emitted[i] = 1;
-                changed = 1;
-                continue;
-            }
-
-            // For structs/enums, check if all dependencies are emitted.
-            int can_emit = 1;
-            for (int j = 0; j < count; j++)
-            {
-                if (i == j || emitted[j])
+                int d = n->index;
+                if (d == i || seen[d] == i)
                 {
                     continue;
                 }
-
-                // Get the name of the potential dependency.
-                const char *dep_name = NULL;
-                if (nodes[j]->kind == NODE_STRUCT)
+                seen[d] = i;
+                need_count[i]++;
+                if (needed_by_count[d] == needed_by_cap[d])
                 {
-                    dep_name = declared_type_c_name(nodes[j]);
+                    needed_by_cap[d] = needed_by_cap[d] ? needed_by_cap[d] * 2 : 4;
+                    needed_by[d] = xrealloc(needed_by[d], sizeof(int) * (size_t)needed_by_cap[d]);
                 }
-                else if (nodes[j]->kind == NODE_ENUM)
-                {
-                    dep_name = declared_type_c_name(nodes[j]);
-                }
-
-                if (dep_name && node_deps_match(&deps[i], dep_name))
-                {
-                    can_emit = 0;
-                    break;
-                }
-            }
-
-            if (can_emit)
-            {
-                order[order_idx++] = i;
-                emitted[i] = 1;
-                changed = 1;
+                needed_by[d][needed_by_count[d]++] = i;
             }
         }
     }
 
-    // Add any remaining nodes (cycles).
+    // Kahn's algorithm, working out each node's pass as its last dependency is met.
+    int *pass = xmalloc((size_t)count * sizeof(int));
+    int *ready = xmalloc((size_t)count * sizeof(int));
+    int ready_head = 0;
+    int ready_tail = 0;
     for (int i = 0; i < count; i++)
     {
-        if (!emitted[i])
+        pass[i] = 1;
+        if (need_count[i] == 0)
         {
-            order[order_idx++] = i;
+            ready[ready_tail++] = i;
+        }
+    }
+    while (ready_head < ready_tail)
+    {
+        int d = ready[ready_head++];
+        for (int n = 0; n < needed_by_count[d]; n++)
+        {
+            int i = needed_by[d][n];
+            int p = pass[d] + (d > i ? 1 : 0);
+            if (p > pass[i])
+            {
+                pass[i] = p;
+            }
+            if (--need_count[i] == 0)
+            {
+                ready[ready_tail++] = i;
+            }
+        }
+    }
+
+    // The emitted nodes by (pass, index); then the rest (cycles), in order.
+    SortSlot *slots = xmalloc((size_t)count * sizeof(SortSlot));
+    int slot_count = 0;
+    for (int i = 0; i < count; i++)
+    {
+        if (need_count[i] == 0)
+        {
+            slots[slot_count].pass = pass[i];
+            slots[slot_count].index = i;
+            slot_count++;
+        }
+    }
+    qsort(slots, (size_t)slot_count, sizeof(SortSlot), sort_slot_cmp);
+    for (int i = 0; i < count; i++)
+    {
+        if (need_count[i] != 0)
+        {
+            slots[slot_count].pass = 0;
+            slots[slot_count].index = i;
+            slot_count++;
         }
     }
 
     // Now build the linked list in the correct order.
-    ASTNode *result = NULL;
-    ASTNode *result_tail = NULL;
-
-    for (int i = 0; i < order_idx; i++)
+    for (int i = 0; i + 1 < slot_count; i++)
     {
-        ASTNode *node = nodes[order[i]];
-        if (!result)
-        {
-            result = node;
-            result_tail = node;
-        }
-        else
-        {
-            result_tail->next = node;
-            result_tail = node;
-        }
+        nodes[slots[i].index]->next = nodes[slots[i + 1].index];
     }
-    if (result_tail)
-    {
-        result_tail->next = NULL;
-    }
+    nodes[slots[slot_count - 1].index]->next = NULL;
+    ASTNode *result = nodes[slots[0].index];
 
     zfree(nodes);
-    zfree(emitted);
-    zfree(order);
+    zfree(names);
+    zfree(need_count);
+    zfree(needed_by);
+    zfree(needed_by_count);
+    zfree(needed_by_cap);
+    zfree(seen);
+    zfree(pass);
+    zfree(ready);
+    zfree(slots);
     return result;
 }
 
@@ -764,48 +840,41 @@ void codegen_c_program(ParserContext *ctx, ASTNode *node)
             er = er->next;
         }
 
-        ASTNode *k = kids;
-        while (k)
+        // A top-level struct or enum is merged unless one of its kind and C name already is.
+        zmap_FileSet merged_types = {0};
+        for (ASTNode *m = merged; m; m = m->next)
         {
-            if (k->kind == NODE_STRUCT || k->kind == NODE_ENUM)
+            if ((m->kind == NODE_STRUCT || m->kind == NODE_ENUM) && declared_type_c_name(m))
             {
-                int found = 0;
-                ASTNode *chk = merged;
-                while (chk)
-                {
-                    if (chk->kind == k->kind)
-                    {
-                        const char *n1 = (k->kind == NODE_STRUCT) ? declared_type_c_name(k)
-                                                                  : declared_type_c_name(k);
-                        const char *n2 = (chk->kind == NODE_STRUCT) ? declared_type_c_name(chk)
-                                                                    : declared_type_c_name(chk);
-                        if (n1 && n2 && strcmp(n1, n2) == 0)
-                        {
-                            found = 1;
-                            break;
-                        }
-                    }
-                    chk = chk->next;
-                }
-
-                if (!found)
-                {
-                    ASTNode *copy = xmalloc(sizeof(ASTNode));
-                    *copy = *k;
-                    copy->next = NULL;
-                    if (!merged)
-                    {
-                        merged = copy;
-                        merged_tail = copy;
-                    }
-                    else
-                    {
-                        merged_tail->next = copy;
-                        merged_tail = copy;
-                    }
-                }
+                name_set_add(&merged_types, declared_type_c_name(m),
+                             m->kind == NODE_STRUCT ? "struct" : "enum");
             }
-            k = k->next;
+        }
+        for (ASTNode *k = kids; k; k = k->next)
+        {
+            if (k->kind != NODE_STRUCT && k->kind != NODE_ENUM)
+            {
+                continue;
+            }
+            const char *type_name = declared_type_c_name(k);
+            if (type_name &&
+                !name_set_add(&merged_types, type_name, k->kind == NODE_STRUCT ? "struct" : "enum"))
+            {
+                continue;
+            }
+            ASTNode *copy = xmalloc(sizeof(ASTNode));
+            *copy = *k;
+            copy->next = NULL;
+            if (!merged)
+            {
+                merged = copy;
+                merged_tail = copy;
+            }
+            else
+            {
+                merged_tail->next = copy;
+                merged_tail = copy;
+            }
         }
 
         // The structs of the tuples the program uses take part in the ordering: a tuple holding a
@@ -879,45 +948,27 @@ void codegen_c_program(ParserContext *ctx, ASTNode *node)
 
         ASTNode *merged_globals = NULL; // Head
 
-        if (ctx->parsed_globals_list)
+        // A global is merged unless one of its C name and @cfg condition already is: `@cfg(X)
+        // let g` and `@cfg(not(X)) let g` are alternatives.
+        zmap_FileSet merged_global_names = {0};
+        for (StructRef *struct_ref = ctx->parsed_globals_list; struct_ref;
+             struct_ref = struct_ref->next)
         {
-            StructRef *struct_ref = ctx->parsed_globals_list;
-            while (struct_ref)
+            ASTNode *global = struct_ref->node;
+            if (!global)
             {
-                // Check if this global is already in the merged list (by name and @cfg
-                // condition: `@cfg(X) let g` and `@cfg(not(X)) let g` are alternatives)
-                int is_duplicate = 0;
-                if (struct_ref->node && (struct_ref->node->kind == NODE_VAR_DECL ||
-                                         struct_ref->node->kind == NODE_CONST))
-                {
-                    const char *var_name = variable_c_name(struct_ref->node);
-                    const char *var_cfg = struct_ref->node->cfg_condition;
-                    ASTNode *check = merged_globals;
-                    while (check)
-                    {
-                        if ((check->kind == NODE_VAR_DECL || check->kind == NODE_CONST) &&
-                            check->var_decl.name && strcmp(variable_c_name(check), var_name) == 0 &&
-                            ((check->cfg_condition == NULL && var_cfg == NULL) ||
-                             (check->cfg_condition && var_cfg &&
-                              strcmp(check->cfg_condition, var_cfg) == 0)))
-                        {
-                            is_duplicate = 1;
-                            break;
-                        }
-                        check = check->next;
-                    }
-                }
-
-                if (!is_duplicate && struct_ref->node)
-                {
-                    ASTNode *copy = xmalloc(sizeof(ASTNode));
-                    *copy = *struct_ref->node;
-                    copy->next = merged_globals;
-                    merged_globals = copy;
-                }
-
-                struct_ref = struct_ref->next;
+                continue;
             }
+            if ((global->kind == NODE_VAR_DECL || global->kind == NODE_CONST) &&
+                global->var_decl.name && variable_c_name(global) &&
+                !name_set_add(&merged_global_names, variable_c_name(global), global->cfg_condition))
+            {
+                continue;
+            }
+            ASTNode *copy = xmalloc(sizeof(ASTNode));
+            *copy = *global;
+            copy->next = merged_globals;
+            merged_globals = copy;
         }
 
         ASTNode *merged_funcs = NULL;
