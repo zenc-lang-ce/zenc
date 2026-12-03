@@ -336,16 +336,6 @@ void add_instantiated_func(ParserContext *ctx, ASTNode *fn)
     ctx->instantiated_funcs = fn;
 }
 
-// The key of a variant in enum_variants_by_member: the enum's name and the variant's, joined
-// by the unit separator, which no name has.
-static char *enum_variant_key(const char *enum_name, const char *variant_name)
-{
-    size_t size = strlen(enum_name) + strlen(variant_name) + 2;
-    char *key = xmalloc(size);
-    snprintf(key, size, "%s\x1f%s", enum_name, variant_name);
-    return key;
-}
-
 void register_enum_variant(ParserContext *ctx, const char *vname, const char *ename, int tag)
 {
     if (ctx->config->mode_lsp)
@@ -385,8 +375,9 @@ void register_enum_variant(ParserContext *ctx, const char *vname, const char *en
         zmap_put(&ctx->enum_variants_by_enum, r->enum_name, r);
         if (r->variant_name)
         {
-            zmap_put(&ctx->enum_variants_by_member, enum_variant_key(r->enum_name, r->variant_name),
-                     r);
+            // Keyed by the enum's name and the variant's (name_pair_key).
+            zmap_put(&ctx->enum_variants_by_member,
+                     name_pair_key(r->enum_name, r->variant_name, NULL, 0), r);
         }
     }
 }
@@ -444,9 +435,7 @@ EnumVariantReg *find_enum_variant_of(ParserContext *ctx, const char *enum_name,
     }
     // Looked up on the stack when the key fits: codegen asks once per pattern.
     char small[256];
-    size_t size = strlen(enum_name) + strlen(variant_name) + 2;
-    char *key = size <= sizeof(small) ? small : xmalloc(size);
-    snprintf(key, size, "%s\x1f%s", enum_name, variant_name);
+    char *key = name_pair_key(enum_name, variant_name, small, sizeof(small));
     EnumVariantReg **found = zmap_get(&ctx->enum_variants_by_member, key);
     return found ? *found : NULL;
 }

@@ -96,6 +96,30 @@ static inline int zmap_cmp_node(const struct ASTNode *a, const struct ASTNode *b
 #include "zmap.h"
 
 /**
+ * @brief The key of a name and what tells it from another of that name: "name", or the two
+ * joined by the unit separator (0x1f), which no name or condition holds.
+ *
+ * Written in `small` when it fits there (a key that is only looked up); in the arena otherwise,
+ * or when `small` is NULL (a key to keep).
+ */
+static inline char *name_pair_key(const char *name, const char *qualifier, char *small,
+                                  size_t small_size)
+{
+    size_t name_len = strlen(name);
+    size_t qualifier_len = qualifier ? strlen(qualifier) + 1 : 0;
+    size_t size = name_len + qualifier_len + 1;
+    char *key = small && size <= small_size ? small : (char *)xmalloc(size);
+    memcpy(key, name, name_len);
+    if (qualifier)
+    {
+        key[name_len] = '\x1f';
+        memcpy(key + name_len + 1, qualifier, qualifier_len - 1);
+    }
+    key[size - 1] = '\0';
+    return key;
+}
+
+/**
  * @brief Adds `name`, qualified by `qualifier`, to a set of names (a FileSet, zeroed or not).
  *
  * Two entries are one when their names are equal and their qualifiers are both NULL or equal,
@@ -109,29 +133,16 @@ static inline int name_set_add(zmap_FileSet *set, const char *name, const char *
     {
         *set = zmap_init(FileSet, zmap_hash_cstr, zmap_cmp_cstr);
     }
-    // The unit separator, which no name or condition holds, joins the two. The key is looked up
-    // on the stack when it fits, and copied to the arena only to be added.
-    size_t name_len = strlen(name);
-    size_t qualifier_len = qualifier ? strlen(qualifier) + 1 : 0;
+    // The key is looked up on the stack when it fits, and copied to the arena only to be added.
     char small[256];
-    char *key = name_len + qualifier_len < sizeof(small)
-                    ? small
-                    : (char *)xmalloc(name_len + qualifier_len + 1);
-    memcpy(key, name, name_len);
-    if (qualifier)
-    {
-        key[name_len] = '\x1f';
-        memcpy(key + name_len + 1, qualifier, qualifier_len - 1);
-    }
-    key[name_len + qualifier_len] = '\0';
+    char *key = name_pair_key(name, qualifier, small, sizeof(small));
     if (zmap_get(set, key))
     {
         return 0;
     }
     if (key == small)
     {
-        key = (char *)xmalloc(name_len + qualifier_len + 1);
-        memcpy(key, small, name_len + qualifier_len + 1);
+        key = xstrdup(small);
     }
     zmap_put(set, key, key);
     return 1;
