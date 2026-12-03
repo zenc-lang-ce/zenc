@@ -108,7 +108,7 @@ static void scan_c_header_contents(ParserContext *ctx, const char *path, int dep
     }
 }
 
-ASTNode *parse_include(ParserContext *ctx, Lexer *l)
+ASTNode *parse_include(ParserContext *ctx, Lexer *l, int is_skipped)
 {
     lexer_next(l);
     Token t = lexer_next(l);
@@ -146,14 +146,21 @@ ASTNode *parse_include(ParserContext *ctx, Lexer *l)
             buf[used] = 0;
         }
         path = xstrdup(buf);
-
-        ctx->has_external_includes = 1;
-        string_list_add(&ctx->c_system_includes, path);
     }
     else
     {
-        is_system = 0;
         path = token_get_string_content(t);
+    }
+    if (is_skipped)
+    {
+        zfree(path);
+        return NULL;
+    }
+
+    if (is_system)
+    {
+        ctx->has_external_includes = 1;
+        string_list_add(&ctx->c_system_includes, path);
     }
 
     ASTNode *n = ast_create(NODE_INCLUDE);
@@ -179,12 +186,6 @@ static void register_wildcard_import(ParserContext *ctx, char *module_base, cons
 
 ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export, int is_skipped)
 {
-    // The language server has no command line and no target, so no defines: it shows every
-    // declaration whatever its @cfg, and reads every import.
-    if (ctx->config->mode_lsp)
-    {
-        is_skipped = 0;
-    }
     lexer_next(l);
 
     Token next = lexer_peek(l);
