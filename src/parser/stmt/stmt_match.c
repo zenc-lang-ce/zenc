@@ -368,7 +368,6 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
         if (arrow.kind != TOK_FAT_ARROW)
         {
             zpanic_at(lexer_peek(l), "Expected => after match pattern");
-            return NULL;
             if (ctx->is_fault_tolerant)
             {
                 while (lexer_peek(l).kind != TOK_RBRACE && lexer_peek(l).kind != TOK_COMMA &&
@@ -382,6 +381,7 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
                 }
                 continue;
             }
+            return NULL;
         }
 
         enter_scope(ctx);

@@ -277,8 +277,7 @@ static void misra_check_constant_wrap(TypeChecker *tc, ASTNode *node, Type *targ
     {
         return;
     }
-    long long res = op == OP_ADD ? lval + rval : op == OP_SUB ? lval - rval : lval * rval;
-    misra_check_unsigned_wrap(tc->pctx, op, lval, rval, res, target, node->token);
+    misra_check_unsigned_wrap(tc->pctx, op, lval, rval, target, node->token);
 }
 
 // The variable whose own storage an assignment to `place` writes: `v`, or `v` for a field or an

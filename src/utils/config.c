@@ -110,13 +110,13 @@ static int load_config_file(const char *path, CompilerConfig *cfg)
 
 void load_all_configs(CompilerConfig *cfg)
 {
-    // 1. System-wide config
+    // 1. System-wide config, beside the standard library: in the directory z_compiler_setup found
+    // it in, or ZC_ROOT named.
     int loaded_system = 0;
-    char *root = getenv("ZC_ROOT");
-    if (root)
+    if (cfg->root_path)
     {
         char path[MAX_PATH_LEN];
-        snprintf(path, sizeof(path), "%s/zenc.json", root);
+        snprintf(path, sizeof(path), "%s/zenc.json", cfg->root_path);
         if (load_config_file(path, cfg))
         {
             loaded_system = 1;

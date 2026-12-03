@@ -154,8 +154,6 @@ static int check_var_value(ParserContext *ctx, const char *name, Type *type_obj,
                 zpanic_at(init->token, "Type validation failed. Expected '%s', but got '%s'",
                           expected, got);
                 return 0;
-                zfree(expected);
-                zfree(got);
             }
         }
     }
