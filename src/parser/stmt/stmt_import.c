@@ -177,8 +177,14 @@ static void register_wildcard_import(ParserContext *ctx, char *module_base, cons
     record_file_wildcard_import(ctx, module_base, path);
 }
 
-ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
+ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export, int is_skipped)
 {
+    // The language server has no command line and no target, so no defines: it shows every
+    // declaration whatever its @cfg, and reads every import.
+    if (ctx->config->mode_lsp)
+    {
+        is_skipped = 0;
+    }
     lexer_next(l);
 
     Token next = lexer_peek(l);
@@ -229,7 +235,10 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
         }
 
 #if ZC_HAS_PLUGINS
-        register_plugin(ctx, plugin_name, alias);
+        if (!is_skipped)
+        {
+            register_plugin(ctx, plugin_name, alias);
+        }
 #endif
 
         if (lexer_peek(l).kind == TOK_SEMICOLON)
@@ -323,6 +332,21 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
     {
         zpanic_at(t, "Expected string (filename) after 'from' in selective import, got type %d",
                   (int)t.kind);
+        zvec_free_Str(&symbols);
+        zvec_free_Str(&aliases);
+        return NULL;
+    }
+    if (is_skipped)
+    {
+        // Its @cfg does not hold: the file is not looked for (it may not exist on this
+        // platform), and nothing of the statement is registered. What is left is its `as name`.
+        Token as_tok = lexer_peek(l);
+        if (!is_selective && as_tok.kind == TOK_IDENT && as_tok.len == 2 &&
+            strncmp(as_tok.start, "as", 2) == 0)
+        {
+            lexer_next(l);
+            lexer_next(l);
+        }
         zvec_free_Str(&symbols);
         zvec_free_Str(&aliases);
         return NULL;
