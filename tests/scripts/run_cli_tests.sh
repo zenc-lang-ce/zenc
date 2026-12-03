@@ -517,8 +517,9 @@ fi
 # --- Deeply nested imports -----------------------------------------------
 
 # A chain of imports (d0 imports d1, which imports d2...) puts the parser on the
-# stack again for every level. MAX_IMPORT_DEPTH (256) levels must work; one more
-# must be a clear error at the import, not a stack overflow.
+# stack again for every level. MAX_IMPORT_DEPTH (64) levels must work, on a 1 MB stack
+# too (the default on Windows); one more must be a clear error at the import, not a
+# stack overflow.
 make_import_chain() {
     local dir="$1" n="$2" i
     mkdir -p "$dir"
@@ -534,23 +535,23 @@ make_import_chain() {
 }
 
 zc_abs="$(cd "$(dirname "$ZC")" && pwd)/$(basename "$ZC")"
-make_import_chain "$workdir/chain_ok" 256
-out=$(cd "$workdir/chain_ok" && "$zc_abs" run main.zc -o chain_ok 2>&1)
+make_import_chain "$workdir/chain_ok" 64
+out=$(cd "$workdir/chain_ok" && ulimit -s 1024 2>/dev/null; "$zc_abs" run main.zc -o chain_ok 2>&1)
 if echo "$out" | grep -q "deep-ok 2"; then
-    check "imports nested 256 deep compile" 1
+    check "imports nested 64 deep compile on a 1 MB stack" 1
 else
-    check "imports nested 256 deep compile" 0
+    check "imports nested 64 deep compile on a 1 MB stack" 0
     echo "$out" | head -5
 fi
 
-make_import_chain "$workdir/chain_deep" 257
+make_import_chain "$workdir/chain_deep" 65
 out=$(cd "$workdir/chain_deep" && "$zc_abs" transpile main.zc -o chain_deep.c 2>&1)
 rc=$?
-if [ "$rc" -eq 1 ] && echo "$out" | grep -q "Imports are nested more than 256 levels deep" &&
-    echo "$out" | grep -q "d255.zc:1:8"; then
-    check "imports nested 257 deep are an error at the import" 1
+if [ "$rc" -eq 1 ] && echo "$out" | grep -q "Imports are nested more than 64 levels deep" &&
+    echo "$out" | grep -q "d63.zc:1:8"; then
+    check "imports nested 65 deep are an error at the import" 1
 else
-    check "imports nested 257 deep are an error at the import" 0
+    check "imports nested 65 deep are an error at the import" 0
     echo "rc=$rc"
     echo "$out" | head -5
 fi

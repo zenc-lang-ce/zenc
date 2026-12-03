@@ -687,9 +687,11 @@ enum
 {
     MAX_RECURSION_DEPTH = 1024,
     // Deepest chain of imports in progress at once (a imports b, which imports c...). Each
-    // level puts the parser and the type checker on the stack again, about 3 KB at -O0, so
-    // this stays well inside a 1 MB stack, the default on Windows.
-    MAX_IMPORT_DEPTH = 256
+    // level puts the parser and the type checker on the stack again: at -O0, about 3 KB with gcc
+    // and 5 KB with clang. On a 1 MB stack, the default on Windows, a chain overflows it at about
+    // 320 levels with gcc, 200 with clang 18 and 130 with Apple clang 17, so this leaves at
+    // least half of it.
+    MAX_IMPORT_DEPTH = 64
 };
 
 #define RECURSION_GUARD(ctx, l, ret)                                                               \
