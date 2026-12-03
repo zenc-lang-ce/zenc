@@ -34,7 +34,7 @@ test "fn_ptr_cast_to_pointer_to_fn_ptr" {
 }
 
 test "fn_ptr_cast_of_null" {
-    let p: void* = null;
+    let p: void* = NULL;
     let f = (fn*(int) -> int) p;
-    assert(f == null, "a null void* cast to a function pointer should be null");
+    assert(f == NULL, "a null void* cast to a function pointer should be null");
 }
