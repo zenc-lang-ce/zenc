@@ -142,5 +142,20 @@ void z_compiler_setup(ZenCompiler *compiler)
     {
         zfree(cfg->root_path);
         cfg->root_path = xstrdup(env_root);
+
+        // An installation prefix names it too, as the discovery above finds it there: PREFIX
+        // for PREFIX/share/zenc, where `make install` puts std.zc, std/ and tcc/.
+        char check_path[MAX_PATH_SIZE + 32];
+        snprintf(check_path, sizeof(check_path), "%s/std.zc", env_root);
+        if (access(check_path, F_OK) != 0)
+        {
+            snprintf(check_path, sizeof(check_path), "%s/share/zenc/std.zc", env_root);
+            if (access(check_path, F_OK) == 0)
+            {
+                zfree(cfg->root_path);
+                snprintf(check_path, sizeof(check_path), "%s/share/zenc", env_root);
+                cfg->root_path = xstrdup(check_path);
+            }
+        }
     }
 }
