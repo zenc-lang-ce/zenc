@@ -1,0 +1,22 @@
+// stdlib: a count of values whose size does not fit in a usize gets no memory, and an arena that
+// is asked for more than it has left returns NULL. `sizeof(T) * n` and `used + size` wrapped
+// around to small numbers, and the memory given was smaller than asked for.
+import "std/mem.zc"
+import "std/arena.zc"
+
+test "alloc_n and realloc_n of more values than a usize can count" {
+    let huge: usize = ~(usize)0 / 4 + 2;
+    assert(alloc_n<u64>(huge) == NULL, "alloc_n gives NULL");
+    let small = alloc_n<u64>(4);
+    assert(small != NULL, "a small count works");
+    assert(realloc_n<u64>(small, 4, huge) == NULL, "realloc_n gives NULL");
+    dealloc<u64>(small);
+}
+
+test "an arena does not wrap around past its capacity" {
+    let a = Arena::new(64);
+    assert(a.alloc_bytes(8) != NULL, "a first block");
+    assert(a.alloc_bytes(~(usize)0 - 4) == NULL, "more than what is left");
+    assert(a.alloc_n<u64>(~(usize)0 / 4 + 2) == NULL, "a count that does not fit");
+    assert(a.alloc_bytes(8) != NULL, "the arena still works");
+}

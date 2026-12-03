@@ -15,6 +15,12 @@ include <stdarg.h>
     exit(1);
 }
 
+// Whether `n` values of `size` bytes each fit in a usize: when they do not, `size * n` wraps
+// around to a small number, and an allocation of that many bytes is too small for them.
+@unused fn _z_count_fits(n: usize, size: usize) -> bool {
+    return size == 0 || n <= ~(usize)0 / size;
+}
+
 // Rune to string (UTF-8); used by string interpolation of rune values.
 @unused fn _z_str_rune(r: rune) -> char* {
     @thread_local static let buffer: char[5];
