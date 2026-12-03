@@ -619,8 +619,9 @@ int resolve_build_directive(const char *raw, char *out, size_t out_size)
 
 int is_safe_pkg_config_spec(const char *libs)
 {
-    // Only a strict whitelist of characters is allowed: alphanumeric, spaces, and safe
-    // non-alphanumeric. This rejects characters like ;, &, |, $, `, (, ), <, >, etc.
+    // Only package names are allowed: words of alphanumeric characters and '-', '_', '.', '+',
+    // separated by spaces. A word that starts with '-' would be an option of pkg-config
+    // (`--define-variable=...`), not a package.
     if (!libs || !*libs)
     {
         return 0;
@@ -629,6 +630,10 @@ int is_safe_pkg_config_spec(const char *libs)
     {
         if (!isalnum((unsigned char)libs[i]) && libs[i] != '-' && libs[i] != '_' &&
             libs[i] != ' ' && libs[i] != '.' && libs[i] != '+')
+        {
+            return 0;
+        }
+        if (libs[i] == '-' && (i == 0 || libs[i - 1] == ' '))
         {
             return 0;
         }
@@ -830,11 +835,10 @@ void scan_build_directives(ParserContext *ctx, const char *src)
             {
                 char *libs = directive + 11;
 
-                // Security check for malicious pkg-config commands containing shell injections.
                 if (!is_safe_pkg_config_spec(libs))
                 {
-                    zwarn("Security Alert: Execution of 'pkg-config:' directive with invalid chars "
-                          "(%s) was BLOCKED.",
+                    zwarn("Security Alert: Execution of 'pkg-config:' directive (%s) was BLOCKED: "
+                          "it takes package names only.",
                           libs);
                 }
                 else
