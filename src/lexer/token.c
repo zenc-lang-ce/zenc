@@ -193,6 +193,7 @@ static Token lexer_scan(Lexer *l)
         const char *comment_start = s;
         // skip two start chars
         l->pos += 2;
+        l->col += 2;
         s += 2;
 
         while (s[0])
@@ -214,6 +215,7 @@ static Token lexer_scan(Lexer *l)
             {
                 // go over */
                 l->pos += 2;
+                l->col += 2;
                 s += 2;
                 break;
             }
