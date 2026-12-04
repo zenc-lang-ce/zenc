@@ -90,7 +90,7 @@ void lsp_project_init(const char *root_path)
     g_project->ctx = xmalloc(sizeof(ParserContext));
     parser_context_init(g_project->ctx, g_server_compiler, NULL);
     g_project->ctx->is_fault_tolerant = 1;
-    g_project->ctx->cg.hoist_out = tmpfile(); // Support hoisting in LSP
+    g_project->ctx->cg.hoist_out = z_tmpfile(); // Support hoisting in LSP
     if (!g_project->ctx->cg.hoist_out)
     {
         fprintf(stderr, "zls: Warning: Failed to create hoist_out temporary file. Hoisting will be "
@@ -573,6 +573,82 @@ ASTNode *lsp_project_top_level(const ProjectFile *pf)
 ProjectFile *lsp_project_get_file(const char *uri)
 {
     return uri ? lsp_project_get_file_by_path(lsp_uri_to_path(uri)) : NULL;
+}
+
+const char *lsp_project_document_text(const char *uri)
+{
+    if (!g_project || !uri)
+    {
+        return NULL;
+    }
+    ProjectFile *pf = lsp_project_get_file(uri);
+    if (pf && pf->source)
+    {
+        return pf->source;
+    }
+    // A file the project does not hold: a C header a definition is in.
+    return load_file(lsp_uri_to_path(uri), NULL, g_project->ctx->config);
+}
+
+const char *lsp_text_line(const char *text, int line)
+{
+    for (int i = 0; text && i < line; i++)
+    {
+        text = strchr(text, '\n');
+        text = text ? text + 1 : NULL;
+    }
+    return text;
+}
+
+// The bytes of the character of UTF-8 that starts at `at`: 1 for a byte that starts none.
+static int utf8_char_bytes(const char *at)
+{
+    unsigned char lead = (unsigned char)at[0];
+    int bytes = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+    for (int i = 1; i < bytes; i++)
+    {
+        if (((unsigned char)at[i] & 0xC0) != 0x80)
+        {
+            return 1;
+        }
+    }
+    return bytes;
+}
+
+int lsp_byte_col(const char *start, int character)
+{
+    if (!start || character <= 0)
+    {
+        return character;
+    }
+    const char *at = start;
+    int units = 0;
+    while (units < character && *at && *at != '\n' && *at != '\r')
+    {
+        int bytes = utf8_char_bytes(at);
+        units += bytes == 4 ? 2 : 1;
+        at += bytes;
+    }
+    // Past the end of the line, a unit is a byte.
+    return (int)(at - start) + (character > units ? character - units : 0);
+}
+
+int lsp_client_col(const char *start, int byte_col)
+{
+    if (!start || byte_col <= 0)
+    {
+        return byte_col;
+    }
+    const char *at = start;
+    int units = 0;
+    while (at - start < byte_col && *at && *at != '\n' && *at != '\r')
+    {
+        int bytes = utf8_char_bytes(at);
+        units += bytes == 4 ? 2 : 1;
+        at += bytes;
+    }
+    int counted = (int)(at - start);
+    return units + (byte_col > counted ? byte_col - counted : 0);
 }
 
 ProjectFile *lsp_project_get_file_by_path(const char *path)
