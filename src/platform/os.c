@@ -141,6 +141,51 @@ const char *z_get_temp_dir(void)
 #endif
 }
 
+int z_make_private_temp_dir(const char *prefix, char *out, size_t size)
+{
+#if ZC_OS_WINDOWS
+    // %TEMP% belongs to the user. CreateDirectoryA fails when the name exists, so a directory
+    // made by someone else is never taken as ours.
+    for (unsigned attempt = 0; attempt < 100; attempt++)
+    {
+        LARGE_INTEGER counter;
+        QueryPerformanceCounter(&counter);
+        unsigned long long mix = (unsigned long long)counter.QuadPart ^
+                                 ((unsigned long long)GetCurrentProcessId() << 32) ^ attempt;
+        int length = snprintf(out, size, "%s/%s%llx", z_get_temp_dir(), prefix, mix);
+        if (length < 0 || (size_t)length >= size)
+        {
+            return -1;
+        }
+        if (CreateDirectoryA(out, NULL))
+        {
+            return 0;
+        }
+        if (GetLastError() != ERROR_ALREADY_EXISTS)
+        {
+            return -1;
+        }
+    }
+    return -1;
+#else
+    int length = snprintf(out, size, "%s/%sXXXXXX", z_get_temp_dir(), prefix);
+    if (length < 0 || (size_t)length >= size)
+    {
+        return -1;
+    }
+    return mkdtemp(out) ? 0 : -1;
+#endif
+}
+
+int z_remove_directory(const char *path)
+{
+#if ZC_OS_WINDOWS
+    return RemoveDirectoryA(path) ? 0 : -1;
+#else
+    return rmdir(path);
+#endif
+}
+
 int z_get_pid(void)
 {
 #if ZC_OS_WINDOWS
