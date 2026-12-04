@@ -8,6 +8,13 @@ test "Random New" {
     assert(val >= 0, "Random::next_int returns non-negative");
 }
 
+test "two generators made at the same moment give different sequences" {
+    // Seeded from the time, both took the same millisecond and gave the same values.
+    let a = Random::new();
+    let b = Random::new();
+    assert(a.next_raw() != b.next_raw(), "each Random::new() gets its own seed");
+}
+
 test "Random FromSeed" {
     let r = Random::from_seed(42);
     let val = r.next_int();

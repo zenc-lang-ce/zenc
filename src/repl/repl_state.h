@@ -58,6 +58,9 @@ typedef struct
      * zc-repl is standalone and does not implement `build`/`run` itself. */
     char *compiler_path;
 
+    /* Private directory for the files the commands write (made on first use, removed at exit). */
+    char temp_dir[MAX_PATH_SIZE];
+
     /* Session symbols for tab completion */
     char **symbols;
     int symbol_count;
@@ -118,5 +121,12 @@ void repl_history_drop_last(ReplState *state);
  * releases it. */
 char *repl_keep_string(const char *text);
 void *repl_keep_realloc(void *ptr, size_t size);
+
+/**
+ * @brief The path of `name` inside the session's private temporary directory, which is made
+ *        the first time.
+ * @return 0 on success, -1 when the directory cannot be made or the path is too long.
+ */
+int repl_temp_path(ReplState *state, const char *name, char *out, size_t size);
 
 #endif /* REPL_STATE_H */

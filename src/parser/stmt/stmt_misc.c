@@ -13,6 +13,7 @@
 #include "zen/zen_facts.h"
 #include "zprep_plugin.h"
 #include "analysis/move_check.h"
+#include "platform/os.h"
 
 char *normalize_raw_content(const char *content)
 {
@@ -201,7 +202,7 @@ ASTNode *parse_macro_call(ParserContext *ctx, Lexer *l, char *macro_name)
         return NULL;
     }
 
-    FILE *capture = tmpfile();
+    FILE *capture = z_tmpfile();
     if (!capture)
     {
         zpanic_at(start_tok, "Failed to create capture buffer for plugin expansion");

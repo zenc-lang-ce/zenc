@@ -157,6 +157,20 @@ ZEN_CONST
 const char *z_get_temp_dir(void);
 
 /**
+ * @brief Create a new directory, readable only by the user, under the temporary directory, with
+ *        a name that starts with `prefix` and cannot be guessed (mkdtemp on POSIX).
+ * @param out Receives the path of the directory.
+ * @return 0 on success, -1 otherwise.
+ */
+int z_make_private_temp_dir(const char *prefix, char *out, size_t size);
+
+/**
+ * @brief Remove an empty directory.
+ * @return 0 on success, -1 otherwise.
+ */
+int z_remove_directory(const char *path);
+
+/**
  * @brief Get current process ID.
  */
 int z_get_pid(void);

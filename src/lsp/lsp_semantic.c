@@ -314,6 +314,8 @@ cJSON *lsp_semantic_tokens_full(const char *uri)
 
     int prev_line = 0;
     int prev_col = 0;
+    const char *line_text = pf->source;
+    int text_line = 0;
 
     for (int i = 0; i < b.count; i++)
     {
@@ -324,17 +326,23 @@ cJSON *lsp_semantic_tokens_full(const char *uri)
             continue;
         }
 
+        // The protocol counts a token's column and length in UTF-16 code units (lsp_client_col).
+        // The tokens are in the order of their lines.
+        line_text = lsp_text_line(line_text, t.line - text_line);
+        text_line = t.line;
+        int col = lsp_client_col(line_text, t.col);
+        int length = lsp_client_col(line_text, t.col + t.length) - col;
         int delta_line = t.line - prev_line;
-        int delta_col = (delta_line == 0) ? (t.col - prev_col) : t.col;
+        int delta_col = (delta_line == 0) ? (col - prev_col) : col;
 
         cJSON_AddItemToArray(data, cJSON_CreateNumber(delta_line));
         cJSON_AddItemToArray(data, cJSON_CreateNumber(delta_col));
-        cJSON_AddItemToArray(data, cJSON_CreateNumber(t.length));
+        cJSON_AddItemToArray(data, cJSON_CreateNumber(length));
         cJSON_AddItemToArray(data, cJSON_CreateNumber(t.token_type));
         cJSON_AddItemToArray(data, cJSON_CreateNumber(t.token_modifiers));
 
         prev_line = t.line;
-        prev_col = t.col;
+        prev_col = col;
     }
 
     builder_free(&b);
