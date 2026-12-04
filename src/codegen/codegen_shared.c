@@ -26,7 +26,8 @@ char *replace_string_type(const char *args)
             strncat(res, p, (size_t)(prefix_len));
             p = match;
 
-            int before_ok = (match == args || (!isalnum((unsigned char)*(match - 1)) && *(match - 1) != '_'));
+            int before_ok =
+                (match == args || (!isalnum((unsigned char)*(match - 1)) && *(match - 1) != '_'));
             int after_ok = (!isalnum((unsigned char)match[6]) && match[6] != '_');
 
             if (before_ok && after_ok)

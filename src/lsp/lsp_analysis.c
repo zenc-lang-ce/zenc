@@ -3015,7 +3015,8 @@ cJSON *lsp_signature_help(const char *uri, int line, int col)
                 break;
             }
             const char *ident_start = ident_end;
-            while (ident_start >= pf->source && (isalnum((unsigned char)*ident_start) || *ident_start == '_'))
+            while (ident_start >= pf->source &&
+                   (isalnum((unsigned char)*ident_start) || *ident_start == '_'))
             {
                 ident_start--;
             }
