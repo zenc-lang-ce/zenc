@@ -6,6 +6,7 @@
 
 #include "repl_jit.h"
 #include "repl_state.h"
+#include "../platform/os.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -82,15 +83,21 @@ int repl_jit_execute(const char *c_code, CompilerConfig *cfg)
     fprintf(f, "%s", c_code);
     fclose(f);
 
-    char cmd[1024];
 #ifdef _WIN32
     /* The generated C uses the Zen runtime preamble plus C runtime functions. */
-    snprintf(cmd, sizeof(cmd), "gcc %s -o %s -lm && .\\%s", tmp_c, tmp_exe, tmp_exe);
+    char *compile_argv[] = {"gcc", (char *)tmp_c, "-o", (char *)tmp_exe, "-lm", NULL};
+    char *run_argv[] = {".\\.repl_fallback.exe", NULL};
 #else
-    snprintf(cmd, sizeof(cmd), "cc %s -o %s -lm && ./%s", tmp_c, tmp_exe, tmp_exe);
+    char *compile_argv[] = {"cc", (char *)tmp_c, "-o", (char *)tmp_exe, "-lm", NULL};
+    char *run_argv[] = {"./.repl_fallback.exe", NULL};
 #endif
 
-    int res = system(cmd);
+    /* Without a shell, as `cc ... && ./program` was. */
+    int res = z_run_command(compile_argv);
+    if (res == 0)
+    {
+        res = z_run_command(run_argv);
+    }
 
     /* Cleanup */
     remove(tmp_c);

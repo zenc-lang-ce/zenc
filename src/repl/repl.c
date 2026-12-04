@@ -65,9 +65,27 @@ void repl_state_init(ReplState *state, const char *self_path, ZenCompiler *compi
     }
 }
 
+int repl_temp_path(ReplState *state, const char *name, char *out, size_t size)
+{
+    if (!state->temp_dir[0] &&
+        z_make_private_temp_dir("zc-repl-", state->temp_dir, sizeof(state->temp_dir)) != 0)
+    {
+        state->temp_dir[0] = 0;
+        return -1;
+    }
+    int length = snprintf(out, size, "%s/%s", state->temp_dir, name);
+    return length < 0 || (size_t)length >= size ? -1 : 0;
+}
+
 void repl_state_free(ReplState *state)
 {
     zfree(state->compiler_path);
+
+    // Each command removes its files, so the directory is empty by now.
+    if (state->temp_dir[0])
+    {
+        z_remove_directory(state->temp_dir);
+    }
 
     for (int i = 0; i < state->history_len; i++)
     {
