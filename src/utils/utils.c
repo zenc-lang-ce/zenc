@@ -427,10 +427,10 @@ char *load_file(const char *fn, const char *relative_to, CompilerConfig *cfg)
 // ** Global Memory Arena **
 zarena g_arena = {0};
 
-// Appends `prefix` and `val` (either may be NULL) as one flag, after a space, cut to what
+// Appends `prefix` and `val` (either may be NULL) after a space, as they are, cut to what
 // fits (with a warning) and never past `max_size`. (Once the buffer was exactly full, the
 // space it didn't add was still counted, and the rest was appended unbounded.)
-void append_flag(char *dest, size_t max_size, const char *prefix, const char *val)
+static void append_text(char *dest, size_t max_size, const char *prefix, const char *val)
 {
     size_t current_len = strlen(dest);
     if (current_len + 1 >= max_size)
@@ -466,6 +466,54 @@ void append_flag(char *dest, size_t max_size, const char *prefix, const char *va
         zwarn("Build flags exceed %zu bytes; '%s%s' cut short", max_size - 1, prefix ? prefix : "",
               val ? val : "");
     }
+}
+
+// Appends `prefix` and `val` (either may be NULL) as one flag. arg_list_add_from_string splits
+// the flags at spaces later, so a flag with a space or a quote in it is written in quotes,
+// with `\"` for each quote: `-I"my dir"` reaches the C compiler as `-Imy dir`.
+void append_flag(char *dest, size_t max_size, const char *prefix, const char *val)
+{
+    const char *parts[2] = {prefix ? prefix : "", val ? val : ""};
+    size_t length = strlen(parts[0]) + strlen(parts[1]);
+    char *flag = xmalloc(length * 2 + 3);
+    char *end = flag;
+    int quoted = strpbrk(parts[0], " \t\n\v\f\r\"") || strpbrk(parts[1], " \t\n\v\f\r\"");
+    if (quoted)
+    {
+        *end++ = '"';
+    }
+    for (int k = 0; k < 2; k++)
+    {
+        for (const char *c = parts[k]; *c; c++)
+        {
+            if (*c == '"')
+            {
+                *end++ = '\\';
+            }
+            *end++ = *c;
+        }
+    }
+    if (quoted)
+    {
+        // Before the backslashes it ends with, if any: `\"` would be read as a quote.
+        char *close = end;
+        while (close > flag + 1 && close[-1] == '\\')
+        {
+            close--;
+        }
+        memmove(close + 1, close, (size_t)(end - close));
+        *close = '"';
+        end++;
+    }
+    *end = '\0';
+    append_text(dest, max_size, flag, NULL);
+}
+
+// Appends `flags`, which may hold several flags separated by spaces, as they are written:
+// the value of `//> cflags:` or `//> link:`, or what pkg-config prints.
+void append_flag_list(char *dest, size_t max_size, const char *flags)
+{
+    append_text(dest, max_size, flags, NULL);
 }
 
 void str_join(char *out, size_t size, const char *const *parts, const char *sep)
@@ -671,7 +719,7 @@ static void append_prefixed_words(char *dst, size_t dst_size, const char *value,
 
         char flag[MAX_PATH_LEN + 32];
         snprintf(flag, sizeof(flag), "%s%s", prefix, word);
-        append_flag(dst, dst_size, flag, NULL);
+        append_flag_list(dst, dst_size, flag);
     }
 }
 
@@ -734,8 +782,7 @@ void scan_build_directives(ParserContext *ctx, const char *src)
                 {
                     directive_val++;
                 }
-                append_flag(compiler->link_flags, sizeof(compiler->link_flags), directive_val,
-                            NULL);
+                append_flag_list(compiler->link_flags, sizeof(compiler->link_flags), directive_val);
             }
             else if (0 == strncmp(directive, "cflags:", 7))
             {
@@ -744,7 +791,7 @@ void scan_build_directives(ParserContext *ctx, const char *src)
                 {
                     directive_val++;
                 }
-                append_flag(compiler->cflags, sizeof(compiler->cflags), directive_val, NULL);
+                append_flag_list(compiler->cflags, sizeof(compiler->cflags), directive_val);
             }
             else if (0 == strncmp(directive, "include:", 8))
             {
@@ -796,7 +843,10 @@ void scan_build_directives(ParserContext *ctx, const char *src)
                     }
                     *d = '\0';
 
-                    append_flag(compiler->cflags, sizeof(compiler->cflags), "-D", def_val);
+                    // As written: a quote in it is read by arg_list_add_from_string, as before.
+                    char define_flag[sizeof(def_val) + 2];
+                    snprintf(define_flag, sizeof(define_flag), "-D%s", def_val);
+                    append_flag_list(compiler->cflags, sizeof(compiler->cflags), define_flag);
 
                     char *name = xstrdup(def_val);
                     char *eq = (char *)strchr(name, '=');
@@ -857,7 +907,7 @@ void scan_build_directives(ParserContext *ctx, const char *src)
                         {
                             buf[l - 1] = 0;
                         }
-                        append_flag(compiler->cflags, sizeof(compiler->cflags), buf, NULL);
+                        append_flag_list(compiler->cflags, sizeof(compiler->cflags), buf);
                     }
                     arg_list_free(&args);
 
@@ -873,7 +923,7 @@ void scan_build_directives(ParserContext *ctx, const char *src)
                         {
                             buf[l - 1] = 0;
                         }
-                        append_flag(compiler->link_flags, sizeof(compiler->link_flags), buf, NULL);
+                        append_flag_list(compiler->link_flags, sizeof(compiler->link_flags), buf);
                     }
                     arg_list_free(&args);
                 }
