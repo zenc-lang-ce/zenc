@@ -46,6 +46,8 @@ upgrade*.
   `Point{x: 1 y: 2}` is an error.
 - `print`, `println`, `eprint` and `eprintln` need `import "std/io.zc"`.
 - Two globals or `def`s with the same name are an error ("Redefinition of global").
+- `@cfg` on an `import` is followed: an import whose condition doesn't hold is not read,
+  so a program that used its declarations no longer finds them.
 - A build with `-Werror` now fails on the new typechecker warnings.
 - `Slice_X` names, `Enum_Variant` names and the `cap` field of a slice are deprecated
   and removed in 0.6.
