@@ -4797,6 +4797,192 @@ static void test_std_import_in_other_project(void)
     printf("PASS: test_std_import_in_other_project\n");
 }
 
+// The start character of the range of `location` (a Location, a TextEdit or a diagnostic), or -1.
+static int range_start_character(const cJSON *location)
+{
+    const cJSON *start =
+        location ? cJSON_GetObjectItem(cJSON_GetObjectItem(location, "range"), "start") : NULL;
+    const cJSON *character = start ? cJSON_GetObjectItem(start, "character") : NULL;
+    return cJSON_IsNumber(character) ? character->valueint : -1;
+}
+
+// The start characters of the ranges of `items` on `line`, in ascending order: "24" or "24,32".
+static void range_characters_on_line(const cJSON *items, int line, char *out, size_t size)
+{
+    int found[16];
+    int count = 0;
+    const cJSON *item = NULL;
+    cJSON_ArrayForEach(item, items)
+    {
+        const cJSON *start = cJSON_GetObjectItem(cJSON_GetObjectItem(item, "range"), "start");
+        const cJSON *at = start ? cJSON_GetObjectItem(start, "line") : NULL;
+        if (cJSON_IsNumber(at) && at->valueint == line && count < 16)
+        {
+            found[count++] = range_start_character(item);
+        }
+    }
+    qsort(found, (size_t)count, sizeof(int), compare_ints);
+    size_t used = 0;
+    out[0] = '\0';
+    for (int i = 0; i < count && used < size; i++)
+    {
+        used += (size_t)snprintf(out + used, size - used, i ? ",%d" : "%d", found[i]);
+    }
+}
+
+static void test_positions_in_utf16(void)
+{
+    printf("Running test_positions_in_utf16...\n");
+    // The protocol counts a column in UTF-16 code units, the server in bytes. Before each name
+    // below, a line has `é` (2 bytes, 1 unit), `😀` (4 bytes, 2 units) and `日` (3 bytes, 1
+    // unit): 9 bytes that are 4 units, so every column after them is 5 less than its byte.
+    write_c_header_fixtures();
+    write_file(C_TEST_DIR "/include/wide.h", "/* é😀日 */ int wide_c(void);\n");
+    const char *other = C_TEST_DIR "/wide_other.zc";
+    open_document(other, "def WIDE = \"é😀日\"; fn wide_other() -> int { return 2; }\n");
+    const char *path = C_TEST_DIR "/wide.zc";
+    const char *source = "//> include: " C_TEST_DIR "/include\n"                     // Line 0
+                         "import \"./wide_other.zc\";\n"                             // Line 1
+                         "import \"wide.h\" as wc;\n"                                // Line 2
+                         "fn wide_target() -> int { return 1; }\n"                   // Line 3
+                         "fn main() {\n"                                             // Line 4
+                         "    let s = \"é😀日\"; let seen = wide_target();\n"        // Line 5
+                         "    let t = \"é😀日\"; let later = seen + wide_other();\n" // Line 6
+                         "    let u = \"é😀日\"; let c = wc::wide_c() + 1;\n"        // Line 7
+                         "    let v = \"é\"; let w = seen;\n"                        // Line 8
+                         "}\n";
+    open_document(path, source);
+    usleep(100000);
+
+    // A position the client sends: `wide_target` of line 5 is at unit 31 (byte 36).
+    expect_definition(1900, "a name after wide characters", path, 5, 31, "/wide.zc", 3);
+    expect_hover(1901, "a name after wide characters", path, 5, 31, "wide_target");
+    // Unit 43 is the `)` after it, where nothing is declared; byte 43 is in the name.
+    expect_definition(1902, "a column past the name in units", path, 5, 43, NULL, 0);
+
+    // A position the server sends, in another file: `wide_other` is at unit 22 (byte 27) there.
+    cJSON *response = position_request(1903, "textDocument/definition", path, 6, 39);
+    cJSON *result = cJSON_GetObjectItem(response, "result");
+    cJSON *location = cJSON_IsArray(result) ? cJSON_GetArrayItem(result, 0) : result;
+    if (range_start_character(location) != 22)
+    {
+        printf("Definition in another file: %s\n", cJSON_PrintUnformatted(response));
+        fail("A definition's column is counted in the text of the file it is in");
+    }
+    cJSON_Delete(response);
+
+    // In a C header, which the project does not hold: `wide_c` is at unit 15 (byte 20) there.
+    response = position_request(1904, "textDocument/definition", path, 7, 32);
+    result = cJSON_GetObjectItem(response, "result");
+    location = cJSON_IsArray(result) ? cJSON_GetArrayItem(result, 0) : result;
+    cJSON *target = location ? cJSON_GetObjectItem(location, "targetSelectionRange") : NULL;
+    cJSON *target_start = target ? cJSON_GetObjectItem(target, "start") : NULL;
+    int header_character = target_start ? cJSON_GetObjectItem(target_start, "character")->valueint
+                                        : range_start_character(location);
+    if (header_character != 15)
+    {
+        printf("Definition in a C header: %s\n", cJSON_PrintUnformatted(response));
+        fail("A definition's column in a C header is counted in the header's text");
+    }
+    cJSON_Delete(response);
+
+    // References and rename: `seen` is declared at unit 24 of line 5 and read at unit 32 of
+    // line 6 (bytes 29 and 37), and after a 2-byte character on line 8 (unit 25, byte 26).
+    char uri[512];
+    snprintf(uri, sizeof(uri), "file://%s", path);
+    const char *methods[] = {"references", "rename"};
+    for (int i = 0; i < 2; i++)
+    {
+        char request[1024];
+        snprintf(request, sizeof(request),
+                 "{\"jsonrpc\": \"2.0\", \"id\": %d, \"method\": \"textDocument/%s\", "
+                 "\"params\": {\"textDocument\": {\"uri\": \"%s\"}, "
+                 "\"position\": {\"line\": 6, \"character\": 32}, "
+                 "\"context\": {\"includeDeclaration\": true}, \"newName\": \"renamed\"}}",
+                 1905 + i, methods[i], uri);
+        send_request(request);
+        char *text = wait_for_response(1905 + i);
+        cJSON *json = text ? cJSON_Parse(text) : NULL;
+        const cJSON *ranges = json ? cJSON_GetObjectItem(json, "result") : NULL;
+        if (i == 1)
+        {
+            ranges =
+                ranges ? cJSON_GetObjectItem(cJSON_GetObjectItem(ranges, "changes"), uri) : NULL;
+        }
+        char on5[64], on6[64], on8[64];
+        range_characters_on_line(ranges, 5, on5, sizeof(on5));
+        range_characters_on_line(ranges, 6, on6, sizeof(on6));
+        range_characters_on_line(ranges, 8, on8, sizeof(on8));
+        if (strcmp(on5, "24") != 0 || strcmp(on6, "32") != 0 || strcmp(on8, "25") != 0)
+        {
+            printf("%s: at \"%s\", \"%s\" and \"%s\": %s\n", methods[i], on5, on6, on8,
+                   text ? text : "(no response)");
+            fail("The ranges of references and of a rename are in UTF-16 code units");
+        }
+        cJSON_Delete(json);
+        free(text);
+    }
+
+    // Semantic tokens: the second `let` of line 5 is at unit 20 (byte 25). Type 3 is keyword.
+    char request[1024];
+    snprintf(
+        request, sizeof(request),
+        "{\"jsonrpc\": \"2.0\", \"id\": 1907, \"method\": \"textDocument/semanticTokens/full\", "
+        "\"params\": {\"textDocument\": {\"uri\": \"%s\"}}}",
+        uri);
+    send_request(request);
+    char *tokens = wait_for_response(1907);
+    cJSON *tokens_json = tokens ? cJSON_Parse(tokens) : NULL;
+    cJSON *data = cJSON_GetObjectItem(cJSON_GetObjectItem(tokens_json, "result"), "data");
+    if (!has_token_at(data, 5, 4, 3) || !has_token_at(data, 5, 20, 3) ||
+        has_token_at(data, 5, 25, 3))
+    {
+        printf("Semantic tokens: %s\n", tokens ? tokens : "(no response)");
+        fail("A semantic token's column is in UTF-16 code units");
+    }
+    cJSON_Delete(tokens_json);
+    free(tokens);
+
+    // A diagnostic: `later` of line 6, which nothing reads, is at unit 24 (byte 29). The
+    // document is sent again to have its diagnostics published again; they arrive before the
+    // response to the request sent after it.
+    change_document(path, 2, source);
+    snprintf(request, sizeof(request),
+             "{\"jsonrpc\": \"2.0\", \"id\": 1908, \"method\": \"textDocument/documentSymbol\", "
+             "\"params\": {\"textDocument\": {\"uri\": \"%s\"}}}",
+             uri);
+    send_request(request);
+    int reported = -1;
+    for (int i = 0; i < 50; i++)
+    {
+        char *message = read_message();
+        if (!message || strstr(message, "\"id\":1908"))
+        {
+            free(message);
+            break;
+        }
+        cJSON *json = strstr(message, "wide.zc") ? cJSON_Parse(message) : NULL;
+        const cJSON *diagnostic = NULL;
+        cJSON_ArrayForEach(diagnostic,
+                           cJSON_GetObjectItem(cJSON_GetObjectItem(json, "params"), "diagnostics"))
+        {
+            const cJSON *text = cJSON_GetObjectItem(diagnostic, "message");
+            if (cJSON_IsString(text) && strstr(text->valuestring, "'later'"))
+            {
+                reported = range_start_character(diagnostic);
+            }
+        }
+        cJSON_Delete(json);
+        free(message);
+    }
+    if (reported != 24)
+    {
+        printf("The diagnostic for `later` is at character %d\n", reported);
+        fail("A diagnostic's column is in UTF-16 code units");
+    }
+    printf("PASS: test_positions_in_utf16\n");
+}
+
 int main(void)
 {
     // Don't die with a cryptic 141 (SIGPIPE) if the LSP server crashes and
@@ -4894,6 +5080,7 @@ int main(void)
     test_type_from_imported_file();
     test_importers_follow_an_edit();
     test_c_struct_field_completion();
+    test_positions_in_utf16();
     test_shutdown();
     send_request("{\"jsonrpc\": \"2.0\", \"method\": \"exit\", \"params\": {}}");
     waitpid(child_pid, NULL, 0);
