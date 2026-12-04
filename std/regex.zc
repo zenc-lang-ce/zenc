@@ -48,7 +48,12 @@ impl Regex {
     }
 
     fn compile_with_flags(pattern: char*, flags: int) -> Regex {
-        let preg = alloc_bytes(sizeof(regex_t));
+        // regex_t comes from tre.h, which Zen C does not read: its size is taken in C.
+        let preg_size: usize = 0;
+        raw {
+            preg_size = sizeof(regex_t);
+        }
+        let preg = alloc_bytes(preg_size);
         if (preg == NULL) {
             return Regex { preg: NULL, pattern: NULL, flags: flags };
         }
