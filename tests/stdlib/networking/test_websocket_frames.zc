@@ -192,3 +192,23 @@ test "a close is answered with a close that carries its status code" {
     t.join();
     c.close();
 }
+
+test "a message larger than 16 MiB in fragments under 16 MiB is rejected" {
+    let n: usize = 9437184;
+    let big = alloc_n<char>(n);
+    for (let i: usize = 0; i < n; i = i + 1) {
+        big[i] = 'a';
+    }
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9207);
+        assert(recv_err_is(&ws, "Message too large"), "a message over 16 MiB should be rejected");
+        assert(recv_is(&ws, "hi"), "recv after a rejected message should return the next message");
+    }).unwrap();
+    let c = connect_ws(9207);
+    send_frame(&c, 0x01, big, n);
+    send_frame(&c, 0x80, big, n);
+    send_frame(&c, 0x81, "hi", 2);
+    t.join();
+    c.close();
+    dealloc<char>(big);
+}
