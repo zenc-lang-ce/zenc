@@ -185,13 +185,19 @@ static char *realpath_joined(const char *dir, const char *path)
 
 // `path`, written in the file `filename`, resolved: beside that file when it is there, else
 // from where zc runs (path_from_file_dir, the rule of the `//>` directives). NULL if neither.
-// (Its buffers are here, not in parse_top_level_nodes' frame.)
+//
+// Its paths are on the heap, as in realpath_joined: a buffer of this frame would be in
+// parse_top_level_nodes' frame once the compiler inlines this function, as clang does at -O2.
 static char *realpath_from_file(const char *filename, const char *path)
 {
-    char file_dir[MAX_PATH_LEN];
-    char beside[MAX_PATH_LEN * 2];
-    c_headers_directory_of(filename ? filename : "", file_dir, sizeof(file_dir));
-    return realpath(path_from_file_dir(file_dir, path, beside, sizeof(beside)), NULL);
+    char *file_dir = xmalloc(MAX_PATH_LEN);
+    c_headers_directory_of(filename ? filename : "", file_dir, MAX_PATH_LEN);
+    size_t beside_size = strlen(file_dir) + strlen(path) + 2;
+    char *beside = xmalloc(beside_size);
+    char *resolved = realpath(path_from_file_dir(file_dir, path, beside, beside_size), NULL);
+    zfree(beside);
+    zfree(file_dir);
+    return resolved;
 }
 
 static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
