@@ -90,7 +90,7 @@ void lsp_project_init(const char *root_path)
     g_project->ctx = xmalloc(sizeof(ParserContext));
     parser_context_init(g_project->ctx, g_server_compiler, NULL);
     g_project->ctx->is_fault_tolerant = 1;
-    g_project->ctx->cg.hoist_out = tmpfile(); // Support hoisting in LSP
+    g_project->ctx->cg.hoist_out = z_tmpfile(); // Support hoisting in LSP
     if (!g_project->ctx->cg.hoist_out)
     {
         fprintf(stderr, "zls: Warning: Failed to create hoist_out temporary file. Hoisting will be "
