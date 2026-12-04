@@ -10,8 +10,9 @@ struct WebSocket {
     // state, etc.
 }
 
-// The largest payload `recv` reads into memory. A larger frame is read and
-// discarded, so that the next frame still starts where `recv` reads.
+// The largest payload `recv` reads into memory, for one frame and for the
+// fragments of one message together. A larger frame is read and discarded, so
+// that the next frame still starts where `recv` reads.
 def _WS_MAX_PAYLOAD: u64 = 16777216;
 
 def _WS_OP_CONTINUATION: u8 = 0;
@@ -226,6 +227,12 @@ impl WebSocket {
             }
 
             if (is_text) {
+                if ((u64)(msg.length() + f.len) > _WS_MAX_PAYLOAD) {
+                    // The rest of the message is left in the stream, and each of
+                    // its continuation frames gives "Continuation without a message".
+                    dealloc<u8>(f.data);
+                    return Result<String>::Err("Message too large");
+                }
                 msg.append_c((char*)f.data);
             }
             dealloc<u8>(f.data);
