@@ -519,10 +519,17 @@ int main(int argc, char **argv)
             }
             else
             {
-                snprintf(cfg->cc, sizeof(cfg->cc), "%s", cc_arg);
-                if (z_is_windows() && !z_path_has_extension(cfg->cc, ".exe"))
+                const char *extension =
+                    z_is_windows() && !z_path_has_extension(cc_arg, ".exe") ? ".exe" : "";
+                int length = snprintf(cfg->cc, sizeof(cfg->cc), "%s%s", cc_arg, extension);
+                if (length < 0 || (size_t)length >= sizeof(cfg->cc))
                 {
-                    strcat(cfg->cc, ".exe");
+                    fprintf(stderr,
+                            COLOR_BOLD COLOR_RED "error" COLOR_RESET
+                                                 ": the C compiler given to '--cc' is longer "
+                                                 "than %zu characters\n",
+                            sizeof(cfg->cc) - 1);
+                    return 1;
                 }
             }
         }

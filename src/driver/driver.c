@@ -110,18 +110,11 @@ static void report_pruned_functions(const ZenCompiler *compiler, const ParserCon
     }
 }
 
-static int compile_program(ZenCompiler *compiler)
+// Compiles the program in `ctx`, which compile_program prepared.
+static int compile_in_context(ZenCompiler *compiler, ParserContext *ctx)
 {
-    // The counts are per compilation: the build fails when error_count is not 0 (see
-    // check_program), so a previous compilation of the same compiler must not leave any.
-    compiler->error_count = 0;
-    compiler->warning_count = 0;
-
-    ParserContext ctx;
-    parser_context_init(&ctx, compiler, compiler->config.input_file);
-
     // Set runtime hooks based on configuration
-    if (ctx.config->misra_mode)
+    if (ctx->config->misra_mode)
     {
         extern void misra_check_identifier_collision(Token tok, const char *name1,
                                                      const char *name2, int limit);
@@ -129,37 +122,31 @@ static int compile_program(ZenCompiler *compiler)
                                                                const char *expression);
         extern void misra_check_standard_macro_name(Token tok, const char *name);
 
-        ctx.hook_check_identifier_collision = misra_check_identifier_collision;
-        ctx.hook_check_preprocessor_expr = misra_check_preprocessor_expression_parser;
-        ctx.hook_check_standard_macro_name = misra_check_standard_macro_name;
+        ctx->hook_check_identifier_collision = misra_check_identifier_collision;
+        ctx->hook_check_preprocessor_expr = misra_check_preprocessor_expression_parser;
+        ctx->hook_check_standard_macro_name = misra_check_standard_macro_name;
     }
 
     // Plugin hooks
 #if ZC_HAS_PLUGINS
-    ctx.hook_find_plugin = (void *(*)(const char *))zptr_find_plugin;
-    ctx.hook_plugin_init_api = (void (*)(void *, const char *, int, CompilerConfig *))zptr_init_api;
+    ctx->hook_find_plugin = (void *(*)(const char *))zptr_find_plugin;
+    ctx->hook_plugin_init_api =
+        (void (*)(void *, const char *, int, CompilerConfig *))zptr_init_api;
 #endif
 
-    char *src = load_file(compiler->config.input_file, ctx.current_filename, &compiler->config);
+    char *src = load_file(compiler->config.input_file, ctx->current_filename, &compiler->config);
     if (!src)
     {
         fprintf(stderr, COLOR_BOLD COLOR_RED "error" COLOR_RESET ": could not read file '%s'\n",
                 compiler->config.input_file);
         return 1;
     }
-    record_parsed_source(&ctx, compiler->config.input_file, src);
+    record_parsed_source(ctx, compiler->config.input_file, src);
 
-    scan_build_directives(&ctx, src);
+    scan_build_directives(ctx, src);
 
     Lexer l;
-    lexer_init(&l, src, ctx.config, ctx.current_filename);
-
-    ctx.cg.hoist_out = z_tmpfile();
-    if (!ctx.cg.hoist_out)
-    {
-        perror("tmpfile for hoisting");
-        return 1;
-    }
+    lexer_init(&l, src, ctx->config, ctx->current_filename);
 
     compiler->start_time = z_get_monotonic_time();
 
@@ -170,8 +157,8 @@ static int compile_program(ZenCompiler *compiler)
         fflush(stdout);
     }
 
-    begin_primary_file(&ctx, compiler->config.input_file);
-    ASTNode *root = parse_program(&ctx, &l);
+    begin_primary_file(ctx, compiler->config.input_file);
+    ASTNode *root = parse_program(ctx, &l);
     if (!root)
     {
         return 1;
@@ -183,7 +170,7 @@ static int compile_program(ZenCompiler *compiler)
         char *primary_real = realpath(compiler->config.input_file, NULL);
         if (primary_real)
         {
-            mark_file_imported(&ctx, primary_real);
+            mark_file_imported(ctx, primary_real);
             libc_free(primary_real);
         }
 
@@ -204,7 +191,7 @@ static int compile_program(ZenCompiler *compiler)
                 continue;
             }
 
-            if (is_file_imported(&ctx, path))
+            if (is_file_imported(ctx, path))
             {
                 if (real_path)
                 {
@@ -212,12 +199,12 @@ static int compile_program(ZenCompiler *compiler)
                 }
                 continue;
             }
-            mark_file_imported(&ctx, path);
+            mark_file_imported(ctx, path);
 
-            char *extra_src = load_file(path, ctx.current_filename, &compiler->config);
+            char *extra_src = load_file(path, ctx->current_filename, &compiler->config);
             if (extra_src)
             {
-                record_parsed_source(&ctx, path, extra_src);
+                record_parsed_source(ctx, path, extra_src);
             }
             if (!extra_src)
             {
@@ -235,10 +222,10 @@ static int compile_program(ZenCompiler *compiler)
                 fflush(stdout);
             }
 
-            scan_build_directives(&ctx, extra_src);
+            scan_build_directives(ctx, extra_src);
             Lexer extra_l;
-            lexer_init(&extra_l, extra_src, ctx.config, ctx.current_filename);
-            ASTNode *extra_root = parse_program_nodes(&ctx, &extra_l);
+            lexer_init(&extra_l, extra_src, ctx->config, ctx->current_filename);
+            ASTNode *extra_root = parse_program_nodes(ctx, &extra_l);
 
             if (extra_root)
             {
@@ -271,7 +258,7 @@ static int compile_program(ZenCompiler *compiler)
     const CodegenBackend *planned_backend = codegen_get_backend(compiler->config.backend_name);
     if (compiler->config.incremental && !compiler->config.mode_transpile &&
         !compiler->config.mode_check && (!planned_backend || planned_backend->needs_cc) &&
-        !incremental_obstacle(compiler, &ctx))
+        !incremental_obstacle(compiler, ctx))
     {
         const char *planned_output = compiler->config.output_file;
         if (!planned_output)
@@ -279,9 +266,9 @@ static int compile_program(ZenCompiler *compiler)
             char *base = z_basename(compiler->config.input_file);
             planned_output = z_strip_ext(base);
         }
-        incremental_choose_clean_units(compiler, &ctx, planned_output);
-        ctx.skips_declaration = incremental_skips_declaration;
-        incremental_start_recording(compiler, &ctx);
+        incremental_choose_clean_units(compiler, ctx, planned_output);
+        ctx->skips_declaration = incremental_skips_declaration;
+        incremental_start_recording(compiler, ctx);
     }
 
     // `zc check` and `zc build` run the same analysis; in 0.5 a build reports type errors as
@@ -295,7 +282,7 @@ static int compile_program(ZenCompiler *compiler)
                    compiler->config.input_file);
             fflush(stdout);
         }
-        tc_result = analyze_program(&ctx, root);
+        tc_result = analyze_program(ctx, root);
         if (tc_result < 0 || (tc_result != 0 && !compiler->config.mode_check))
         {
             return 1;
@@ -379,7 +366,7 @@ static int compile_program(ZenCompiler *compiler)
     int incremental = 0;
     if (compiler->config.incremental && compiles_c)
     {
-        const char *obstacle = incremental_obstacle(compiler, &ctx);
+        const char *obstacle = incremental_obstacle(compiler, ctx);
         if (obstacle)
         {
             zwarn("--incremental has no effect with %s", obstacle);
@@ -399,7 +386,7 @@ static int compile_program(ZenCompiler *compiler)
             snprintf(temp_source_buf, sizeof(temp_source_buf), "%s/zc-types.h", fresh_dir);
         }
     }
-    ctx.cg.emit_reached_only = whole_program;
+    ctx->cg.emit_reached_only = whole_program;
 
     // --split-c DIR: the header is the file written; codegen opens the units beside it.
     const char *split_dir = incremental ? NULL : compiler->config.split_dir;
@@ -425,8 +412,8 @@ static int compile_program(ZenCompiler *compiler)
         perror("fopen temp output");
         return 1;
     }
-    emitter_init_file(&ctx.cg.emitter, out_f);
-    codegen_node(&ctx, root);
+    emitter_init_file(&ctx->cg.emitter, out_f);
+    codegen_node(ctx, root);
     fclose(out_f);
 
     // A recoverable error found while generating code (e.g. a string as the arm of a match
@@ -441,7 +428,7 @@ static int compile_program(ZenCompiler *compiler)
     {
         if (split_dir)
         {
-            cg_save_split_files(&ctx);
+            cg_save_split_files(ctx);
             return 0;
         }
         if (z_rename_replace(temp_source_buf, compiler->config.output_file) != 0)
@@ -471,7 +458,7 @@ static int compile_program(ZenCompiler *compiler)
     if (incremental)
     {
         arg_list_free(&compile_args);
-        if (incremental_build(compiler, &ctx, outfile) != 0)
+        if (incremental_build(compiler, ctx, outfile) != 0)
         {
             return 1;
         }
@@ -480,8 +467,8 @@ static int compile_program(ZenCompiler *compiler)
     {
         if (whole_program)
         {
-            remove_unused_prototypes(&ctx, temp_source_buf);
-            report_pruned_functions(compiler, &ctx);
+            remove_unused_prototypes(ctx, temp_source_buf);
+            report_pruned_functions(compiler, ctx);
         }
 
         if (compiler->config.verbose)
@@ -565,6 +552,30 @@ static int compile_program(ZenCompiler *compiler)
     }
 
     return 0;
+}
+
+static int compile_program(ZenCompiler *compiler)
+{
+    // The counts are per compilation: the build fails when error_count is not 0 (see
+    // check_program), so a previous compilation of the same compiler must not leave any.
+    compiler->error_count = 0;
+    compiler->warning_count = 0;
+
+    ParserContext ctx;
+    parser_context_init(&ctx, compiler, compiler->config.input_file);
+
+    // The file that collects hoisted code is closed here, whichever way the compilation ends:
+    // driver_compile may run again in the same process.
+    ctx.cg.hoist_out = z_tmpfile();
+    if (!ctx.cg.hoist_out)
+    {
+        perror("tmpfile for hoisting");
+        return 1;
+    }
+    int result = compile_in_context(compiler, &ctx);
+    fclose(ctx.cg.hoist_out);
+    ctx.cg.hoist_out = NULL;
+    return result;
 }
 
 int driver_compile(ZenCompiler *compiler)

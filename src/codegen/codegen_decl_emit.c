@@ -323,8 +323,6 @@ static void emit_protos_internal(ParserContext *ctx, ASTNode *node, VisitedModul
                 {
                     EMIT(ctx, "#endif\n");
                 }
-
-                zfree(proto);
                 m = m->next;
             }
             if (f->cfg_condition)

@@ -1,0 +1,2 @@
+error: the C compiler given to '--cc' is longer than 255 characters
+[exit 1]

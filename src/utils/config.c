@@ -62,15 +62,11 @@ static int load_config_file(const char *path, CompilerConfig *cfg)
         fclose(f);
         return 0;
     }
-    if (length < 0)
-    {
-        fclose(f);
-        return 0;
-    }
     fseek(f, 0, SEEK_SET);
 
-    // Use standard malloc/free for temporary file buffer to avoid arena pollution
-    char *data = malloc((size_t)(length + 1));
+    // The real malloc and free (malloc is the arena's xmalloc here): the buffer lives only
+    // while the JSON is parsed.
+    char *data = libc_malloc((size_t)(length + 1));
     if (!data)
     {
         fclose(f);
@@ -80,7 +76,7 @@ static int load_config_file(const char *path, CompilerConfig *cfg)
     size_t nread = fread(data, 1, (size_t)(length), f);
     if (nread != (size_t)(length))
     {
-        zfree(data);
+        libc_free(data);
         fclose(f);
         return 0;
     }
@@ -88,7 +84,7 @@ static int load_config_file(const char *path, CompilerConfig *cfg)
     fclose(f);
 
     cJSON *json = cJSON_Parse(data);
-    zfree(data);
+    libc_free(data);
 
     if (json)
     {

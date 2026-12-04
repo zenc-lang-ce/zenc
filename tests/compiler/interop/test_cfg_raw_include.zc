@@ -1,0 +1,81 @@
+// @cfg on a raw block and on an include: each is compiled only under its condition, in the
+// file itself and in an imported module. Here the flag is defined; test_cfg_raw_include_default.zc
+// is the same without it.
+//> define: CFG_RAW_ON
+
+import "_cfg_raw_include_mod.zc"
+import "_cfg_raw_include_local.h"
+
+@cfg(CFG_RAW_ON)
+include <string.h>
+@cfg(not(CFG_RAW_ON))
+include <limits.h>
+@cfg(all(CFG_RAW_ON, not(CFG_RAW_NEVER)))
+include "_cfg_raw_include_local.h"
+
+// Never defined: the header is not compiled and need not exist, nor is the block, which would
+// not compile.
+@cfg(CFG_RAW_NEVER)
+include <zc_cfg_raw_no_such_header.h>
+@cfg(CFG_RAW_NEVER)
+raw {
+    static int cfg_raw_never(void) { return cfg_raw_not_declared; }
+}
+
+// Two blocks defining one function, each under its condition.
+@cfg(CFG_RAW_ON)
+raw {
+    static int cfg_raw_value(void) { return (int)strlen("four"); }
+}
+@cfg(not(CFG_RAW_ON))
+raw {
+    static int cfg_raw_value(void) { return CHAR_BIT * 5; }
+}
+extern fn cfg_raw_value() -> int;
+
+// A preprocessor block under each condition, then the same text under both: only the copy
+// whose condition holds is kept.
+@cfg(CFG_RAW_ON)
+raw {
+    #define CFG_RAW_TIER 1
+}
+@cfg(not(CFG_RAW_ON))
+raw {
+    #define CFG_RAW_TIER 2
+}
+@cfg(CFG_RAW_ON)
+raw {
+    static int cfg_raw_twice(void) { return CFG_RAW_TIER; }
+}
+@cfg(not(CFG_RAW_ON))
+raw {
+    static int cfg_raw_twice(void) { return CFG_RAW_TIER; }
+}
+extern fn cfg_raw_twice() -> int;
+
+// The same block as _cfg_raw_include_mod.zc's, under the same condition.
+@cfg(any(CFG_RAW_ON, CFG_RAW_NEVER))
+raw {
+    static int cfg_raw_shared(void) { return 6; }
+}
+extern fn cfg_raw_shared() -> int;
+
+// The same block as _cfg_raw_include_mod.zc's under @cfg(CFG_RAW_ON), here without a @cfg and
+// under that condition written another way: emitted once.
+raw {
+    static int cfg_raw_plain(void) { return 7; }
+}
+@cfg(all(CFG_RAW_ON))
+raw {
+    static int cfg_raw_plain(void) { return 7; }
+}
+extern fn cfg_raw_plain() -> int;
+
+test "cfg_raw_include_on" {
+    assert(cfg_raw_value() == 4, "the raw block should be the flag's, with its include");
+    assert(cfg_raw_mod_value() == 30, "the module's raw block should be the flag's, with its include");
+    assert(cfg_raw_twice() == 1, "the same text should be compiled under the flag's condition");
+    assert(cfg_raw_shared() == 6, "a block in two files under one condition should be emitted once");
+    assert(cfg_raw_local_value() == 5, "a local header should be included under its condition");
+    assert(cfg_raw_plain() == 7, "a block written without a @cfg and under one that holds should be emitted once");
+}

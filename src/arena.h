@@ -24,7 +24,7 @@ char *xstrdup(const char *s) __attribute__((returns_nonnull));
 /// and are reclaimed all at once (never individually freed). Use zfree()
 /// to document no-op frees on arena memory. Use libc_free/libc_malloc etc.
 /// for short-lived allocations that need proper heap management.
-#define zfree(ptr) ((void)0)
+#define zfree(ptr) ((void)(ptr))
 #define malloc(sz) xmalloc(sz)
 #define realloc(p, s) xrealloc(p, s)
 #define calloc(n, s) xcalloc(n, s)
