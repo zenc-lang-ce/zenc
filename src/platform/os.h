@@ -52,7 +52,7 @@ static inline int z_is_abs_path(const char *p)
         return 1;
     }
 #if ZC_OS_WINDOWS
-    if (p[0] == '\\' || (isalpha(p[0]) && p[1] == ':'))
+    if (p[0] == '\\' || (isalpha((unsigned char)p[0]) && p[1] == ':'))
     {
         return 1;
     }

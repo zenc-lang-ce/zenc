@@ -163,7 +163,7 @@ int is_command(const char *buf, const char *cmd)
         return 0;
     }
     char next = buf[1 + cmd_len];
-    return next == 0 || isspace(next);
+    return next == 0 || isspace((unsigned char)next);
 }
 
 // A line that is only a string literal (with an f or r prefix, or none) and an optional `;`.

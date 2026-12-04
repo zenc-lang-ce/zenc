@@ -195,13 +195,13 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
         }
 
         // C23 BitInt Support (i42, u256, etc.)
-        if ((name[0] == 'i' || name[0] == 'u') && isdigit(name[1]))
+        if ((name[0] == 'i' || name[0] == 'u') && isdigit((unsigned char)name[1]))
         {
             // Verify it is a purely numeric suffix
             int valid = 1;
             for (size_t k = 1; k < strlen(name); k++)
             {
-                if (!isdigit(name[k]))
+                if (!isdigit((unsigned char)name[k]))
                 {
                     valid = 0;
                     break;

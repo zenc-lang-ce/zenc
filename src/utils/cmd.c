@@ -11,21 +11,17 @@
 
 void print_search_paths(CompilerConfig *cfg)
 {
+    // In the order an import looks in them, after the importing file's directory.
     printf("Search paths:\n");
+    printf("  ./\n");
     for (size_t i = 0; i < cfg->include_paths.length; i++)
     {
         printf("  %s\n", cfg->include_paths.data[i]);
     }
     if (cfg->root_path)
     {
-        printf("  %s\n", cfg->root_path);
         printf("  %s/std\n", cfg->root_path);
-    }
-    printf("  ./\n");
-    if (cfg->root_path)
-    {
         printf("  %s\n", cfg->root_path);
-        printf("  %s/std\n", cfg->root_path);
     }
 }
 

@@ -19,7 +19,7 @@ static const char *COMMANDS[] = {":help",    ":reset", ":imports", ":vars",  ":f
 char *repl_complete(ReplState *state, const char *buf, int pos)
 {
     int start = pos;
-    while (start > 0 && (isalnum(buf[start - 1]) || buf[start - 1] == '_' ||
+    while (start > 0 && (isalnum((unsigned char)buf[start - 1]) || buf[start - 1] == '_' ||
                          buf[start - 1] == ':' || buf[start - 1] == '!'))
     {
         start--;
@@ -88,11 +88,11 @@ char *repl_complete(ReplState *state, const char *buf, int pos)
 
 static int skip_word_forward(const char *buf, int pos, int len)
 {
-    while (pos < len && isspace(buf[pos]))
+    while (pos < len && isspace((unsigned char)buf[pos]))
     {
         pos++;
     }
-    while (pos < len && !isspace(buf[pos]))
+    while (pos < len && !isspace((unsigned char)buf[pos]))
     {
         pos++;
     }
@@ -101,11 +101,11 @@ static int skip_word_forward(const char *buf, int pos, int len)
 
 static int skip_word_backward(const char *buf, int pos)
 {
-    while (pos > 0 && isspace(buf[pos - 1]))
+    while (pos > 0 && isspace((unsigned char)buf[pos - 1]))
     {
         pos--;
     }
-    while (pos > 0 && !isspace(buf[pos - 1]))
+    while (pos > 0 && !isspace((unsigned char)buf[pos - 1]))
     {
         pos--;
     }
@@ -177,7 +177,7 @@ char *repl_readline(ReplState *state, const char *prompt, int indent_level)
 
             if (seq[0] == '[')
             {
-                if (isdigit(seq[1]))
+                if (isdigit((unsigned char)seq[1]))
                 {
                     if (repl_read_char(&seq[2]) && seq[2] == ';')
                     {
@@ -446,7 +446,7 @@ char *repl_readline(ReplState *state, const char *prompt, int indent_level)
                     break;
                 }
             }
-            else if (!iscntrl(c))
+            else if (!iscntrl((unsigned char)c))
             {
                 int sl = (int)strlen(search_buf);
                 if (sl < 255)
@@ -513,7 +513,7 @@ char *repl_readline(ReplState *state, const char *prompt, int indent_level)
             repl_disable_raw_mode();
             return xstrdup(":reset");
         }
-        else if (!iscntrl(c))
+        else if (!iscntrl((unsigned char)c))
         {
             if (len >= buf_size - 1)
             {

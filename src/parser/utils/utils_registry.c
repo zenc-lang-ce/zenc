@@ -1284,7 +1284,7 @@ char *extract_module_name(const char *path)
 
     for (int i = 0; i < len; i++)
     {
-        if (!isalnum(name[i]))
+        if (!isalnum((unsigned char)name[i]))
         {
             name[i] = '_';
         }
@@ -1295,7 +1295,7 @@ char *extract_module_name(const char *path)
 
 int is_ident_char(char c)
 {
-    return isalnum(c) || c == '_';
+    return isalnum((unsigned char)c) || c == '_';
 }
 
 int is_file_imported(ParserContext *ctx, const char *path)

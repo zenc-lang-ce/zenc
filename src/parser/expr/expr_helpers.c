@@ -212,54 +212,6 @@ int check_opaque_alias_compat(ParserContext *ctx, Type *a, Type *b)
     return !(seen->kind == TYPE_ALIAS && seen->alias.is_opaque_alias);
 }
 
-#include "../zen/zen_facts.h"
-#include "constants.h"
-#include "expr_internal.h"
-#include "analysis/move_check.h"
-#include "utils/utils.h"
-#include "../constants.h"
-#include "constants.h"
-#include "expr_internal.h"
-#include "analysis/move_check.h"
-#include "utils/utils.h"
-#include "parser.h"
-#include "constants.h"
-#include "expr_internal.h"
-#include "analysis/move_check.h"
-#include "utils/utils.h"
-#include "analysis/move_check.h"
-#include "utils/utils.h"
-#include "constants.h"
-#include "expr_internal.h"
-#include "analysis/move_check.h"
-#include "utils/utils.h"
-#include <ctype.h>
-#include "constants.h"
-#include "expr_internal.h"
-#include "analysis/move_check.h"
-#include "utils/utils.h"
-#include <libgen.h>
-#include "constants.h"
-#include "expr_internal.h"
-#include "analysis/move_check.h"
-#include "utils/utils.h"
-#include <stdio.h>
-#include "constants.h"
-#include "expr_internal.h"
-#include "analysis/move_check.h"
-#include "utils/utils.h"
-
-#include <stdlib.h>
-#include "constants.h"
-#include "expr_internal.h"
-#include "analysis/move_check.h"
-#include "utils/utils.h"
-#include <string.h>
-#include "constants.h"
-#include "expr_internal.h"
-#include "analysis/move_check.h"
-#include "utils/utils.h"
-
 // Kinds the type check of `let` lets through whatever the other side is.
 static int skips_value_check(Type *t)
 {

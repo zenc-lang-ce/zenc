@@ -679,11 +679,11 @@ ASTNode *parse_string_literal(ParserContext *ctx, Token t)
                     // To follow Rule 4.1, it should not be followed by a character that could be a
                     // hex digit if that character was intended to be literal. We check if there are
                     // MORE than 2 hex digits.
-                    if (i + 2 < str_len && isxdigit(content[i + 2]))
+                    if (i + 2 < str_len && isxdigit((unsigned char)content[i + 2]))
                     {
-                        if (i + 3 < str_len && isxdigit(content[i + 3]))
+                        if (i + 3 < str_len && isxdigit((unsigned char)content[i + 3]))
                         {
-                            if (i + 4 < str_len && isxdigit(content[i + 4]))
+                            if (i + 4 < str_len && isxdigit((unsigned char)content[i + 4]))
                             {
                                 // \xHHH... at least 3 digits. This is ambiguous/unterminated.
                                 zerror_at(t, "MISRA Rule 4.1: Hex escape sequence with more than 2 "

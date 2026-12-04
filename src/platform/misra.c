@@ -1092,7 +1092,7 @@ void misra_check_preprocessor_expression_parser(struct ParserContext *ctx, Token
     const char *p = expression;
     while (*p)
     {
-        while (*p && !isalpha(*p) && *p != '_')
+        while (*p && !isalpha((unsigned char)*p) && *p != '_')
         {
             p++;
         }
@@ -1102,7 +1102,7 @@ void misra_check_preprocessor_expression_parser(struct ParserContext *ctx, Token
         }
 
         const char *start = p;
-        while (isalnum(*p) || *p == '_')
+        while (isalnum((unsigned char)*p) || *p == '_')
         {
             p++;
         }
@@ -1119,11 +1119,11 @@ void misra_check_preprocessor_expression_parser(struct ParserContext *ctx, Token
         // Skip 'defined' operator
         if (strcmp(name, "defined") == 0)
         {
-            while (*p && !isalnum(*p) && *p != '_')
+            while (*p && !isalnum((unsigned char)*p) && *p != '_')
             {
                 p++;
             }
-            while (*p && (isalnum(*p) || *p == '_'))
+            while (*p && (isalnum((unsigned char)*p) || *p == '_'))
             {
                 p++;
             }

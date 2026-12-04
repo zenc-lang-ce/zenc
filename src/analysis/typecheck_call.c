@@ -206,7 +206,7 @@ static void check_format_string(TypeChecker *tc, ASTNode *call)
             }
 
             // Width.
-            while (isdigit(fmt[i]))
+            while (isdigit((unsigned char)fmt[i]))
             {
                 i++;
             }
@@ -230,7 +230,7 @@ static void check_format_string(TypeChecker *tc, ASTNode *call)
             if (fmt[i] == '.')
             {
                 i++;
-                while (isdigit(fmt[i]))
+                while (isdigit((unsigned char)fmt[i]))
                 {
                     i++;
                 }
