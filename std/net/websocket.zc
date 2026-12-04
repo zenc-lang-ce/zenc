@@ -10,6 +10,26 @@ struct WebSocket {
     // state, etc.
 }
 
+// The largest payload `recv` reads into memory, for one frame and for the
+// fragments of one message together. A larger frame is read and discarded, so
+// that the next frame still starts where `recv` reads.
+def _WS_MAX_PAYLOAD: u64 = 16777216;
+
+def _WS_OP_CONTINUATION: u8 = 0;
+def _WS_OP_TEXT: u8 = 1;
+def _WS_OP_BINARY: u8 = 2;
+def _WS_OP_CLOSE: u8 = 8;
+def _WS_OP_PING: u8 = 9;
+def _WS_OP_PONG: u8 = 10;
+
+// One frame, read whole: `data` holds `len` unmasked bytes and a terminating 0.
+struct _WsFrame {
+    fin: bool;
+    opcode: u8;
+    data: u8*;
+    len: usize;
+}
+
 impl WebSocket {
     fn from_stream(stream: TcpStream) -> WebSocket {
         return WebSocket { stream: stream };
@@ -55,18 +75,18 @@ impl WebSocket {
     }
     
     fn send(self, msg: String) -> Result<int> {
-        // Send a text frame (unmasked, server->client)
-        // Opcode 0x1 (Text)
-        // FIN bit set (0x80)
-        
-        let len = msg.length();
+        return self._send_frame(_WS_OP_TEXT, (u8*)msg.c_str(), msg.length());
+    }
+
+    // Sends one unmasked frame with FIN set, as a server does.
+    fn _send_frame(self, opcode: u8, data: u8*, len: usize) -> Result<int> {
         let header: u8[10];
-        let header_len = 0;
-        
-        header[0] = 0x81; // FIN + Text
-        
+        let header_len: usize = 0;
+
+        header[0] = 0x80 | opcode;
+
         if (len <= 125) {
-            header[1] = (u8)len; // No mask
+            header[1] = (u8)len;
             header_len = 2;
         } else if (len <= 65535) {
             header[1] = 126;
@@ -74,82 +94,155 @@ impl WebSocket {
             header[3] = (u8)(len & 0xFF);
             header_len = 4;
         } else {
-            // 64-bit length
             header[1] = 127;
-            // Assumes u64 support or just truncation for now if no u64 in this scope?
-            // len is usize (usually u64 on 64-bit).
-            // We write 8 bytes.
-            for(let i=0; i<8; i=i+1) {
-                header[2+i] = (u8)((len >> ((7-i)*8)) & 0xFF);
+            let len64 = (u64)len;
+            for (let i = 0; i < 8; i = i + 1) {
+                header[2 + i] = (u8)((len64 >> ((7 - i) * 8)) & 0xFF);
             }
             header_len = 10;
         }
-        
+
         self.stream.write(&header[0], header_len);
-        self.stream.write((u8*)msg.c_str(), len);
-        
+        self.stream.write(data, len);
+
         return Result<int>::Ok(0);
     }
-    
-    fn recv(self) -> Result<String> {
-        // Read simple frame
-        // This is blocking and naive.
-        
-        let head: u8[2];
-        let n = self.stream.read_exact((char*)&head[0], 2);
-        if (n.is_err()) { return Result<String>::Err("Read error"); }
-        
-        let b1 = head[0];
-        let b2 = head[1];
-        
-        let fin = (b1 & 0x80) != 0; 
-        // fin unused for now
-        
-        let opcode = b1 & 0x0F;
-        
-        if (opcode == 8) { return Result<String>::Err("Closed"); } 
-        if (opcode != 1) { return Result<String>::Err("Not text"); } 
-        
-        let masked = (b2 & 0x80) != 0;
-        let len_code = b2 & 0x7F;
-        
-        let len: usize = 0;
-        if (len_code <= 125) {
-            len = (usize)len_code;
-        } else if (len_code == 126) {
-            let len_buf: u8[2];
-            let res = self.stream.read_exact((char*)&len_buf[0], 2);
-            if (res.is_err()) return Result<String>::Err("Read len failed");
-            len = ((usize)len_buf[0] << 8) | (usize)len_buf[1];
-        } else {
-             return Result<String>::Err("Huge frames not supported");
+
+    // Reads `count` bytes and drops them.
+    fn _skip(self, count: u64) -> Result<int> {
+        let chunk: char[4096];
+        let left = count;
+        while (left > 0) {
+            let n: usize = left < 4096 ? (usize)left : 4096;
+            if (self.stream.read_exact(&chunk[0], n).is_err()) {
+                return Result<int>::Err("Read failed");
+            }
+            left = left - (u64)n;
         }
-        
+        return Result<int>::Ok(0);
+    }
+
+    // Reads one frame to its end, whatever its opcode, so that the next read
+    // starts at the next frame.
+    fn _read_frame(self) -> Result<_WsFrame> {
+        let head: u8[2];
+        if (self.stream.read_exact((char*)&head[0], 2).is_err()) {
+            return Result<_WsFrame>::Err("Read error");
+        }
+
+        let fin = (head[0] & 0x80) != 0;
+        let opcode: u8 = head[0] & 0x0F;
+        let masked = (head[1] & 0x80) != 0;
+        let len_code = head[1] & 0x7F;
+
+        let len64: u64 = (u64)len_code;
+        if (len_code == 126 || len_code == 127) {
+            let n: usize = len_code == 126 ? 2 : 8;
+            let len_buf: u8[8];
+            if (self.stream.read_exact((char*)&len_buf[0], n).is_err()) {
+                return Result<_WsFrame>::Err("Read len failed");
+            }
+            len64 = 0;
+            for (let i: usize = 0; i < n; i = i + 1) {
+                len64 = (len64 << 8) | (u64)len_buf[i];
+            }
+        }
+
         let mask_key: u8[4];
         if (masked) {
-            let mk_res = self.stream.read_exact((char*)&mask_key[0], 4);
-            if (mk_res.is_err()) { return Result<String>::Err("Read mask failed"); }
+            if (self.stream.read_exact((char*)&mask_key[0], 4).is_err()) {
+                return Result<_WsFrame>::Err("Read mask failed");
+            }
         }
-        
-        // Proper way:
+
+        if (len64 > _WS_MAX_PAYLOAD) {
+            if (self._skip(len64).is_err()) {
+                return Result<_WsFrame>::Err("Read failed");
+            }
+            return Result<_WsFrame>::Err("Frame too large");
+        }
+
+        let len = (usize)len64;
         let buf = alloc_n<u8>(len + 1);
-        let read_res = self.stream.read_exact((char*)buf, len);
-        if (read_res.is_err()) {
+        if (self.stream.read_exact((char*)buf, len).is_err()) {
             dealloc<u8>(buf);
-            return Result<String>::Err("Read failed");
+            return Result<_WsFrame>::Err("Read failed");
         }
-        
+
         if (masked) {
-            for(let i=0; i<len; i=i+1) {
+            for (let i: usize = 0; i < len; i = i + 1) {
                 buf[i] = buf[i] ^ mask_key[i % 4];
             }
         }
-        buf[len] = 0; // Null terminate
-        
-        // Debug
+        buf[len] = 0;
 
-        let s = String::new((char*)buf);
-        dealloc<u8>(buf);
-        return Result<String>::Ok(s);
+        return Result<_WsFrame>::Ok(_WsFrame { fin: fin, opcode: opcode, data: buf, len: len });
+    }
+
+    // Returns the next text message, joined from its fragments. Answers a ping
+    // with a pong and a close with a close; skips pongs.
+    fn recv(self) -> Result<String> {
+        let msg = String::new("");
+        let in_message = false;
+        let is_text = false;
+
+        while (true) {
+            let fr = self._read_frame();
+            if (fr.is_err()) {
+                return Result<String>::Err(fr.err);
+            }
+            let f = fr.unwrap();
+
+            if (f.opcode == _WS_OP_PING) {
+                self._send_frame(_WS_OP_PONG, f.data, f.len);
+                dealloc<u8>(f.data);
+                continue;
+            }
+            if (f.opcode == _WS_OP_PONG) {
+                dealloc<u8>(f.data);
+                continue;
+            }
+            if (f.opcode == _WS_OP_CLOSE) {
+                // The answer carries the status code of the close it answers.
+                self._send_frame(_WS_OP_CLOSE, f.data, f.len < 2 ? f.len : 2);
+                dealloc<u8>(f.data);
+                return Result<String>::Err("Closed");
+            }
+
+            if (f.opcode == _WS_OP_CONTINUATION) {
+                if (!in_message) {
+                    dealloc<u8>(f.data);
+                    return Result<String>::Err("Continuation without a message");
+                }
+            } else if (f.opcode == _WS_OP_TEXT || f.opcode == _WS_OP_BINARY) {
+                if (in_message) {
+                    dealloc<u8>(f.data);
+                    return Result<String>::Err("New message before the end of the last one");
+                }
+                in_message = true;
+                is_text = f.opcode == _WS_OP_TEXT;
+            } else {
+                dealloc<u8>(f.data);
+                return Result<String>::Err("Unknown opcode");
+            }
+
+            if (is_text) {
+                if ((u64)(msg.length() + f.len) > _WS_MAX_PAYLOAD) {
+                    // The rest of the message is left in the stream, and each of
+                    // its continuation frames gives "Continuation without a message".
+                    dealloc<u8>(f.data);
+                    return Result<String>::Err("Message too large");
+                }
+                msg.append_c((char*)f.data);
+            }
+            dealloc<u8>(f.data);
+
+            if (f.fin) {
+                if (!is_text) {
+                    return Result<String>::Err("Not text");
+                }
+                return Result<String>::Ok(msg);
+            }
+        }
     }
 }
