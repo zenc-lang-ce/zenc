@@ -183,6 +183,17 @@ static char *realpath_joined(const char *dir, const char *path)
     return resolved;
 }
 
+// `path`, written in the file `filename`, resolved: beside that file when it is there, else
+// from where zc runs (path_from_file_dir, the rule of the `//>` directives). NULL if neither.
+// (Its buffers are here, not in parse_top_level_nodes' frame.)
+static char *realpath_from_file(const char *filename, const char *path)
+{
+    char file_dir[MAX_PATH_LEN];
+    char beside[MAX_PATH_LEN * 2];
+    c_headers_directory_of(filename ? filename : "", file_dir, sizeof(file_dir));
+    return realpath(path_from_file_dir(file_dir, path, beside, sizeof(beside)), NULL);
+}
+
 static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
 {
     ASTNode *h = 0, *tl = 0;
@@ -263,7 +274,7 @@ static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
         {
             // Push to config.c_files immediately (module AST may be freed later)
             const char *path = attrs.link_path;
-            char *resolved = realpath(path, NULL);
+            char *resolved = realpath_from_file(ctx->current_filename, path);
             if (!resolved && ctx->config->root_path)
             {
                 // The path may be relative to the workspace/stdlib root

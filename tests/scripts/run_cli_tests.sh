@@ -635,6 +635,67 @@ else
     check "the build directives of an imported module apply" 0
 fi
 
+# The paths a module writes are relative to it, wherever the program is and zc runs: its
+# `include "x.h"` finds the header beside it, and a relative `//> include:`, `lib:` or `link:`
+# path, or `@link`, is taken from its directory. Two modules each have a header named local.h.
+mkdir -p "$workdir/modpaths/app" "$workdir/modpaths/libs/a/third" "$workdir/modpaths/libs/b/lib"
+printf 'static inline int mod_a_local(void) { return 1; }\n' > "$workdir/modpaths/libs/a/local.h"
+printf 'static inline int mod_a_third(void) { return 20; }\n' > "$workdir/modpaths/libs/a/third/third.h"
+printf 'static inline int mod_b_local(void) { return 300; }\n' > "$workdir/modpaths/libs/b/local.h"
+printf '//> include: third\ninclude "local.h"\ninclude <third.h>\n\nfn from_a() -> int { return mod_a_local() + mod_a_third(); }\n' \
+    > "$workdir/modpaths/libs/a/a.zc"
+printf 'include "local.h"\n\nfn from_b() -> int { return mod_b_local(); }\n' > "$workdir/modpaths/libs/b/b.zc"
+printf 'import "../libs/a/a.zc"\nimport "../libs/b/b.zc"\n\nfn main() {\n    printf("sum=%%d\\n", from_a() + from_b());\n}\n' \
+    > "$workdir/modpaths/app/main.zc"
+out_app=$(cd "$workdir/modpaths/app" && "$zc_path" run -q main.zc -o main 2>&1)
+out_top=$(cd "$workdir/modpaths" && "$zc_path" run -q app/main.zc -o main 2>&1)
+if echo "$out_app" | grep -q "sum=321" && echo "$out_top" | grep -q "sum=321"; then
+    check "a module's include \"x.h\" and //> include: are relative to it" 1
+else
+    check "a module's include \"x.h\" and //> include: are relative to it" 0
+    echo "$out_app" "$out_top" | head -8 | sed 's/^/      /'
+fi
+printf 'int mod_c_at(void) { return 5; }\n' > "$workdir/modpaths/libs/b/at.c"
+printf 'int mod_c_directive(void) { return 60; }\n' > "$workdir/modpaths/libs/b/directive.c"
+printf '//> link: directive.c\n@link("at.c")\n\nextern fn mod_c_at() -> int;\nextern fn mod_c_directive() -> int;\n\nfn from_c() -> int { return mod_c_at() + mod_c_directive(); }\n' \
+    > "$workdir/modpaths/libs/b/c.zc"
+printf 'import "../libs/b/c.zc"\n\nfn main() {\n    printf("c=%%d\\n", from_c());\n}\n' > "$workdir/modpaths/app/usec.zc"
+out_app=$(cd "$workdir/modpaths/app" && "$zc_path" run -q usec.zc -o usec 2>&1)
+out_top=$(cd "$workdir/modpaths" && "$zc_path" run -q app/usec.zc -o usec 2>&1)
+if echo "$out_app" | grep -q "c=65" && echo "$out_top" | grep -q "c=65"; then
+    check "a module's @link and //> link: files are relative to it" 1
+else
+    check "a module's @link and //> link: files are relative to it" 0
+    echo "$out_app" "$out_top" | head -8 | sed 's/^/      /'
+fi
+# The same modules under a directory with a space in its name, the program named by its full
+# path: each joined path is one argument to the C compiler.
+cp -r "$workdir/modpaths" "$workdir/mod paths"
+out_sum=$(cd "$workdir" && "$zc_path" run -q "$workdir/mod paths/app/main.zc" -o "$workdir/mod paths/main" 2>&1)
+out_c=$(cd "$workdir" && "$zc_path" run -q "$workdir/mod paths/app/usec.zc" -o "$workdir/mod paths/usec" 2>&1)
+if echo "$out_sum" | grep -q "sum=321" && echo "$out_c" | grep -q "c=65"; then
+    check "a module's paths are relative to it in a directory with a space" 1
+else
+    check "a module's paths are relative to it in a directory with a space" 0
+    echo "$out_sum" "$out_c" | head -8 | sed 's/^/      /'
+fi
+if command -v cc >/dev/null 2>&1 && command -v ar >/dev/null 2>&1; then
+    printf 'int mod_b_lib(void) { return 4000; }\n' > "$workdir/modpaths/libs/b/lib/blib.c"
+    cc -c "$workdir/modpaths/libs/b/lib/blib.c" -o "$workdir/modpaths/libs/b/lib/blib.o" &&
+        ar rcs "$workdir/modpaths/libs/b/lib/libzcmodb.a" "$workdir/modpaths/libs/b/lib/blib.o"
+    printf '//> lib: lib\n//> link: -lzcmodb\nextern fn mod_b_lib() -> int;\n\nfn from_lib() -> int { return mod_b_lib(); }\n' \
+        > "$workdir/modpaths/libs/b/withlib.zc"
+    printf 'import "../libs/b/withlib.zc"\n\nfn main() {\n    printf("lib=%%d\\n", from_lib());\n}\n' \
+        > "$workdir/modpaths/app/uselib.zc"
+    out=$(cd "$workdir/modpaths/app" && "$zc_path" run -q uselib.zc -o uselib 2>&1)
+    if echo "$out" | grep -q "lib=4000"; then
+        check "a module's //> lib: directory is relative to it" 1
+    else
+        check "a module's //> lib: directory is relative to it" 0
+        echo "$out" | head -8 | sed 's/^/      /'
+    fi
+fi
+
 # --- Linkage of the program's functions --------------------------------------
 
 # With --prune-unused, a build of the generated C alone makes the functions that are not `main`

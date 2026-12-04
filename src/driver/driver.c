@@ -143,7 +143,7 @@ static int compile_in_context(ZenCompiler *compiler, ParserContext *ctx)
     }
     record_parsed_source(ctx, compiler->config.input_file, src);
 
-    scan_build_directives(ctx, src);
+    scan_file_build_directives(ctx, src, compiler->config.input_file);
 
     Lexer l;
     lexer_init(&l, src, ctx->config, ctx->current_filename);
@@ -222,7 +222,7 @@ static int compile_in_context(ZenCompiler *compiler, ParserContext *ctx)
                 fflush(stdout);
             }
 
-            scan_build_directives(ctx, extra_src);
+            scan_file_build_directives(ctx, extra_src, extra_path);
             Lexer extra_l;
             lexer_init(&extra_l, extra_src, ctx->config, ctx->current_filename);
             ASTNode *extra_root = parse_program_nodes(ctx, &extra_l);

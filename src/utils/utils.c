@@ -5,6 +5,7 @@
 #include "zprep.h"
 #include "cmd.h"
 #include "platform/os.h"
+#include "utils/c_headers.h"
 #include <sys/stat.h>
 #include <stdarg.h>
 
@@ -689,9 +690,56 @@ int is_safe_pkg_config_spec(const char *libs)
     return 1;
 }
 
+const char *path_from_file_dir(const char *base_dir, const char *word, char *out, size_t out_size)
+{
+    struct stat st;
+    if (!base_dir || !base_dir[0] || z_is_abs_path(word) || word[0] == '-')
+    {
+        return word;
+    }
+    c_headers_join_path(base_dir, word, out, out_size);
+    return stat(out, &st) == 0 ? out : word;
+}
+
+// `value`, what a `//> link:` gives the linker, with each path in it from `base_dir`
+// (path_from_file_dir): `impl.c` beside the file, as one flag (append_flag) though the file's
+// directory may have a space in it. Flags, quoted words and spacing are as written.
+static void link_value_from_file_dir(const char *base_dir, const char *value, char *out,
+                                     size_t out_size)
+{
+    out[0] = '\0';
+    for (const char *p = value; *p;)
+    {
+        size_t len = 0;
+        while (p[len] && isspace((unsigned char)p[len]) == isspace((unsigned char)*p))
+        {
+            len++;
+        }
+        char word[MAX_PATH_LEN], joined[MAX_PATH_LEN * 2];
+        snprintf(word, sizeof(word), "%.*s", (int)len, p);
+        const char *path = word;
+        if (!isspace((unsigned char)*p) && !strpbrk(word, "\"'"))
+        {
+            path = path_from_file_dir(base_dir, word, joined, sizeof(joined));
+        }
+        if (path == joined)
+        {
+            append_flag(out, out_size, NULL, joined);
+        }
+        else
+        {
+            size_t used = strlen(out);
+            str_appendf(out, out_size, &used, "%s", word);
+        }
+        p += len;
+    }
+}
+
 // Appends `prefix` followed by each word of `value` (separated by spaces) to the flags in `dst`,
-// as `//> include:`, `lib:` and `framework:` do with -I, -L and -framework.
-static void append_prefixed_words(char *dst, size_t dst_size, const char *value, const char *prefix)
+// as `//> include:`, `lib:` and `framework:` do with -I, -L and -framework; a word is a path from
+// `base_dir` (path_from_file_dir).
+static void append_prefixed_words(char *dst, size_t dst_size, const char *value, const char *prefix,
+                                  const char *base_dir)
 {
     const char *dp = value;
     while (*dp)
@@ -717,6 +765,13 @@ static void append_prefixed_words(char *dst, size_t dst_size, const char *value,
         }
         word[len] = '\0';
 
+        char joined[MAX_PATH_LEN * 2];
+        if (path_from_file_dir(base_dir, word, joined, sizeof(joined)) == joined)
+        {
+            // One flag, though the file's directory may have a space in it.
+            append_flag(dst, dst_size, prefix, joined);
+            continue;
+        }
         char flag[MAX_PATH_LEN + 32];
         snprintf(flag, sizeof(flag), "%s%s", prefix, word);
         append_flag_list(dst, dst_size, flag);
@@ -725,6 +780,16 @@ static void append_prefixed_words(char *dst, size_t dst_size, const char *value,
 
 void scan_build_directives(ParserContext *ctx, const char *src)
 {
+    scan_file_build_directives(ctx, src, NULL);
+}
+
+void scan_file_build_directives(ParserContext *ctx, const char *src, const char *path)
+{
+    char base_dir[MAX_PATH_LEN] = "";
+    if (path)
+    {
+        c_headers_directory_of(path, base_dir, sizeof(base_dir));
+    }
     ZenCompiler *compiler = ctx->compiler;
     // Without a compiler (the language server) there is no build for the flags to go to.
     if (!compiler)
@@ -782,7 +847,9 @@ void scan_build_directives(ParserContext *ctx, const char *src)
                 {
                     directive_val++;
                 }
-                append_flag_list(compiler->link_flags, sizeof(compiler->link_flags), directive_val);
+                char link_value[MAX_PATH_LEN * 4];
+                link_value_from_file_dir(base_dir, directive_val, link_value, sizeof(link_value));
+                append_flag_list(compiler->link_flags, sizeof(compiler->link_flags), link_value);
             }
             else if (0 == strncmp(directive, "cflags:", 7))
             {
@@ -796,17 +863,17 @@ void scan_build_directives(ParserContext *ctx, const char *src)
             else if (0 == strncmp(directive, "include:", 8))
             {
                 append_prefixed_words(compiler->cflags, sizeof(compiler->cflags), directive + 8,
-                                      "-I");
+                                      "-I", base_dir);
             }
             else if (strncmp(directive, "lib:", 4) == 0)
             {
                 append_prefixed_words(compiler->link_flags, sizeof(compiler->link_flags),
-                                      directive + 4, "-L");
+                                      directive + 4, "-L", base_dir);
             }
             else if (strncmp(directive, "framework:", 10) == 0)
             {
                 append_prefixed_words(compiler->link_flags, sizeof(compiler->link_flags),
-                                      directive + 10, "-framework ");
+                                      directive + 10, "-framework ", NULL);
             }
             else if (strncmp(directive, "define:", 7) == 0)
             {
