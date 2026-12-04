@@ -1,3 +1,30 @@
+raw {
+#if defined(_WIN32)
+#include <windows.h>
+#include <ntsecapi.h>
+#elif defined(__linux__)
+#include <sys/random.h>
+#endif
+
+// Fills *seed with random bytes from the system. Returns 0 when there is no such source.
+static int _z_hash_random_seed(size_t *seed) {
+#if defined(_WIN32)
+    return RtlGenRandom(seed, sizeof(*seed)) ? 1 : 0;
+#elif defined(__linux__)
+    return getrandom(seed, sizeof(*seed), 0) == (ssize_t)sizeof(*seed);
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    arc4random_buf(seed, sizeof(*seed));
+    return 1;
+#else
+    (void)seed;
+    return 0;
+#endif
+}
+}
+
+extern fn _z_hash_random_seed(seed: usize*) -> c_int;
+
+// The FNV-1a offset basis, until the program starts: then a random value replaces it.
 let __zen_hash_seed: usize = 14695981039346656037;
 def _HASH_MAGIC: usize = 1099511628211;
 
@@ -22,7 +49,20 @@ fn hash_compute(data: const void*, len: usize) -> usize {
     return hash;
 }
 
-// Set a new seed for hashing algorithms
+// A seed known in advance lets anyone work out keys that land in the same slot of a Map or a
+// Set, and a few thousand of them make each insertion walk past all the others (hash flooding).
+// The seed is chosen from the system's random source when the program starts, before any
+// thread can hash with it. Without such a source it stays the FNV-1a offset basis.
+@constructor
+fn _hash_seed_from_system() {
+    let seed: usize = 0;
+    if (_z_hash_random_seed(&seed) != 0) {
+        __zen_hash_seed = seed;
+    }
+}
+
+// Set a new seed for hashing algorithms, e.g. a fixed one for runs that must repeat.
+// A Map or a Set that already holds values must not be used after it changes.
 // Example: hash_set_seed((usize)Time::now())
 fn hash_set_seed(seed: usize) {
     __zen_hash_seed = seed;
