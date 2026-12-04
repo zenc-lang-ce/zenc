@@ -110,5 +110,13 @@ void repl_state_init(ReplState *state, const char *self_path, ZenCompiler *compi
 void repl_state_free(ReplState *state);
 void repl_save_history(ReplState *state);
 void repl_history_add(ReplState *state, const char *line);
+/* Drops the last entry of the history. */
+void repl_history_drop_last(ReplState *state);
+
+/* The arena is rewound after every line, so what the session keeps from one line to the next
+ * (history, symbols, watches, docs) lives in libc memory: these copy into it, and libc_free
+ * releases it. */
+char *repl_keep_string(const char *text);
+void *repl_keep_realloc(void *ptr, size_t size);
 
 #endif /* REPL_STATE_H */

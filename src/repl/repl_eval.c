@@ -325,12 +325,14 @@ void repl_load_docs(ReplState *state)
         // Free previously allocated docs before reloading
         for (int j = 0; j < state->doc_count; j++)
         {
-            zfree(state->docs[j].name);
-            zfree(state->docs[j].doc);
+            libc_free(state->docs[j].name);
+            libc_free(state->docs[j].doc);
         }
-        zfree(state->docs);
+        libc_free(state->docs);
         state->doc_count = cJSON_GetArraySize(json);
-        state->docs = calloc((size_t)(state->doc_count + 1), sizeof(ReplDoc));
+        size_t docs_size = (size_t)(state->doc_count + 1) * sizeof(ReplDoc);
+        state->docs = repl_keep_realloc(NULL, docs_size);
+        memset(state->docs, 0, docs_size);
         cJSON *item = NULL;
         int i = 0;
         cJSON_ArrayForEach(item, json)
@@ -339,11 +341,11 @@ void repl_load_docs(ReplState *state)
             cJSON *doc = cJSON_GetObjectItem(item, "doc");
             if (cJSON_IsString(name))
             {
-                state->docs[i].name = xstrdup(name->valuestring);
+                state->docs[i].name = repl_keep_string(name->valuestring);
             }
             if (cJSON_IsString(doc))
             {
-                state->docs[i].doc = xstrdup(doc->valuestring);
+                state->docs[i].doc = repl_keep_string(doc->valuestring);
             }
             i++;
         }
@@ -384,16 +386,17 @@ static void repl_add_symbol(ReplState *state, const char *name)
     if (state->symbol_count >= state->symbol_cap)
     {
         state->symbol_cap = state->symbol_cap ? state->symbol_cap * 2 : 64;
-        state->symbols = realloc(state->symbols, (size_t)(state->symbol_cap) * sizeof(char *));
+        state->symbols =
+            repl_keep_realloc(state->symbols, (size_t)(state->symbol_cap) * sizeof(char *));
     }
-    state->symbols[state->symbol_count++] = xstrdup(name);
+    state->symbols[state->symbol_count++] = repl_keep_string(name);
 }
 
 void repl_update_symbols(ReplState *state)
 {
     for (int i = 0; i < state->symbol_count; i++)
     {
-        zfree(state->symbols[i]);
+        libc_free(state->symbols[i]);
     }
     state->symbol_count = 0;
     static const char *STDLIB_TYPES[] = {"Vec", "String", "Map", "Set", "Slice", "Regex", NULL};

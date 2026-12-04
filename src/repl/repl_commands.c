@@ -64,7 +64,7 @@ static int cmd_reset(ReplState *state, const char *args)
     (void)args;
     for (int i = 0; i < state->history_len; i++)
     {
-        zfree(state->history[i]);
+        libc_free(state->history[i]);
     }
     state->history_len = 0;
     printf("History cleared.\n");
@@ -91,8 +91,7 @@ static int cmd_undo(ReplState *state, const char *args)
     (void)args;
     if (state->history_len > 0)
     {
-        state->history_len = state->history_len - 1;
-        zfree(state->history[state->history_len]);
+        repl_history_drop_last(state);
         printf("Removed last entry.\n");
     }
     else
@@ -107,7 +106,7 @@ static int cmd_delete(ReplState *state, const char *args)
     int idx = (int)strtol(args, NULL, 10) - 1;
     if (idx >= 0 && idx < state->history_len)
     {
-        zfree(state->history[idx]);
+        libc_free(state->history[idx]);
         for (int i = idx; i < state->history_len - 1; i++)
         {
             state->history[i] = state->history[i + 1];
@@ -429,7 +428,7 @@ static int cmd_watch(ReplState *state, const char *args)
     {
         if (state->watches_len < REPL_MAX_WATCHES)
         {
-            state->watches[state->watches_len++] = xstrdup(expr);
+            state->watches[state->watches_len++] = repl_keep_string(expr);
             printf("Watching: %s\n", expr);
         }
         else
@@ -459,7 +458,7 @@ static int cmd_unwatch(ReplState *state, const char *args)
     int idx = (int)strtol(args, NULL, 10) - 1;
     if (idx >= 0 && idx < state->watches_len)
     {
-        zfree(state->watches[idx]);
+        libc_free(state->watches[idx]);
         for (int i = idx; i < state->watches_len - 1; i++)
         {
             state->watches[i] = state->watches[i + 1];
