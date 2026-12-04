@@ -454,13 +454,13 @@ static char *get_word_at(const char *src, int line, int col)
 
     // Boundary checks: move start to beginning of word
     const char *start = p;
-    while (start > src && (isalnum(*(start - 1)) || *(start - 1) == '_'))
+    while (start > src && (isalnum((unsigned char)*(start - 1)) || *(start - 1) == '_'))
     {
         start--;
     }
     // move end to end of word
     const char *end = p;
-    while (*end && (isalnum(*end) || *end == '_'))
+    while (*end && (isalnum((unsigned char)*end) || *end == '_'))
     {
         end++;
     }
@@ -3006,7 +3006,7 @@ cJSON *lsp_signature_help(const char *uri, int line, int col)
         {
             // Found open paren
             const char *ident_end = p - 1;
-            while (ident_end >= pf->source && isspace(*ident_end))
+            while (ident_end >= pf->source && isspace((unsigned char)*ident_end))
             {
                 ident_end--;
             }
@@ -3015,7 +3015,7 @@ cJSON *lsp_signature_help(const char *uri, int line, int col)
                 break;
             }
             const char *ident_start = ident_end;
-            while (ident_start >= pf->source && (isalnum(*ident_start) || *ident_start == '_'))
+            while (ident_start >= pf->source && (isalnum((unsigned char)*ident_start) || *ident_start == '_'))
             {
                 ident_start--;
             }

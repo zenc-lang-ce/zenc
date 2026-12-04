@@ -98,7 +98,7 @@ int get_visible_length(const char *str)
             {
                 in_esc = 0;
             }
-            if (isalpha(*str))
+            if (isalpha((unsigned char)*str))
             {
                 in_esc = 0; // Terminating char
             }
@@ -176,13 +176,13 @@ void repl_highlight(const char *buf, int cursor_pos)
             }
             break;
         }
-        else if (*p == ':' && isalpha(p[1]))
+        else if (*p == ':' && isalpha((unsigned char)p[1]))
         {
             if (use_color)
             {
                 printf("\033[1;35m");
             }
-            while (*p && !isspace(*p))
+            while (*p && !isspace((unsigned char)*p))
             {
                 putchar(*p);
                 p++;
@@ -192,13 +192,13 @@ void repl_highlight(const char *buf, int cursor_pos)
                 printf("\033[0m");
             }
         }
-        else if (isdigit(*p))
+        else if (isdigit((unsigned char)*p))
         {
             if (use_color)
             {
                 printf("\033[1;35m");
             }
-            while (isdigit(*p) || *p == '.' || *p == 'x' || *p == 'X')
+            while (isdigit((unsigned char)*p) || *p == '.' || *p == 'x' || *p == 'X')
             {
                 putchar(*p);
                 p++;
@@ -276,10 +276,10 @@ void repl_highlight(const char *buf, int cursor_pos)
             }
             p++;
         }
-        else if (isalpha(*p) || *p == '_')
+        else if (isalpha((unsigned char)*p) || *p == '_')
         {
             const char *start = p;
-            while (isalnum(*p) || *p == '_')
+            while (isalnum((unsigned char)*p) || *p == '_')
             {
                 p++;
             }
@@ -317,7 +317,7 @@ void repl_highlight(const char *buf, int cursor_pos)
                 if (!is_keyword && !is_type)
                 {
                     const char *peek = p;
-                    while (*peek && isspace(*peek))
+                    while (*peek && isspace((unsigned char)*peek))
                     {
                         peek++;
                     }
@@ -334,11 +334,11 @@ void repl_highlight(const char *buf, int cursor_pos)
                     int has_upper = 0;
                     for (int i = 0; word[i]; i++)
                     {
-                        if (islower(word[i]))
+                        if (islower((unsigned char)word[i]))
                         {
                             all_upper = 0;
                         }
-                        if (isupper(word[i]))
+                        if (isupper((unsigned char)word[i]))
                         {
                             has_upper = 1;
                         }

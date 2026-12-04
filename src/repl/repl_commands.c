@@ -150,7 +150,7 @@ static int cmd_imports(ReplState *state, const char *args)
 static int cmd_show(ReplState *state, const char *args)
 {
     const char *name = args;
-    while (*name && isspace(*name))
+    while (*name && isspace((unsigned char)*name))
     {
         name++;
     }
@@ -1217,11 +1217,11 @@ int repl_dispatch_command(ReplState *state, const char *cmd_buf)
         if (strncmp(cmd_start, command_table[i].name, (size_t)(name_len)) == 0)
         {
             char next = cmd_start[name_len];
-            if (next == 0 || isspace(next))
+            if (next == 0 || isspace((unsigned char)next))
             {
                 /* Extract argument (everything after the command name + whitespace) */
                 const char *args = cmd_start + name_len;
-                while (*args && isspace(*args))
+                while (*args && isspace((unsigned char)*args))
                 {
                     args++;
                 }

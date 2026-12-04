@@ -26,7 +26,7 @@ static char *clean_comment_content(const char *content)
     while (*in)
     {
         // Skip leading whitespace on each line
-        while (*in && isspace(*in))
+        while (*in && isspace((unsigned char)*in))
         {
             in++;
         }
@@ -95,7 +95,7 @@ static char *clean_comment_content(const char *content)
     *out = 0;
 
     // Trim trailing newlines
-    while (out > result && isspace(*(out - 1)))
+    while (out > result && isspace((unsigned char)*(out - 1)))
     {
         *(--out) = 0;
     }
