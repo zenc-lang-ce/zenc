@@ -1,4 +1,4 @@
-// test_websocket_frames: WebSocket::recv reads every frame to its end, answers pings and closes, and joins fragments
+// test_websocket_frames: WebSocket::recv reads every frame to its end, answers pings and closes, joins fragments, and rejects invalid control frames
 import "std/net/websocket.zc"
 import "std/thread.zc"
 
@@ -211,4 +211,60 @@ test "a message larger than 16 MiB in fragments under 16 MiB is rejected" {
     t.join();
     c.close();
     dealloc<char>(big);
+}
+
+// Sends one frame that breaks a rule of control frames; `recv` should give
+// "Protocol error" and answer with a close with the status code 1002.
+fn protocol_error(port: int, b0: u8, payload: char*, len: usize) -> bool {
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(port);
+        assert(recv_err_is(&ws, "Protocol error"), "an invalid control frame should give Protocol error");
+    }).unwrap();
+    let c = connect_ws(port);
+    send_frame(&c, b0, payload, len);
+    let reply: char[128];
+    let rlen: usize = 0;
+    let op = read_reply(&c, &reply[0], &rlen);
+    t.join();
+    c.close();
+    return op == 0x88 && rlen == 2 && (u8)reply[0] == 0x03 && (u8)reply[1] == 0xEA;
+}
+
+test "a control frame longer than 125 bytes is a protocol error" {
+    let big: char[126];
+    for (let i = 0; i < 126; i = i + 1) {
+        big[i] = 'x';
+    }
+    assert(protocol_error(9208, 0x89, &big[0], 126), "a ping of 126 bytes should be answered with close 1002");
+    assert(protocol_error(9209, 0x8A, &big[0], 126), "a pong of 126 bytes should be answered with close 1002");
+    assert(protocol_error(9210, 0x88, &big[0], 126), "a close of 126 bytes should be answered with close 1002");
+}
+
+test "a control frame without FIN is a protocol error" {
+    assert(protocol_error(9211, 0x09, "ab", 2), "a ping without FIN should be answered with close 1002");
+}
+
+test "a close with a 1-byte payload is a protocol error" {
+    let one: char[1] = [0x03];
+    assert(protocol_error(9212, 0x88, &one[0], 1), "a close of 1 byte should be answered with close 1002");
+}
+
+test "a ping of 125 bytes is answered" {
+    let big: char[126];
+    for (let i = 0; i < 125; i = i + 1) {
+        big[i] = 'y';
+    }
+    big[125] = 0;
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9213);
+        assert(recv_is(&ws, "hi"), "recv after a ping of 125 bytes should return the next message");
+    }).unwrap();
+    let c = connect_ws(9213);
+    send_frame(&c, 0x89, &big[0], 125);
+    send_frame(&c, 0x81, "hi", 2);
+    let reply: char[128];
+    let len: usize = 0;
+    assert(read_reply(&c, &reply[0], &len) == 0x8A && len == 125, "a ping of 125 bytes should get a pong of 125 bytes");
+    t.join();
+    c.close();
 }
