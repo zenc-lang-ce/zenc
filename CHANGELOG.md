@@ -3,7 +3,54 @@
 The most significant changes of each release. Every change is listed in the [full changelog](https://zenc-lang-ce.github.io/docs/changelog/).
 
 ## 0.5.2 (WIP)
-Mainly a bug-fix release, with some improvements and new features.
+
+Mainly a bug-fix release, but a large one. `zc build` and `zc run` now run the same
+typechecker as `zc check`: what only `zc check` used to catch is a warning in a build,
+and becomes an error in 0.6, so this is the release to clean those warnings up. Large
+programs compile much faster, and the new `--incremental` mode compiles again only the
+modules that changed. Modules can import each other, and imports with an alias behave
+as documented. The language server shows the same errors as a build, and hover, go to
+definition, rename and completion work across modules. The standard library fixes many
+memory-safety bugs. A few changes may need edits to existing code: see *Before you
+upgrade*.
+
+### Highlights
+- **One typechecker for check and build.** `zc build`/`zc run` report what `zc check`
+  rejects as warnings (errors with `--misra`, and from 0.6), and `zc check` accepts what
+  a build compiles (SIMD, `comptime`, closures...).
+- **Faster compiles.** Compile time no longer grows with the square of the number of
+  structs, enums, functions or generic instances (16,000 enums: 29 s → under 1 s), and
+  the language server indexes a 16,000-file workspace in about 1 s instead of 8.
+- **Incremental builds.** `zc build --incremental` splits the C by module, compiles it
+  in parallel and, on the next build, compiles again only what changed.
+- **Modules.** Two modules can import each other; aliased and selective imports
+  (`import { f } from`, `as *`) find their functions, types, aliases and globals, and
+  each module's globals are its own.
+- **Language server.** The editor shows the errors and warnings of a build; hover, go
+  to definition, references and rename follow the declaration a name resolves to;
+  completion, auto-import code actions and completion of import paths.
+- **Better diagnostics.** "Did you mean ...?" for undefined names, types named as you
+  wrote them (`Vec<i32>`), unreachable code is a warning, and `-Werror`/`--warn-errors`
+  work on the compiler's own warnings.
+- **Safety.** `zc check`, `zc-doc` and the language server no longer load or run the
+  plugins a project imports: opening a project in the editor runs none of its code.
+- **Standard library.** Fixes in `Map`, `Vec`, `String` (UTF-8), `JsonValue`, `File`,
+  `Url`, `StaticArena` and `Random`: infinite loops, leaks, overflows and reads past
+  the end of buffers.
+- **New:** `--prune-unused` leaves unreached functions out of the generated C.
+
+### Before you upgrade
+- A plain `"..."` no longer interpolates and keeps its braces: a `"total: {n}"` written
+  for 0.4 prints `{n}`. Add the `f`.
+- The values of a struct literal and the variants of an enum need commas:
+  `Point{x: 1 y: 2}` is an error.
+- `print`, `println`, `eprint` and `eprintln` need `import "std/io.zc"`.
+- Two globals or `def`s with the same name are an error ("Redefinition of global").
+- `@cfg` on an `import` is followed: an import whose condition doesn't hold is not read,
+  so a program that used its declarations no longer finds them.
+- A build with `-Werror` now fails on the new typechecker warnings.
+- `Slice_X` names, `Enum_Variant` names and the `cap` field of a slice are deprecated
+  and removed in 0.6.
 
 ### Changes
 - Compile time no longer grows with the square of the number of structs, enums, globals, functions, generic instances or matches on enums: a program of 16,000 structs transpiles in about 0.2 s instead of 3 s, 16,000 enums with a match each in under 1 s instead of 29 s, and 8,000 instances of a generic in 0.6 s and 253 MB instead of 16 s and 5.7 GB. The language server indexes a workspace of 16,000 files in about 1 s instead of 8. [#526](https://github.com/zenc-lang-ce/zenc/pull/526)
@@ -24,7 +71,14 @@ Mainly a bug-fix release, with some improvements and new features.
 - The values of a struct literal are separated by commas, as arrays, calls and tuples are: `Point{x: 1 y: 2}` and `f32x4{1.0 2.0 3.0 4.0}` are the error "Expected ',' or '}' after a value of the 'Point' literal". The comma was optional, so `f32x4{1.0 -2.0 3.0 4.0}` read `1.0 -2.0` as the subtraction `1.0 - 2.0` and gave a vector of 3 values and a 0. A comma after the last value is still allowed. The same for the variants of an enum: `enum Color { Red Green Blue }` is the error "Expected ',' or '}' after the variant 'Red' of enum 'Color'", and any other token between two variants (`Red; Green`), which was skipped, is an error too.
 
 ### Fixes
+- A flag given to `zc` with a space or a quote in it reaches the C compiler as one argument, as it was given: `-I "my headers"`, `-L "C:\Program Files\lib"`, `'-DGREETING="hello world"'`. The flags were joined with spaces and split again at each space, so the C compiler got `-Imy` and `headers`, and the quotes were dropped. `//> cflags:` and `//> link:` are still split at spaces, as before.
+- A name given to `--cc` longer than 255 characters is the error "the C compiler given to '--cc' is longer than 255 characters". It was cut at 255, and on Windows the `.exe` added to it was written past the end of its buffer.
+- `driver_compile` (`zc_driver.h`) closes the temporary file it opens for hoisted code, however the compilation ends; a program that compiled again and again in the same process kept one more file open each time. The buffer that reads a `zenc.json` is freed after the file is parsed; it stayed in the compiler's memory.
+- A `//> pkg-config:` directive takes package names only: one with a word that starts with `-` (`//> pkg-config: --define-variable=prefix=/tmp gtk+-3.0`) is not run, and warns. The word reached `pkg-config` as an option, from `zc build` and also from the language server, which runs the directives of a file as soon as it is opened.
+- The language server no longer hangs indexing a workspace whose `.gitignore` has a pattern with many `*` (`*a*a*a*a*a*a*b`): it tried every `*` again on each mismatch, in exponential time, and now matches in linear time. A `Content-Length` too large for an `int` (`4294967306`) stops the server, as one past 10 MB does; it was cut to an `int`, so the server read the next 10 bytes as a message and the rest of the stream as headers.
+- `break 'outer;` and `continue 'outer;` are the error "A label is a name, without a quote: 'break outer;'". A label is written `outer:` and named `break outer;`; the parser took a character literal as a label, so `'outer` read as the label `o` followed by the statement `uter`, with the warning "Unreachable code detected".
 - `@cfg` on an `import` is followed: `@cfg(X) import "f.zc"` reads `f.zc` only when the condition holds for this compilation (the `-D` flags and `//> define:` of the files read so far, the C compiler, the system). The `@cfg` was ignored and the file always read, so two files with the same declarations, each imported under its condition, were "Redefinition of function" errors. An import whose condition does not hold is not looked for, so the file need not exist. A program that used what such an import declared no longer finds it. The language server still reads every import. [#525](https://github.com/zenc-lang-ce/zenc/pull/525)
+- `@cfg` on a `raw` block and on an `include` is followed, as on an `import`: a block or an `include` whose condition does not hold is left out. Both were kept whatever the condition, so a block written for another platform was compiled, two blocks defining the same function under different conditions were a C redefinition, and an `include` of a header the system doesn't have failed the build. A header left out is not read either, so `zc check` no longer knows its declarations. The language server still keeps every block and `include`. [#544](https://github.com/zenc-lang-ce/zenc/pull/544)
 - `zc check` reports the address of a parameter that outlives the call, as it does for a local: `*out = &param`, `h.p = &param` or `slots[0] = &param` through a pointer the caller gave, and `return &param`. It took a parameter for storage of the caller, so the caller kept a pointer into a frame that was gone.
 - A chain of imports more than 64 deep (a file imports one that imports another...) is the error "Imports are nested more than 64 levels deep". The compiler crashed instead, from about 95 levels on a 1 MB stack (the default on Windows) and about 820 on an 8 MB one; a chain of 65 to about 820 levels, which compiled on an 8 MB stack, is now that error. Each level also takes less stack. [#524](https://github.com/zenc-lang-ce/zenc/pull/524)
 - `ZC_ROOT` may name an installation prefix, the directory given to `make install`: `ZC_ROOT=PREFIX` finds the standard library in `PREFIX/share/zenc`, as an installed `zc` finds it itself, and reads the `zenc.json` there. It looked for `PREFIX/std.zc` only, so a `zc` copied away from its prefix, or a prefix moved after install, didn't find its standard library, and `zenc.json` was read from the prefix it was built for. [#523](https://github.com/zenc-lang-ce/zenc/pull/523)
@@ -68,6 +122,7 @@ Mainly a bug-fix release, with some improvements and new features.
 - A generic that names a bigger instance of itself (`next: Node<Node<T>>*` in `struct Node<T>`, or `f<T*>(&x)` inside `fn f<T>`) is the error "The instance of 'Node' nests its types more than 64 deep"; the compiler made instances until it ran out of memory or stack. A generic with thousands of statements or fields, more than 128 blocks one inside another ("Blocks nested too deep"), and tens of thousands of comments in a row no longer crash the compiler: each one took a stack frame.
 - Standard library:
   - The seed of the hashes of `Map` and `Set` (`std/hash.zc`) is chosen from the system's random source when the program starts (`arc4random` on macOS and the BSDs, `getrandom` on Linux, `RtlGenRandom` on Windows); it was a constant, so anyone could work out keys that land in the same slot, and a few thousand of them, in a JSON object parsed by a server for example, made each insertion walk past all the others. The order in which a `Map` lists its keys changes from one run to the next; `hash_set_seed` still fixes the seed. `Map::put` allocates its copy of the key with `alloc_n`, as `remove` and `free` release it; it took it from `strdup`, which under `--misra` the Map never released, and did not check it.
+  - `std/net/http.zc`: the handler of a `Server` gets the headers of the request in `req.headers`, and `fetch` returns those of the response in `res.headers`; both were always empty. A header value keeps the text after its first `:` (`12:30:00`). A header of the response with a line break in it is left out, with a warning, and `fetch` does not send a URL with one (status 0): either would end the line there and let what follows be read as more headers or another message. A request no longer leaks the strings of its lines (10 allocations per request and `fetch`); `Request` and `Response` free their headers when they are dropped.
   - `Command` runs its program with its arguments as they are, without a shell (`posix_spawnp`; `CreateProcess` on Windows): an argument with shell characters (`;`, `$(...)`) ran them, and one with spaces became several. `Output.exit_code` and `status()` give the program's exit code (they gave the wait status, 256 for an exit of 1), or -1 when it cannot be started. A shell command (`dir` on Windows, a pipe) is now run through the shell explicitly: `Command::new("cmd").arg("/c").arg("dir")`.
   - `String::insert_rune` into a zeroed `String` (`String {}`) leaves a terminated string; it inserted the bytes without a terminator, and the string read as empty.
   - `alloc_n`, `realloc_n` and `Arena::alloc_n` of more values than a `usize` can count give NULL, and `Arena::alloc_bytes` and `String::substring` no longer let a sum wrap around past their bounds; the size wrapped around to a small number and the memory given was smaller than asked for. `Vec` no longer doubles its capacity past what a `usize` holds.

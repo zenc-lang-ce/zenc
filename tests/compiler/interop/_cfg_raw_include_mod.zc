@@ -1,0 +1,34 @@
+// Imported by test_cfg_raw_include*.zc: raw blocks and includes under @cfg in a module.
+@cfg(CFG_RAW_ON)
+include <ctype.h>
+@cfg(not(CFG_RAW_ON))
+include <stdlib.h>
+@cfg(CFG_RAW_NEVER)
+include <zc_cfg_raw_mod_no_such_header.h>
+
+@cfg(CFG_RAW_ON)
+raw {
+    static int cfg_raw_mod_value(void) { return toupper('a') == 'A' ? 30 : 0; }
+}
+@cfg(not(CFG_RAW_ON))
+raw {
+    static int cfg_raw_mod_value(void) { return abs(-300); }
+}
+extern fn cfg_raw_mod_value() -> int;
+
+// The same block as the file importing this one, under the same condition: emitted once.
+@cfg(any(CFG_RAW_ON, CFG_RAW_NEVER))
+raw {
+    static int cfg_raw_shared(void) { return 6; }
+}
+
+// The same block as the file importing this one writes without a @cfg: emitted once.
+@cfg(CFG_RAW_ON)
+raw {
+    static int cfg_raw_plain(void) { return 7; }
+}
+
+// A header imported under a @cfg that does not hold, and plainly by the file importing this
+// one: the @cfg is the import's, and the header is still included for the plain import.
+@cfg(CFG_RAW_NEVER)
+import "_cfg_raw_include_local.h"

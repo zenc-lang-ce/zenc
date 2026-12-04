@@ -350,7 +350,9 @@ DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l)
                 zpanic_at(lexer_peek(l), "Expected ) after @cfg(...)");
                 return (DeclarationAttributes){0};
             }
-            if (!holds)
+            // The language server has no command line and no target, so no defines: it shows
+            // every declaration whatever its @cfg, and drops nothing.
+            if (!holds && !ctx->config->mode_lsp)
             {
                 res.cfg_is_false = 1;
             }
@@ -462,7 +464,7 @@ DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l)
                 {
                     Token inner_t = lexer_next(l);
                     new_attr->args =
-                        realloc(new_attr->args, sizeof(char *) * (size_t)(new_attr->count + 1));
+                        xrealloc(new_attr->args, sizeof(char *) * (size_t)(new_attr->count + 1));
 
                     if (inner_t.kind == TOK_STRING)
                     {

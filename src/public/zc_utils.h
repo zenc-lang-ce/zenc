@@ -25,7 +25,7 @@ char *xstrdup(const char *s);
  * @brief No-op free for arena-allocated memory.
  * Actually frees nothing — the arena is reclaimed as a whole.
  */
-#define zfree(ptr) ((void)0)
+#define zfree(ptr) ((void)(ptr))
 
 /**
  * @brief Redirect standard allocation to the arena.

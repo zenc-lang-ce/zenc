@@ -1,0 +1,54 @@
+// stdlib/networking: test_http_headers
+// The headers of a request reach the handler, the headers of a response reach fetch, and a
+// line break in a header or in the URL does not get into the message.
+import "std/net/http.zc"
+import "std/thread.zc"
+
+fn header_value(headers: Vec<Header>*, key: char*) -> Option<String> {
+    for (let i: usize = 0; i < headers.len; i = i + 1) {
+        let header = headers.get_ref(i);
+        if (header.key.eq_str(key)) {
+            return Option<String>::Some(String::new(header.value.c_str()));
+        }
+    }
+    return Option<String>::None();
+}
+
+fn handler(req: Request*, res: Response*) {
+    if (req.path.eq_str("/host")) {
+        let host = header_value(&req.headers, "Host");
+        if (host.is_some()) {
+            res.set_body(host.unwrap());
+        }
+        res.set_header_str("X-Time", "12:30:00");
+    } else if (req.path.eq_str("/inject")) {
+        res.set_header_str("X-Bad", "a\r\nX-Injected: 1");
+        res.set_body_str("body");
+    }
+}
+
+test "headers of the request and of the response" {
+    let server = Server::new(18093, handler);
+    Thread::spawn(fn() {
+        server.start();
+    });
+    sleep_ms(100);
+
+    let response = fetch(String::new("http://127.0.0.1:18093/host"));
+    assert(response.status == 200, "Status 200");
+    assert(response.body.eq_str("127.0.0.1"), "The handler gets the Host header");
+    // The value is everything after the first ':'.
+    let time = header_value(&response.headers, "X-Time");
+    assert(time.is_some() && time.unwrap().eq_str("12:30:00"), "fetch gets the response's headers");
+    let length = header_value(&response.headers, "Content-Length");
+    assert(length.is_some() && length.unwrap().eq_str("9"), "Content-Length is read");
+
+    let injected = fetch(String::new("http://127.0.0.1:18093/inject"));
+    assert(injected.status == 200, "Status 200");
+    assert(header_value(&injected.headers, "X-Injected").is_none(), "No header is injected");
+    assert(header_value(&injected.headers, "X-Bad").is_none(), "The header with a line break is left out");
+    assert(injected.body.eq_str("body"), "The body is intact");
+
+    let bad_url = fetch(String::new("http://127.0.0.1:18093/a\r\nX-Injected: 1"));
+    assert(bad_url.status == 0, "A URL with a line break is not requested");
+}

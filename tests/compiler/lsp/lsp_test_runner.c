@@ -3684,6 +3684,79 @@ static void test_index_gitignore(void)
     printf("PASS: test_index_gitignore\n");
 }
 
+static void on_slow_gitignore(int signal_number)
+{
+    (void)signal_number;
+    const char message[] = "TEST FAIL: a .gitignore pattern with many '*' hung the workspace scan\n";
+    write(STDERR_FILENO, message, sizeof(message) - 1);
+    _exit(1);
+}
+
+// A pattern with many `*` is matched in linear time: tried again at every `*`, the name of 60
+// `a` below took exponential time, and the scan never ended.
+static void test_index_gitignore_many_stars(void)
+{
+    printf("Running test_index_gitignore_many_stars...\n");
+    mkdir("/tmp/zc_lsp_glob", 0755);
+    write_index_fixture("/tmp/zc_lsp_glob/.gitignore", "*a*a*a*a*a*a*a*a*a*a*a*a*b.zc\n");
+    char long_name[128];
+    snprintf(long_name, sizeof(long_name), "/tmp/zc_lsp_glob/%s.zc",
+             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    write_index_fixture(long_name, "fn long_name_fn() {}\n");
+    write_index_fixture("/tmp/zc_lsp_glob/aaaaaaaaaaaab.zc", "fn ignored_fn() {}\n");
+
+    signal(SIGALRM, on_slow_gitignore);
+    alarm(10);
+    global_len = 0;
+    global_buf[0] = 0;
+    start_lsp_server();
+    send_request("{\"jsonrpc\": \"2.0\", \"id\": 1100, \"method\": \"initialize\", \"params\": "
+                 "{\"rootUri\": \"file:///tmp/zc_lsp_glob\"}}");
+    free(wait_for_response(1100));
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"initialized\", \"params\": {}}");
+    expect_indexed(1101, "/tmp/zc_lsp_glob", long_name + strlen("/tmp/zc_lsp_glob/"),
+                   "long_name_fn");
+    expect_indexed(1102, "/tmp/zc_lsp_glob", "aaaaaaaaaaaab.zc", NULL);
+    alarm(0);
+
+    send_request(
+        "{\"jsonrpc\": \"2.0\", \"id\": 1103, \"method\": \"shutdown\", \"params\": null}");
+    free(wait_for_response(1103));
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"exit\", \"params\": {}}");
+    waitpid(child_pid, NULL, 0);
+    printf("PASS: test_index_gitignore_many_stars\n");
+}
+
+static void on_server_kept_reading(int signal_number)
+{
+    (void)signal_number;
+    const char message[] = "TEST FAIL: the server read a body shorter than its Content-Length\n";
+    write(STDERR_FILENO, message, sizeof(message) - 1);
+    _exit(1);
+}
+
+// A Content-Length past the limit stops the server, also one that does not fit in an int: cut to
+// an int, 4294967306 was 10, so the server read the next 10 bytes as the message and the rest
+// of the stream as headers.
+static void test_content_length_past_int(void)
+{
+    printf("Running test_content_length_past_int...\n");
+    global_len = 0;
+    global_buf[0] = 0;
+    start_lsp_server();
+    const char message[] = "Content-Length: 4294967306\r\n\r\n0123456789";
+    if (write(pipe_in[1], message, sizeof(message) - 1) != (ssize_t)(sizeof(message) - 1))
+    {
+        fail("Could not write to the server");
+    }
+    signal(SIGALRM, on_server_kept_reading);
+    alarm(10);
+    waitpid(child_pid, NULL, 0);
+    alarm(0);
+    close(pipe_in[1]);
+    printf("PASS: test_content_length_past_int\n");
+}
+
 static void test_workspace_module_alias(void)
 {
     printf("Running test_workspace_module_alias...\n");
@@ -4825,6 +4898,8 @@ int main(void)
     send_request("{\"jsonrpc\": \"2.0\", \"method\": \"exit\", \"params\": {}}");
     waitpid(child_pid, NULL, 0);
     test_index_gitignore();
+    test_index_gitignore_many_stars();
+    test_content_length_past_int();
     test_workspace_module_alias();
     test_index_progress();
     test_project_config();
