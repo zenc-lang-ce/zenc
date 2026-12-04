@@ -12,25 +12,47 @@ struct Header {
     value: String;
 }
 
-// Simple helper to parse headers
-fn _parse_headers(lines: Vec<String>, start_idx: usize) -> Vec<Header> {
+// Reads the header lines of a request or a response: `lines[start_idx]` on, up to the blank line
+// that ends them ("\r" once split at "\n"). A line without ':' is skipped. The value is all the
+// text after the first ':', so "Host: example.com:8080" keeps its port.
+fn _parse_headers(lines: Vec<String>*, start_idx: usize) -> Vec<Header> {
     let headers = Vec<Header>::new();
-    let len = lines.len;
-    for (let i = start_idx; i < len; i = i + 1) {
+    for (let i = start_idx; i < lines.len; i = i + 1) {
         let line = lines.get_ref(i);
-        if (line.is_empty()) break; // End of headers
-        
-        let parts = line.split(':');
-        if (parts.len >= 2) {
-            let key = parts.get_ref(0);
-            let val = parts.get_ref(1); // TODO: Join rest if multiple ':'?
-            let key_t = key.trim();
-            let val_t = val.trim();
-            headers.push(Header { key: key_t, value: val_t });
+        let trimmed = line.trim();
+        if (trimmed.is_empty()) break; // End of headers
+        let colon = trimmed.find(':');
+        if (colon.is_some()) {
+            let c = colon.unwrap();
+            let key = trimmed.substring(0, c);
+            let value = trimmed.substring(c + 1, trimmed.length() - c - 1);
+            headers.push(Header { key: key.trim(), value: value.trim() });
         }
-        // strings in `parts` will auto-drop since their `Vec`s will auto-drop.
     }
     return headers;
+}
+
+// A Vec frees its buffer, not what its elements own: these free the strings first.
+fn _free_strings(strings: Vec<String>*) {
+    for (let i: usize = 0; i < strings.len; i = i + 1) {
+        strings.get_ref(i).free();
+    }
+    strings.clear();
+}
+
+fn _free_headers(headers: Vec<Header>*) {
+    for (let i: usize = 0; i < headers.len; i = i + 1) {
+        let header = headers.get_ref(i);
+        header.key.free();
+        header.value.free();
+    }
+    headers.clear();
+}
+
+// A "\r" or "\n" in a header or in the request line would end it there, and what follows would be
+// read as more headers, or as another request or response.
+fn _has_line_break(text: String*) -> bool {
+    return text.find('\r').is_some() || text.find('\n').is_some();
 }
 
 struct Request {
@@ -90,6 +112,19 @@ impl Response {
     }
 }
 
+// The strings of the headers: the other fields free themselves.
+impl Drop for Request {
+    fn drop(self) {
+        _free_headers(&self.headers);
+    }
+}
+
+impl Drop for Response {
+    fn drop(self) {
+        _free_headers(&self.headers);
+    }
+}
+
 struct Server {
     port: int;
     handler: fn*(Request*, Response*);
@@ -138,6 +173,7 @@ impl Server {
                              let path = fl_parts.get_ref(1).trim();
                              
                              let req = Request::new(method, path);
+                             req.headers = _parse_headers(&lines, 1);
                              let res = Response::new(200);
                              
                              // Call Handler
@@ -154,6 +190,10 @@ impl Server {
                              // Headers
                              for (let i = 0; i < res.headers.len; i = i + 1) {
                                  let header = res.headers.get_ref(i);
+                                 if (_has_line_break(&header.key) || _has_line_break(&header.value)) {
+                                     eprintln(f"http: header '{header.key.c_str()}' left out: it has a line break");
+                                     continue;
+                                 }
                                  response_str.append(&header.key);
                                  response_str.append_c(": ");
                                  response_str.append(&header.value);
@@ -171,9 +211,9 @@ impl Server {
                              
                              client.write((u8*)response_str.c_str(), response_str.length());
                          }
-                         // fl_parts auto-drops its strings.
+                         _free_strings(&fl_parts);
                      }
-                     // lines auto-drops its strings.
+                     _free_strings(&lines);
                 }
             }
             client.close();
@@ -198,6 +238,10 @@ fn fetch(url: String) -> Response {
     
     if (!u.scheme.eq_str("http")) {
         println("Only http:// supported");
+        return Response::new(0);
+    }
+    if (_has_line_break(&u.host) || _has_line_break(&u.path) || _has_line_break(&u.query)) {
+        println("Invalid URL: it has a line break");
         return Response::new(0);
     }
     
@@ -279,6 +323,9 @@ fn fetch(url: String) -> Response {
     }
     
     let res = Response::new(status);
+    let lines = raw_res.split('\n');
+    res.headers = _parse_headers(&lines, 1);
+    _free_strings(&lines);
     
     // Split body
     let body_sep = "\r\n\r\n";
