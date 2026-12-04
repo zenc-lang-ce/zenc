@@ -48,7 +48,10 @@ impl Regex {
     }
 
     fn compile_with_flags(pattern: char*, flags: int) -> Regex {
-        let preg = alloc_bytes(1024);
+        let preg = alloc_bytes(sizeof(regex_t));
+        if (preg == NULL) {
+            return Regex { preg: NULL, pattern: NULL, flags: flags };
+        }
         let status: int = 0;
         raw {
             status = tre_regcomp((regex_t*)preg, pattern, flags);
