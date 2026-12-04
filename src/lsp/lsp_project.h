@@ -90,6 +90,18 @@ ASTNode *lsp_project_top_level(const ProjectFile *pf);
 // Find a file in the project by its URI, however the client encodes it.
 ProjectFile *lsp_project_get_file(const char *uri);
 
+// The text of the document `uri`, which the positions of a message about it count in: what the
+// server holds of a file of the project, else what the file holds. NULL when it cannot be read.
+const char *lsp_project_document_text(const char *uri);
+// Line `line` (from 0) of `text`, or the line that many lines after the start of a line `text`
+// is; NULL when the text ends before it.
+const char *lsp_text_line(const char *text, int line);
+// A column of the line that starts at `line_text`, between how the server counts it, in bytes,
+// and how the protocol does, in UTF-16 code units: `é` is two bytes and one unit, `😀` four
+// bytes and two units. The two are the same on a line of ASCII, for a column past the end of
+// the line, and with no line (NULL).
+int lsp_byte_col(const char *line_text, int character);
+int lsp_client_col(const char *line_text, int byte_col);
 // Find a file in the project by its path, as tokens name it (Token.file); NULL if not there.
 ProjectFile *lsp_project_get_file_by_path(const char *path);
 

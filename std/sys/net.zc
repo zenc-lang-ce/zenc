@@ -60,6 +60,7 @@ raw {
 
     static int _z_net_bind(ssize_t fd, const char *host, int port) {
         struct sockaddr_in addr;
+        memset(&addr, 0, sizeof(addr));
         addr.sin_family = AF_INET;
         addr.sin_port = htons(port);
         if (inet_pton(AF_INET, host, &addr.sin_addr) <= 0) return -1;
@@ -79,6 +80,7 @@ raw {
 
     static int _z_net_bind_udp(ssize_t fd, const char *host, int port) {
         struct sockaddr_in addr;
+        memset(&addr, 0, sizeof(addr));
         addr.sin_family = AF_INET;
         addr.sin_port = htons(port);
         if (inet_pton(AF_INET, host, &addr.sin_addr) <= 0) return -1;
@@ -96,6 +98,7 @@ raw {
 
     static int _z_net_connect(ssize_t fd, const char *host, int port) {
         struct sockaddr_in addr;
+        memset(&addr, 0, sizeof(addr));
         addr.sin_family = AF_INET;
         addr.sin_port = htons(port);
         if (inet_pton(AF_INET, host, &addr.sin_addr) <= 0) return -1; 
@@ -141,6 +144,7 @@ raw {
 
     static ssize_t _z_net_sendto(ssize_t fd, const char *buf, size_t len, const char *host, int port) {
         struct sockaddr_in addr;
+        memset(&addr, 0, sizeof(addr));
         addr.sin_family = AF_INET;
         addr.sin_port = htons(port);
         if (inet_pton(AF_INET, host, &addr.sin_addr) <= 0) return -1;

@@ -6,23 +6,25 @@ raw {
 #include <sys/random.h>
 #endif
 
-// Fills *seed with random bytes from the system. Returns 0 when there is no such source.
-static int _z_hash_random_seed(size_t *seed) {
+// Fills the `size` bytes at `out` (256 at most) with random bytes from the system. Returns 0
+// when there is no such source.
+static int _z_system_random_bytes(void *out, size_t size) {
 #if defined(_WIN32)
-    return RtlGenRandom(seed, sizeof(*seed)) ? 1 : 0;
+    return RtlGenRandom(out, (ULONG)size) ? 1 : 0;
 #elif defined(__linux__)
-    return getrandom(seed, sizeof(*seed), 0) == (ssize_t)sizeof(*seed);
+    return getrandom(out, size, 0) == (ssize_t)size;
 #elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
-    arc4random_buf(seed, sizeof(*seed));
+    arc4random_buf(out, size);
     return 1;
 #else
-    (void)seed;
+    (void)out;
+    (void)size;
     return 0;
 #endif
 }
 }
 
-extern fn _z_hash_random_seed(seed: usize*) -> c_int;
+extern fn _z_system_random_bytes(out: void*, size: usize) -> c_int;
 
 // The FNV-1a offset basis, until the program starts: then a random value replaces it.
 let __zen_hash_seed: usize = 14695981039346656037;
@@ -56,7 +58,7 @@ fn hash_compute(data: const void*, len: usize) -> usize {
 @constructor
 fn _hash_seed_from_system() {
     let seed: usize = 0;
-    if (_z_hash_random_seed(&seed) != 0) {
+    if (_z_system_random_bytes(&seed, sizeof(usize)) != 0) {
         __zen_hash_seed = seed;
     }
 }

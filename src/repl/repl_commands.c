@@ -1,6 +1,55 @@
 // SPDX-License-Identifier: MIT
 #include "repl_state.h"
 #include "repl_jit.h"
+#include "../utils/cmd.h"
+
+/* Writes `content` to `name` in the session's private temporary directory; `path` receives its
+ * path. Returns 0 on success. */
+static int repl_write_temp_file(ReplState *state, const char *name, const char *content, char *path,
+                                size_t size)
+{
+    if (repl_temp_path(state, name, path, size) != 0)
+    {
+        printf("Error: cannot create a temporary directory for the REPL\n");
+        return -1;
+    }
+    FILE *f = fopen(path, "w");
+    if (!f)
+    {
+        printf("Error: cannot write %s\n", path);
+        return -1;
+    }
+    fprintf(f, "%s", content);
+    fclose(f);
+    return 0;
+}
+
+/* The arguments of `zc run [-q] <path>`, run without a shell: the paths are not read as shell
+ * text. */
+static int repl_run_program(ReplState *state, const char *path, int quiet)
+{
+    char *argv[] = {state->compiler_path, "run", quiet ? "-q" : (char *)path,
+                    quiet ? (char *)path : NULL, NULL};
+    return z_run_command(argv);
+}
+
+/* Opens `path` in `editor`, which may carry its own arguments (`code --wait`), without a
+ * shell. */
+static int repl_run_editor(const char *editor, const char *path)
+{
+    ArgList args;
+    arg_list_init(&args);
+    arg_list_add_from_string(&args, editor);
+    if (args.count == 0)
+    {
+        arg_list_free(&args);
+        return -1;
+    }
+    arg_list_add(&args, path);
+    int status = arg_run(&args);
+    arg_list_free(&args);
+    return status;
+}
 
 static int cmd_help(ReplState *state, const char *args)
 {
@@ -64,7 +113,7 @@ static int cmd_reset(ReplState *state, const char *args)
     (void)args;
     for (int i = 0; i < state->history_len; i++)
     {
-        zfree(state->history[i]);
+        libc_free(state->history[i]);
     }
     state->history_len = 0;
     printf("History cleared.\n");
@@ -91,8 +140,7 @@ static int cmd_undo(ReplState *state, const char *args)
     (void)args;
     if (state->history_len > 0)
     {
-        state->history_len = state->history_len - 1;
-        zfree(state->history[state->history_len]);
+        repl_history_drop_last(state);
         printf("Removed last entry.\n");
     }
     else
@@ -107,7 +155,7 @@ static int cmd_delete(ReplState *state, const char *args)
     int idx = (int)strtol(args, NULL, 10) - 1;
     if (idx >= 0 && idx < state->history_len)
     {
-        zfree(state->history[idx]);
+        libc_free(state->history[idx]);
         for (int i = idx; i < state->history_len - 1; i++)
         {
             state->history[i] = state->history[i + 1];
@@ -273,20 +321,9 @@ static int cmd_edit(ReplState *state, const char *args)
         }
 
         char edit_path[MAX_PATH_SIZE];
-        const char *tmpdir = z_get_temp_dir();
-        snprintf(edit_path, sizeof(edit_path), "%s/zprep_edit_%d.zc", tmpdir, rand());
-        FILE *f = fopen(edit_path, "w");
-        if (f)
+        if (repl_write_temp_file(state, "edit.zc", "", edit_path, sizeof(edit_path)) == 0)
         {
-            fclose(f);
-
-            char cmdbuf[4096];
-#if ZC_OS_WINDOWS
-            snprintf(cmdbuf, sizeof(cmdbuf), "\"%s \"%s\"\"", editor, edit_path);
-#else
-            snprintf(cmdbuf, sizeof(cmdbuf), "%s \"%s\"", editor, edit_path);
-#endif
-            int status = system(cmdbuf);
+            int status = repl_run_editor(editor, edit_path);
 
             if (0 == status)
             {
@@ -298,6 +335,7 @@ static int cmd_edit(ReplState *state, const char *args)
                     if (length < 0)
                     {
                         fclose(fr);
+                        remove(edit_path);
                         return REPL_HANDLED;
                     }
                     fseek(fr, 0, SEEK_SET);
@@ -309,6 +347,7 @@ static int cmd_edit(ReplState *state, const char *args)
                         {
                             zfree(buffer);
                             fclose(fr);
+                            remove(edit_path);
                             return REPL_HANDLED;
                         }
                         buffer[length] = 0;
@@ -343,26 +382,15 @@ static int cmd_edit(ReplState *state, const char *args)
     }
 
     char edit_path[MAX_PATH_SIZE];
-    const char *tmpdir = z_get_temp_dir();
-    snprintf(edit_path, sizeof(edit_path), "%s/zprep_edit_%d.zc", tmpdir, rand());
-    FILE *f = fopen(edit_path, "w");
-    if (f)
+    if (repl_write_temp_file(state, "edit.zc", state->history[idx], edit_path, sizeof(edit_path)) ==
+        0)
     {
-        fprintf(f, "%s", state->history[idx]);
-        fclose(f);
-
         if (!editor)
         {
             editor = "nano";
         }
 
-        char cmdbuf[4096];
-#if ZC_OS_WINDOWS
-        snprintf(cmdbuf, sizeof(cmdbuf), "\"%s \"%s\"\"", editor, edit_path);
-#else
-        snprintf(cmdbuf, sizeof(cmdbuf), "%s \"%s\"", editor, edit_path);
-#endif
-        int status = system(cmdbuf);
+        int status = repl_run_editor(editor, edit_path);
 
         if (0 == status)
         {
@@ -374,6 +402,7 @@ static int cmd_edit(ReplState *state, const char *args)
                 if (length < 0)
                 {
                     fclose(fr);
+                    remove(edit_path);
                     return REPL_HANDLED;
                 }
                 fseek(fr, 0, SEEK_SET);
@@ -385,6 +414,7 @@ static int cmd_edit(ReplState *state, const char *args)
                     {
                         zfree(buffer);
                         fclose(fr);
+                        remove(edit_path);
                         return REPL_HANDLED;
                     }
                     buffer[length] = 0;
@@ -429,7 +459,7 @@ static int cmd_watch(ReplState *state, const char *args)
     {
         if (state->watches_len < REPL_MAX_WATCHES)
         {
-            state->watches[state->watches_len++] = xstrdup(expr);
+            state->watches[state->watches_len++] = repl_keep_string(expr);
             printf("Watching: %s\n", expr);
         }
         else
@@ -459,7 +489,7 @@ static int cmd_unwatch(ReplState *state, const char *args)
     int idx = (int)strtol(args, NULL, 10) - 1;
     if (idx >= 0 && idx < state->watches_len)
     {
-        zfree(state->watches[idx]);
+        libc_free(state->watches[idx]);
         for (int i = idx; i < state->watches_len - 1; i++)
         {
             state->watches[i] = state->watches[i + 1];
@@ -562,22 +592,10 @@ static int cmd_run(ReplState *state, const char *args)
     zfree(main_code);
 
     char tmp_path[MAX_PATH_SIZE];
-    snprintf(tmp_path, sizeof(tmp_path), "%s/zprep_repl_run_%d.zc", z_get_temp_dir(), rand());
-    FILE *f = fopen(tmp_path, "w");
-    if (f)
+    if (repl_write_temp_file(state, "run.zc", code, tmp_path, sizeof(tmp_path)) == 0)
     {
-        fprintf(f, "%s", code);
-        fclose(f);
-        char cmdbuf[2048];
-#if ZC_OS_WINDOWS
-        snprintf(cmdbuf, sizeof(cmdbuf), "\"\"%s\" run \"%s\"\"", state->compiler_path, tmp_path);
-#else
-        snprintf(cmdbuf, sizeof(cmdbuf), "\"%s\" run \"%s\"", state->compiler_path, tmp_path);
-#endif
-        {
-            int z_ret = system(cmdbuf);
-            (void)z_ret;
-        }
+        repl_run_program(state, tmp_path, 0);
+        remove(tmp_path);
     }
     zfree(code);
     return REPL_HANDLED;
@@ -744,25 +762,9 @@ static int cmd_vars_funcs_structs(ReplState *state, const char *args)
 
         /* Execute */
         char tmp_path[MAX_PATH_SIZE];
-        snprintf(tmp_path, sizeof(tmp_path), "%s/zen_repl_vars_%d.zc", z_get_temp_dir(),
-                 z_get_pid());
-        FILE *f = fopen(tmp_path, "w");
-        if (f)
+        if (repl_write_temp_file(state, "vars.zc", probe_code, tmp_path, sizeof(tmp_path)) == 0)
         {
-            fprintf(f, "%s", probe_code);
-            fclose(f);
-            char cmdbuf[4096];
-#if ZC_OS_WINDOWS
-            snprintf(cmdbuf, sizeof(cmdbuf), "\"\"%s\" run -q \"%s\"\"", state->compiler_path,
-                     tmp_path);
-#else
-            snprintf(cmdbuf, sizeof(cmdbuf), "\"%s\" run -q \"%s\"", state->compiler_path,
-                     tmp_path);
-#endif
-            {
-                int z_ret = system(cmdbuf);
-                (void)z_ret;
-            }
+            repl_run_program(state, tmp_path, 1);
             remove(tmp_path);
         }
         zfree(probe_code);
@@ -828,30 +830,26 @@ static int cmd_type(ReplState *state, const char *args)
     strcat(probe_code, "); }");
 
     char tmp_path[MAX_PATH_SIZE];
-    const char *tmpdir = z_get_temp_dir();
-    snprintf(tmp_path, sizeof(tmp_path), "%s/zprep_repl_type_%d.zc", tmpdir, rand());
-    FILE *f = fopen(tmp_path, "w");
-    if (f)
+    if (repl_write_temp_file(state, "type.zc", probe_code, tmp_path, sizeof(tmp_path)) == 0)
     {
-        fprintf(f, "%s", probe_code);
-        fclose(f);
-
-        char cmdbuf[2048];
-#if ZC_OS_WINDOWS
-        snprintf(cmdbuf, sizeof(cmdbuf), "\"\"%s\" run -q \"%s\" 2>&1\"", state->compiler_path,
-                 tmp_path);
-#else
-        snprintf(cmdbuf, sizeof(cmdbuf), "\"%s\" run -q \"%s\" 2>&1", state->compiler_path,
-                 tmp_path);
-#endif
-
-        FILE *p = popen(cmdbuf, "r");
-        if (p)
+        // The type is in the C compiler's error about the probe, on stdout or stderr.
+        char *argv[] = {state->compiler_path, "run", "-q", tmp_path, NULL};
+        size_t output_size = 65536;
+        char *output = malloc(output_size);
+        int status = z_run_command_capture_ex(argv, output, output_size, 1);
+        remove(tmp_path);
+        if (status >= 0)
         {
-            char buf[MAX_ERROR_MSG_LEN];
             int found = 0;
-            while (fgets(buf, sizeof(buf), p))
+            char *next = output;
+            while (next && *next)
             {
+                char *buf = next;
+                next = strchr(buf, '\n');
+                if (next)
+                {
+                    *next++ = 0;
+                }
                 char *start = (char *)strstr(buf, "from type ");
                 char quote = 0;
                 if (!start)
@@ -900,12 +898,12 @@ static int cmd_type(ReplState *state, const char *args)
                     }
                 }
             }
-            pclose(p);
             if (!found)
             {
                 printf("Type: <unknown>\n");
             }
         }
+        zfree(output);
     }
     zfree(probe_code);
     return REPL_HANDLED;
@@ -944,24 +942,10 @@ static int cmd_time(ReplState *state, const char *args)
     strcat(code, "}");
 
     char tmp_path[MAX_PATH_SIZE];
-    const char *tmpdir = z_get_temp_dir();
-    snprintf(tmp_path, sizeof(tmp_path), "%s/zprep_repl_time_%d.zc", tmpdir, rand());
-    FILE *f = fopen(tmp_path, "w");
-    if (f)
+    if (repl_write_temp_file(state, "time.zc", code, tmp_path, sizeof(tmp_path)) == 0)
     {
-        fprintf(f, "%s", code);
-        fclose(f);
-        char cmdbuf[2048];
-#if ZC_OS_WINDOWS
-        snprintf(cmdbuf, sizeof(cmdbuf), "\"\"%s\" run -q \"%s\"\"", state->compiler_path,
-                 tmp_path);
-#else
-        snprintf(cmdbuf, sizeof(cmdbuf), "\"%s\" run -q \"%s\"", state->compiler_path, tmp_path);
-#endif
-        {
-            int z_ret = system(cmdbuf);
-            (void)z_ret;
-        }
+        repl_run_program(state, tmp_path, 1);
+        remove(tmp_path);
     }
     zfree(code);
     return REPL_HANDLED;
@@ -1033,26 +1017,23 @@ static int cmd_c(ReplState *state, const char *args)
     zfree(expr_buf);
 
     char tmp_path[MAX_PATH_SIZE];
-    snprintf(tmp_path, sizeof(tmp_path), "%s/zprep_repl_c_%d.zc", z_get_temp_dir(), rand());
     char out_path[MAX_PATH_SIZE];
-    snprintf(out_path, sizeof(out_path), "%s/zprep_repl_out", z_get_temp_dir());
-    FILE *f = fopen(tmp_path, "w");
-    if (f)
+    if (repl_temp_path(state, "out", out_path, sizeof(out_path)) == 0 &&
+        repl_write_temp_file(state, "c.zc", code, tmp_path, sizeof(tmp_path)) == 0)
     {
-        fprintf(f, "%s", code);
-        fclose(f);
-        char cmdbuf[4096];
-        snprintf(cmdbuf, sizeof(cmdbuf),
-                 "\"%s\" build -q --emit-c -o \"%s\" \"%s\" > /dev/null 2>&1", state->compiler_path,
-                 out_path, tmp_path);
-        if (system(cmdbuf) == 0)
+        // The compiler's messages are dropped, as they were with "> /dev/null 2>&1".
+        char *argv[] = {
+            state->compiler_path, "build", "-q", "--emit-c", "-o", out_path, tmp_path, NULL};
+        char messages[MAX_ERROR_MSG_LEN];
+        if (z_run_command_capture_ex(argv, messages, sizeof(messages), 1) == 0)
         {
             char full_out_path[MAX_PATH_SIZE + 4];
             snprintf(full_out_path, sizeof(full_out_path), "%s.c", out_path);
             repl_extract_c_code(full_out_path);
             remove(full_out_path);
         }
-
+        // The executable that `build` leaves next to the C.
+        remove(out_path);
         remove(tmp_path);
     }
     zfree(code);
