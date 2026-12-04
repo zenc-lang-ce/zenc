@@ -352,7 +352,7 @@ ASTNode *parse_statement(ParserContext *ctx, Lexer *l)
             return parse_match(ctx, l);
         }
 
-        // Break with optional label: break; or break 'outer;
+        // Break with optional label: break; or break outer;
         if (strncmp(tk.start, "break", 5) == 0 && tk.len == 5)
         {
             Token break_token = lexer_next(l);
@@ -372,18 +372,15 @@ ASTNode *parse_statement(ParserContext *ctx, Lexer *l)
             ASTNode *n = ast_create(NODE_BREAK);
             n->token = break_token;
             n->break_stmt.target_label = NULL;
-            // Check for 'label or label
-            if (lexer_peek(l).kind == TOK_CHAR || lexer_peek(l).kind == TOK_IDENT)
+            if (lexer_peek(l).kind == TOK_IDENT)
             {
-                Token label_tok = lexer_next(l);
-                if (label_tok.kind == TOK_CHAR)
-                {
-                    n->break_stmt.target_label = token_get_string_content(label_tok);
-                }
-                else
-                {
-                    n->break_stmt.target_label = token_strdup(label_tok);
-                }
+                n->break_stmt.target_label = token_strdup(lexer_next(l));
+            }
+            else if (lexer_peek(l).kind == TOK_CHAR)
+            {
+                // `'outer` read as the character literal `'o`, then `uter`: a label is a name.
+                zpanic_at(lexer_peek(l), "A label is a name, without a quote: 'break outer;'");
+                return NULL;
             }
             if (lexer_peek(l).kind == TOK_SEMICOLON)
             {
@@ -411,17 +408,15 @@ ASTNode *parse_statement(ParserContext *ctx, Lexer *l)
             ASTNode *n = ast_create(NODE_CONTINUE);
             n->token = continue_token;
             n->continue_stmt.target_label = NULL;
-            if (lexer_peek(l).kind == TOK_CHAR || lexer_peek(l).kind == TOK_IDENT)
+            if (lexer_peek(l).kind == TOK_IDENT)
             {
-                Token label_tok = lexer_next(l);
-                if (label_tok.kind == TOK_CHAR)
-                {
-                    n->continue_stmt.target_label = token_get_string_content(label_tok);
-                }
-                else
-                {
-                    n->continue_stmt.target_label = token_strdup(label_tok);
-                }
+                n->continue_stmt.target_label = token_strdup(lexer_next(l));
+            }
+            else if (lexer_peek(l).kind == TOK_CHAR)
+            {
+                // `'outer` read as the character literal `'o`, then `uter`: a label is a name.
+                zpanic_at(lexer_peek(l), "A label is a name, without a quote: 'continue outer;'");
+                return NULL;
             }
             if (lexer_peek(l).kind == TOK_SEMICOLON)
             {

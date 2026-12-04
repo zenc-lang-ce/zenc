@@ -1,0 +1,76 @@
+// As test_cfg_raw_include.zc, with the flag not defined: the other blocks are compiled.
+
+import "_cfg_raw_include_mod.zc"
+import "_cfg_raw_include_local.h"
+
+@cfg(CFG_RAW_ON)
+include <string.h>
+@cfg(not(CFG_RAW_ON))
+include <limits.h>
+@cfg(all(CFG_RAW_ON, not(CFG_RAW_NEVER)))
+include "_cfg_raw_include_local.h"
+
+// Never defined: the header is not compiled and need not exist, nor is the block, which would
+// not compile.
+@cfg(CFG_RAW_NEVER)
+include <zc_cfg_raw_no_such_header.h>
+@cfg(CFG_RAW_NEVER)
+raw {
+    static int cfg_raw_never(void) { return cfg_raw_not_declared; }
+}
+
+// Two blocks defining one function, each under its condition.
+@cfg(CFG_RAW_ON)
+raw {
+    static int cfg_raw_value(void) { return (int)strlen("four"); }
+}
+@cfg(not(CFG_RAW_ON))
+raw {
+    static int cfg_raw_value(void) { return CHAR_BIT * 5; }
+}
+extern fn cfg_raw_value() -> int;
+
+// A preprocessor block under each condition, then the same text under both: only the copy
+// whose condition holds is kept.
+@cfg(CFG_RAW_ON)
+raw {
+    #define CFG_RAW_TIER 1
+}
+@cfg(not(CFG_RAW_ON))
+raw {
+    #define CFG_RAW_TIER 2
+}
+@cfg(CFG_RAW_ON)
+raw {
+    static int cfg_raw_twice(void) { return CFG_RAW_TIER; }
+}
+@cfg(not(CFG_RAW_ON))
+raw {
+    static int cfg_raw_twice(void) { return CFG_RAW_TIER; }
+}
+extern fn cfg_raw_twice() -> int;
+
+// The same block as _cfg_raw_include_mod.zc's, under the same condition.
+@cfg(any(CFG_RAW_ON, CFG_RAW_NEVER))
+raw {
+    static int cfg_raw_shared(void) { return 6; }
+}
+
+// The same block as _cfg_raw_include_mod.zc's under @cfg(CFG_RAW_ON), here without a @cfg and
+// under that condition written another way: emitted once.
+raw {
+    static int cfg_raw_plain(void) { return 7; }
+}
+@cfg(all(CFG_RAW_ON))
+raw {
+    static int cfg_raw_plain(void) { return 7; }
+}
+extern fn cfg_raw_plain() -> int;
+
+test "cfg_raw_include_off" {
+    assert(cfg_raw_value() == 40, "the raw block should be the other one when the flag is not defined");
+    assert(cfg_raw_mod_value() == 300, "the module's raw block should be the other one when the flag is not defined");
+    assert(cfg_raw_twice() == 2, "the same text should be compiled under the other condition");
+    assert(cfg_raw_local_value() == 5, "a header imported plainly should be included when another import of it is under a false @cfg");
+    assert(cfg_raw_plain() == 7, "a block written without a @cfg should be emitted when its copies under a @cfg are not");
+}

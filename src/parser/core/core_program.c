@@ -380,7 +380,7 @@ static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
             }
             else if (t.len == 7 && strncmp(t.start, "include", 7) == 0)
             {
-                s = parse_include(ctx, l);
+                s = parse_include(ctx, l, attrs.cfg_is_false);
             }
             else if (t.len == 6 && strncmp(t.start, "export", 6) == 0)
             {
@@ -388,12 +388,12 @@ static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
                 Token next = lexer_peek(l);
                 if (next.len == 6 && strncmp(next.start, "import", 6) == 0)
                 {
-                    s = parse_import(ctx, l, 1);
+                    s = parse_import(ctx, l, 1, attrs.cfg_is_false);
                 }
             }
             else if (t.len == 6 && strncmp(t.start, "import", 6) == 0)
             {
-                s = parse_import(ctx, l, 0);
+                s = parse_import(ctx, l, 0, attrs.cfg_is_false);
             }
             else if (t.len == 6 && strncmp(t.start, "static", 6) == 0)
             {
@@ -522,10 +522,17 @@ static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
                 {
                     return NULL;
                 }
-                s = ast_create(NODE_RAW_STMT);
-                s->token = t;
-                s->raw_stmt.content = content;
-                note_raw_external_definition(ctx, t, content);
+                if (attrs.cfg_is_false)
+                {
+                    zfree(content);
+                }
+                else
+                {
+                    s = ast_create(NODE_RAW_STMT);
+                    s->token = t;
+                    s->raw_stmt.content = content;
+                    note_raw_external_definition(ctx, t, content);
+                }
             }
             else if (is_token(t, "const"))
             {

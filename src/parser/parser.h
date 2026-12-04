@@ -58,6 +58,8 @@ typedef struct DeclarationAttributes
     int is_packed;
     int align;
     char *cfg_condition;
+    int cfg_is_false; ///< A @cfg of the declaration does not hold in this compilation (never in
+                      ///< the language server).
     int vector_size;
     int cuda_global;
     int cuda_device;
@@ -1332,8 +1334,20 @@ ASTNode *parse_struct(ParserContext *ctx, Lexer *l, int is_union, int is_packed,
 ASTNode *parse_enum(ParserContext *ctx, Lexer *l, const char *link_name, int is_export);
 ASTNode *parse_impl(ParserContext *ctx, Lexer *l);
 ASTNode *parse_trait(ParserContext *ctx, Lexer *l);
-ASTNode *parse_include(ParserContext *ctx, Lexer *l);
-ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export);
+/**
+ * @brief Parses an `include` statement and reads the header it names.
+ *
+ * @param is_skipped The statement's @cfg does not hold: the statement is parsed, and the header
+ *        is not read or included.
+ */
+ASTNode *parse_include(ParserContext *ctx, Lexer *l, int is_skipped);
+/**
+ * @brief Parses an `import` statement and reads the file it names.
+ *
+ * @param is_skipped The statement's @cfg does not hold: the statement is parsed, and what it
+ *        names is not looked for, read or registered.
+ */
+ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export, int is_skipped);
 ASTNode *parse_def(ParserContext *ctx, Lexer *l, int is_export);
 ASTNode *parse_test(ParserContext *ctx, Lexer *l);
 ASTNode *parse_var_decl(ParserContext *ctx, Lexer *l, int is_export);

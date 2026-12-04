@@ -33,6 +33,7 @@ char *sanitize_path_for_c_string(const char *path);
 char *z_basename(const char *path);
 char *z_strip_ext(const char *filename);
 void append_flag(char *dest, size_t max_size, const char *prefix, const char *val);
+void append_flag_list(char *dest, size_t max_size, const char *flags);
 /** Joins the NULL-terminated `parts` (or none, if NULL) with `sep` into `out`, which
  *  holds `size` bytes (size > 0). The result is cut to fit and always terminated. */
 void str_join(char *out, size_t size, const char *const *parts, const char *sep);

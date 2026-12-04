@@ -19,9 +19,17 @@ static int is_cfg_not(Token t)
            (t.kind == TOK_IDENT && t.len == 3 && strncmp(t.start, "not", 3) == 0);
 }
 
-// The C test for the define `name`: `defined(ZC_CFG_name)`, or its negation.
-static char *cfg_defined(Token name, int negated)
+// The C test for the define `name`: `defined(ZC_CFG_name)`, or its negation. *holds is whether
+// the test holds in this compilation: every ZC_CFG_ define of the C comes from cfg_defines.
+static char *cfg_defined(ParserContext *ctx, Token name, int negated, int *holds)
 {
+    int defined = 0;
+    for (size_t i = 0; i < ctx->config->cfg_defines.length && !defined; i++)
+    {
+        const char *define = ctx->config->cfg_defines.data[i];
+        defined = strlen(define) == (size_t)name.len && strncmp(define, name.start, name.len) == 0;
+    }
+    *holds = negated ? !defined : defined;
     char *cond = xmalloc((size_t)name.len + 32);
     sprintf(cond, "%sdefined(ZC_CFG_%.*s)", negated ? "!" : "", (int)name.len,
             name.start); /* safe */
@@ -42,10 +50,17 @@ static char *cfg_join(char *acc, const char *op, const char *cond)
 }
 
 // The `(NAME, not(NAME), ...)` of @cfg(any(...)) or @cfg(all(...)), its terms joined by `op`.
-// *out is NULL for an empty list. Returns 0 after reporting an error.
-static int parse_cfg_list(Lexer *l, const char *list, const char *op, char **out)
+// *out is NULL for an empty list, which holds. *holds is whether the list holds in this
+// compilation. Returns 0 after reporting an error.
+static int parse_cfg_list(ParserContext *ctx, Lexer *l, int is_any, char **out, int *holds)
 {
+    const char *list = is_any ? "any" : "all";
+    const char *op = is_any ? " || " : " && ";
+    int terms = 0;
+    int terms_held = 0;
+    int term_holds = 0;
     *out = NULL;
+    *holds = 1;
     if (lexer_peek(l).kind != TOK_LPAREN)
     {
         zpanic_at(lexer_peek(l), "Expected ( after %s in @cfg(%s(...))", list, list);
@@ -73,7 +88,9 @@ static int parse_cfg_list(Lexer *l, const char *list, const char *op, char **out
                 zpanic_at(name, "Expected define name");
                 return 0;
             }
-            cond = cfg_join(cond, op, cfg_defined(name, 1));
+            cond = cfg_join(cond, op, cfg_defined(ctx, name, 1, &term_holds));
+            terms++;
+            terms_held += term_holds;
             if (lexer_next(l).kind != TOK_RPAREN)
             {
                 zpanic_at(lexer_peek(l), "Expected )");
@@ -82,7 +99,9 @@ static int parse_cfg_list(Lexer *l, const char *list, const char *op, char **out
         }
         else if (t.kind == TOK_IDENT)
         {
-            cond = cfg_join(cond, op, cfg_defined(t, 0));
+            cond = cfg_join(cond, op, cfg_defined(ctx, t, 0, &term_holds));
+            terms++;
+            terms_held += term_holds;
         }
         else
         {
@@ -101,12 +120,12 @@ static int parse_cfg_list(Lexer *l, const char *list, const char *op, char **out
         return 0;
     }
     *out = cond;
+    *holds = terms == 0 || (is_any ? terms_held > 0 : terms_held == terms);
     return 1;
 }
 
 DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l)
 {
-    (void)ctx;
     DeclarationAttributes res;
     memset(&res, 0, sizeof(res));
     zvec_Text derived_traits = {0};
@@ -275,6 +294,7 @@ DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l)
             }
             lexer_next(l);
             Token cfg_tok = lexer_next(l);
+            int holds = 1;
             int is_any = cfg_tok.kind == TOK_IDENT && cfg_tok.len == 3 &&
                          strncmp(cfg_tok.start, "any", 3) == 0;
             int is_all = cfg_tok.kind == TOK_IDENT && cfg_tok.len == 3 &&
@@ -293,7 +313,8 @@ DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l)
                     zpanic_at(name_tok, "Expected define name in @cfg(not(NAME))");
                     return (DeclarationAttributes){0};
                 }
-                res.cfg_condition = cfg_join(res.cfg_condition, " && ", cfg_defined(name_tok, 1));
+                res.cfg_condition =
+                    cfg_join(res.cfg_condition, " && ", cfg_defined(ctx, name_tok, 1, &holds));
                 if (lexer_next(l).kind != TOK_RPAREN)
                 {
                     zpanic_at(lexer_peek(l), "Expected ) after name in @cfg(not(NAME))");
@@ -303,8 +324,7 @@ DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l)
             else if (is_any || is_all)
             {
                 char *list_cond = NULL;
-                if (!parse_cfg_list(l, is_any ? "any" : "all", is_any ? " || " : " && ",
-                                    &list_cond))
+                if (!parse_cfg_list(ctx, l, is_any, &list_cond, &holds))
                 {
                     return (DeclarationAttributes){0};
                 }
@@ -317,7 +337,8 @@ DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l)
             }
             else if (cfg_tok.kind == TOK_IDENT)
             {
-                res.cfg_condition = cfg_join(res.cfg_condition, " && ", cfg_defined(cfg_tok, 0));
+                res.cfg_condition =
+                    cfg_join(res.cfg_condition, " && ", cfg_defined(ctx, cfg_tok, 0, &holds));
             }
             else
             {
@@ -328,6 +349,12 @@ DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l)
             {
                 zpanic_at(lexer_peek(l), "Expected ) after @cfg(...)");
                 return (DeclarationAttributes){0};
+            }
+            // The language server has no command line and no target, so no defines: it shows
+            // every declaration whatever its @cfg, and drops nothing.
+            if (!holds && !ctx->config->mode_lsp)
+            {
+                res.cfg_is_false = 1;
             }
         }
         else if (0 == strncmp(attr.start, "link_name", 9) && 9 == attr.len)
@@ -437,7 +464,7 @@ DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l)
                 {
                     Token inner_t = lexer_next(l);
                     new_attr->args =
-                        realloc(new_attr->args, sizeof(char *) * (size_t)(new_attr->count + 1));
+                        xrealloc(new_attr->args, sizeof(char *) * (size_t)(new_attr->count + 1));
 
                     if (inner_t.kind == TOK_STRING)
                     {
