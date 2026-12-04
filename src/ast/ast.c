@@ -1391,70 +1391,14 @@ static char *type_spelling_impl(Type *t, TypeSpelling spelling, WrittenNameLooku
 
     case TYPE_FUNCTION:
     {
-        if (t->is_raw)
-        {
-            // fn*(Args)->Ret
-            char *ret = type_spelling(t->inner, spelling, lookup, context);
-            char *res = xmalloc(strlen(ret) + 64);
-            snprintf(res, strlen(ret) + 64, "fn*(");
-
-            for (int i = 0; i < t->count; i++)
-            {
-                if (i > 0)
-                {
-                    char *tmp = xmalloc(strlen(res) + 3);
-                    snprintf(tmp, strlen(res) + 3, "%s, ", res);
-                    zfree(res);
-                    res = tmp;
-                }
-                char *arg = type_spelling(t->args[i], spelling, lookup, context);
-                char *tmp = xmalloc(strlen(res) + strlen(arg) + 1);
-                sprintf(tmp, "%s%s", res, arg); /* safe */
-                zfree(res);
-                res = tmp;
-                zfree(arg);
-            }
-            if (t->is_varargs)
-            {
-                char *tmp = xmalloc(strlen(res) + 6);
-                sprintf(tmp, "%s, ...", res); /* safe */
-                zfree(res);
-                res = tmp;
-            }
-            char *tmp = xmalloc(strlen(res) + strlen(ret) + 6); // ) -> Ret
-            sprintf(tmp, "%s) -> %s", res, ret);                /* safe */
-            zfree(res);
-            res = tmp;
-            zfree(ret);
-            return res;
-        }
-
-        // fn(Args) -> Ret
+        // fn*(Args) -> Ret for a function pointer, fn(Args) -> Ret for a closure. The
+        // parameters are spelled once each (they were copied again for every parameter).
         char *ret = type_spelling(t->inner, spelling, lookup, context);
-        char *res = xmalloc(strlen(ret) + 64);
-        snprintf(res, strlen(ret) + 64, "fn(");
-
-        for (int i = 0; i < t->count; i++)
-        {
-            if (i > 0)
-            {
-                char *tmp = xmalloc(strlen(res) + 3);
-                snprintf(tmp, strlen(res) + 3, "%s, ", res);
-                zfree(res);
-                res = tmp;
-            }
-            char *arg = type_spelling(t->args[i], spelling, lookup, context);
-            char *tmp = xmalloc(strlen(res) + strlen(arg) + 1);
-            sprintf(tmp, "%s%s", res, arg); /* safe */
-            zfree(res);
-            res = tmp;
-            zfree(arg);
-        }
-        char *tmp = xmalloc(strlen(res) + strlen(ret) + 6); // ) -> Ret
-        sprintf(tmp, "%s) -> %s", res, ret);                /* safe */
-        zfree(res);
-        res = tmp;
-        zfree(ret);
+        char *args = type_spelling_list(t->args, t->count, spelling, lookup, context);
+        const char *varargs = t->is_raw && t->is_varargs ? ", ..." : "";
+        size_t size = strlen(args) + strlen(varargs) + strlen(ret) + sizeof("fn*() -> ");
+        char *res = xmalloc(size);
+        snprintf(res, size, "%s(%s%s) -> %s", t->is_raw ? "fn*" : "fn", args, varargs, ret);
         return res;
     }
 
