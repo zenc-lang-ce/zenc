@@ -27,6 +27,8 @@ static const char ZC_EXT_SO[] = ".so";
 /* Centralized string definition for codegen emission */
 #define ZC_TCC_COMPAT_STR                                                                          \
     "#ifdef __TINYC__\n"                                                                           \
+    "/* glibc's <sys/cdefs.h> defines __attribute__ away for a compiler without __GNUC__. */\n"    \
+    "#undef __attribute__\n"                                                                       \
     "#undef ZC_AUTO\n"                                                                             \
     "#define ZC_AUTO __auto_type\n"                                                                \
     "#undef ZC_AUTO_INIT\n"                                                                        \
