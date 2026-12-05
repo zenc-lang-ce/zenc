@@ -61,13 +61,13 @@ tests/
 ├── misra/                 # MISRA compliance rules (156 files)
 ├── scripts/               # Test runner scripts and helpers
 ├── stdlib/                # Standard library tests
+│   ├── collections/       # Vec, slice, map iteration
+│   ├── networking/        # DNS, HTTP, WebSocket, URL
+│   ├── serialization/     # JSON, Base64
+│   ├── strings/           # String utilities, UTF-8, split
+│   └── system/            # Filesystem, environment, processes, threading
 ├── unit/                  # Unit tests in C of compiler internals (see below)
 └── vendor/                # Third-party test code, unmodified (utest.h)
-    ├── collections/       # Vec, slice, map iteration
-    ├── networking/        # DNS, HTTP, WebSocket, URL
-    ├── serialization/     # JSON, Base64
-    ├── strings/           # String utilities, UTF-8, split
-    └── system/            # Filesystem, environment, processes, threading
 ```
 
 ## Naming Conventions
