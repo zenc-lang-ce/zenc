@@ -250,6 +250,10 @@ char *c_headers_find(const char *name, const char *local_dir, const CSearchDirLi
 {
     char path[MAX_PATH_LEN];
     const char *origin = NULL;
+    if (!name)
+    {
+        return NULL;
+    }
     if (z_is_abs_path(name))
     {
         if (c_headers_is_regular_file(name))
