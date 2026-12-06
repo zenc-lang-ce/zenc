@@ -1,0 +1,57 @@
+// test_json_parse_trailing: JsonValue::parse rejects a text with more than whitespace after its value
+import "std/io.zc"
+import "std/json.zc"
+import "std/mem.zc"
+
+fn parses(json: char*) -> bool {
+    let r = JsonValue::parse(json);
+    if (r.is_err()) {
+        return false;
+    }
+    let v = r.unwrap();
+    v.free();
+    dealloc<JsonValue>(v);
+    return true;
+}
+
+test "parse rejects a second value after the first" {
+    assert(!parses("1,2"), "1,2 should be a parse error");
+    assert(!parses("1 2"), "1 2 should be a parse error");
+    assert(!parses("\"a\" \"b\""), "two strings should be a parse error");
+    assert(!parses("{} {}"), "two objects should be a parse error");
+    assert(!parses("[1], [2]"), "two arrays should be a parse error");
+    assert(!parses("null\nnull"), "two nulls on two lines should be a parse error");
+}
+
+test "parse rejects letters glued to a literal or a number" {
+    assert(!parses("truex"), "truex should be a parse error");
+    assert(!parses("nullx"), "nullx should be a parse error");
+    assert(!parses("false0"), "false0 should be a parse error");
+    assert(!parses("12abc"), "12abc should be a parse error");
+}
+
+test "parse rejects a closing bracket or brace with nothing to close" {
+    assert(!parses("[1] ]"), "[1] ] should be a parse error");
+    assert(!parses("{\"a\": 1}}"), "an extra } should be a parse error");
+    assert(!parses("\"s\"]"), "a ] after a string should be a parse error");
+}
+
+test "parse_val rejects what follows the value as well" {
+    assert(JsonValue::parse_val("1,2").is_err(), "parse_val of 1,2 should be a parse error");
+    assert(JsonValue::parse_val("[1] ]").is_err(), "parse_val of [1] ] should be a parse error");
+}
+
+test "parse accepts whitespace around the value" {
+    assert(parses("1"), "1 should parse");
+    assert(parses(" [1, 2] \n"), "an array between spaces and a newline should parse");
+    assert(parses("{\"a\": 1}\t"), "an object followed by a tab should parse");
+    assert(parses("\r\n\"s\"\r\n"), "a string between CRLF should parse");
+
+    let r = JsonValue::parse(" 42 ");
+    assert(r.is_ok(), " 42 should parse");
+    let v = r.unwrap();
+    let n = v.as_int();
+    assert(n.is_some() && n.unwrap() == 42, " 42 should read as 42");
+    v.free();
+    dealloc<JsonValue>(v);
+}
