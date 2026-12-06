@@ -41,12 +41,9 @@
 #endif
 
 // Path helpers
+// Whether `p`, a path that is not NULL, is absolute.
 static inline int z_is_abs_path(const char *p)
 {
-    if (!p)
-    {
-        return 0;
-    }
     if (p[0] == '/')
     {
         return 1;
