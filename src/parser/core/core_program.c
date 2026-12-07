@@ -200,6 +200,31 @@ static char *realpath_from_file(const char *filename, const char *path)
     return resolved;
 }
 
+// The C file of a `@link("path")`, among those the C compiler is given. It is added while
+// parsing: the module's AST may be freed later.
+static void add_linked_c_file(ParserContext *ctx, const char *path)
+{
+    char *resolved = realpath_from_file(ctx->current_filename, path);
+    if (!resolved && ctx->config->root_path)
+    {
+        // The path may be relative to the workspace/stdlib root
+        // (ZC_ROOT) rather than the current working directory.
+        resolved = realpath_joined(ctx->config->root_path, path);
+    }
+    if (!resolved && ctx->config->std_root[0])
+    {
+        // Installed compilers resolve the std root from an actual std
+        // import; @link paths inside std (e.g. the vendored TRE unity
+        // build) are relative to that root.
+        resolved = realpath_joined(ctx->config->std_root, path);
+    }
+    zvec_push_Str(&ctx->config->c_files, xstrdup(resolved ? resolved : path));
+    if (resolved)
+    {
+        libc_free(resolved);
+    }
+}
+
 static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
 {
     ASTNode *h = 0, *tl = 0;
@@ -278,26 +303,10 @@ static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
         // Standalone @link("path") directive
         if (attrs.link_path)
         {
-            // Push to config.c_files immediately (module AST may be freed later)
-            const char *path = attrs.link_path;
-            char *resolved = realpath_from_file(ctx->current_filename, path);
-            if (!resolved && ctx->config->root_path)
+            // A @cfg that does not hold leaves the file out, as it does a `raw` block.
+            if (!attrs.cfg_is_false)
             {
-                // The path may be relative to the workspace/stdlib root
-                // (ZC_ROOT) rather than the current working directory.
-                resolved = realpath_joined(ctx->config->root_path, path);
-            }
-            if (!resolved && ctx->config->std_root[0])
-            {
-                // Installed compilers resolve the std root from an actual std
-                // import; @link paths inside std (e.g. the vendored TRE unity
-                // build) are relative to that root.
-                resolved = realpath_joined(ctx->config->std_root, path);
-            }
-            zvec_push_Str(&ctx->config->c_files, xstrdup(resolved ? resolved : path));
-            if (resolved)
-            {
-                libc_free(resolved);
+                add_linked_c_file(ctx, attrs.link_path);
             }
 
             s = ast_create(NODE_LINK);
