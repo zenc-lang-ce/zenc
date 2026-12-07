@@ -199,7 +199,8 @@ impl WebSocket {
     }
 
     // Returns the next text message, joined from its fragments. Answers a ping
-    // with a pong and a close with a close; skips pongs.
+    // with a pong and a close with a close; skips pongs. Answers a frame that
+    // breaks the protocol with a close 1002.
     fn recv(self) -> Result<String> {
         let msg = String::new("");
         let in_message = false;
@@ -231,24 +232,27 @@ impl WebSocket {
             if (f.opcode == _WS_OP_CONTINUATION) {
                 if (!in_message) {
                     dealloc<u8>(f.data);
+                    self._close_protocol_error();
                     return Result<String>::Err("Continuation without a message");
                 }
             } else if (f.opcode == _WS_OP_TEXT || f.opcode == _WS_OP_BINARY) {
                 if (in_message) {
                     dealloc<u8>(f.data);
+                    self._close_protocol_error();
                     return Result<String>::Err("New message before the end of the last one");
                 }
                 in_message = true;
                 is_text = f.opcode == _WS_OP_TEXT;
             } else {
                 dealloc<u8>(f.data);
+                self._close_protocol_error();
                 return Result<String>::Err("Unknown opcode");
             }
 
             if (is_text) {
                 if ((u64)(msg.length() + f.len) > _WS_MAX_PAYLOAD) {
-                    // The rest of the message is left in the stream, and each of
-                    // its continuation frames gives "Continuation without a message".
+                    // The rest of the message is left in the stream, and the next
+                    // continuation frame is answered with a close 1002.
                     dealloc<u8>(f.data);
                     return Result<String>::Err("Message too large");
                 }
