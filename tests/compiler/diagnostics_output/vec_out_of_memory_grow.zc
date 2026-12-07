@@ -1,0 +1,9 @@
+// ARGS: run -q
+// A Vec that cannot grow stops the program with a message, instead of storing
+// NULL over its buffer. String grows through Vec, so it stops the same way.
+import "std/string.zc"
+fn main() {
+    let s = String::new("abc");
+    s.reserve((usize)1 << 62);
+    s.append_c("d");
+}
