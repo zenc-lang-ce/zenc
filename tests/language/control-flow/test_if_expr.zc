@@ -37,3 +37,23 @@ test "if_expression_with_string_branches" {
 
     assert(strcmp(meridiem(9), "am") == 0, "returned if-expression with strings");
 }
+
+fn part_of_day(hour: int) -> string {
+    return if hour < 12 { "morning" } else if hour < 20 { "evening" } else { "night" };
+}
+
+test "else_if_expression_with_string_branches" {
+    // The branches of an `else if` are values too
+    let hour = 14;
+    let a = if hour < 12 { "morning" } else if hour < 20 { "evening" } else { "night" };
+    assert(strcmp(a, "evening") == 0, "else if branch should be the value");
+
+    let b = if hour < 6 { "a" } else if hour < 12 { "b" } else if hour < 18 { "c" } else { "d" };
+    assert(strcmp(b, "c") == 0, "a chain of else if should give its value");
+
+    let n = if hour < 6 { 1 } else if hour < 12 { 2 } else { 3 };
+    assert(n == 3, "the final else should be the value");
+
+    assert(strcmp(part_of_day(9), "morning") == 0, "returned else if expression, first branch");
+    assert(strcmp(part_of_day(23), "night") == 0, "returned else if expression, last branch");
+}
