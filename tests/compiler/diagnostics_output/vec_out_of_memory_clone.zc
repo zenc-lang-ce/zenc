@@ -1,0 +1,11 @@
+// ARGS: run -q
+// A clone of a Vec whose copy cannot be had stops the program with a message.
+// The Vec claims more items than it holds, so that the copy is too large.
+import "std/vec.zc"
+fn main() {
+    let v = Vec<u8>::new();
+    v.push(1);
+    v.len = (usize)1 << 62;
+    let c = v.clone();
+    c.push(2);
+}

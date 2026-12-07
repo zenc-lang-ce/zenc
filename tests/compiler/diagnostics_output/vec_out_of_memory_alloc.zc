@@ -1,0 +1,8 @@
+// ARGS: run -q
+// A Vec whose buffer cannot be had stops the program with a message, instead of
+// keeping a NULL buffer with a capacity it does not hold and writing through it.
+import "std/vec.zc"
+fn main() {
+    let v = Vec<u8>::with_capacity((usize)1 << 62);
+    v.push(1);
+}

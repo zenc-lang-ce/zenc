@@ -194,42 +194,52 @@ impl Vec<T> {
     }
 
     /// Creates a new Vec with an initial capacity.
+    /// Panics with "Out of memory" when the memory cannot be had.
     fn with_capacity(cap: usize) -> Vec<T> {
         if (cap == 0) {
             return Vec<T> { data: NULL, len: 0, cap: 0 };
         }
+        let data = alloc_n<T>(cap);
+        if (data == NULL) {
+            panic("Out of memory");
+        }
         return Vec<T> {
-            data: alloc_n<T>(cap),
+            data: data,
             len: 0,
             cap: cap
         };
     }
 
     fn grow(self) {
-        let old_cap = self.cap;
-        if (self.cap == 0) { self.cap = 8; }
-        else { self.cap = self.cap * 2; }
-        self.data = realloc_n<T>(self.data, old_cap, self.cap);
+        self.grow_to_fit(self.cap + 1);
     }
 
     /// Ensures capacity for at least `new_len` items.
+    /// Panics with "Out of memory" when the memory cannot be had: `push` and
+    /// the other methods that grow a Vec have no way to report it.
     fn grow_to_fit(self, new_len: usize) {
         if self.cap >= new_len {
             return;
         }
 
-        let old_cap = self.cap;
-        if (self.cap == 0) { self.cap = 8; }
-        while self.cap < new_len {
+        let new_cap: usize = self.cap;
+        if (new_cap == 0) { new_cap = 8; }
+        while new_cap < new_len {
             // Doubling past half of a usize would wrap around: take the length asked for.
-            if (self.cap > ~(usize)0 / 2) {
-                self.cap = new_len;
+            if (new_cap > ~(usize)0 / 2) {
+                new_cap = new_len;
                 break;
             }
-            self.cap = self.cap * 2;
+            new_cap = new_cap * 2;
         }
 
-        self.data = realloc_n<T>(self.data, old_cap, self.cap);
+        // `realloc_n` gives NULL and leaves the old block as it is.
+        let data = realloc_n<T>(self.data, self.cap, new_cap);
+        if (data == NULL) {
+            panic("Out of memory");
+        }
+        self.data = data;
+        self.cap = new_cap;
     }
 
     /// Returns an iterator yielding copies.
@@ -501,6 +511,9 @@ impl Vec<T> {
             return Vec<T> { data: NULL, len: 0, cap: 0 };
         }
         let new_data = alloc_n<T>(self.len);
+        if (new_data == NULL) {
+            panic("Out of memory");
+        }
         let i: usize = 0;
         while i < self.len {
             new_data[i] = self.data[i];
