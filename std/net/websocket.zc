@@ -150,10 +150,13 @@ impl WebSocket {
     }
 
     // Reads one frame to its end, whatever its opcode, so that the next read
-    // starts at the next frame. A control frame (close, ping, pong) longer
-    // than 125 bytes or without FIN, or a close with a 1-byte payload, is
-    // skipped and answered with a close 1002 (RFC 6455, 5.5). A frame larger
-    // than `_WS_MAX_PAYLOAD` is answered with a close 1009 and not read.
+    // starts at the next frame. A frame that breaks the protocol is skipped
+    // and answered with a close 1002: one with a reserved bit set (RFC 6455,
+    // 5.2: no extension is negotiated), one that is not masked (5.1: every
+    // frame from a client is), and a control frame (close, ping, pong) longer
+    // than 125 bytes or without FIN, or a close with a 1-byte payload (5.5).
+    // A frame larger than `_WS_MAX_PAYLOAD` is answered with a close 1009 and
+    // not read.
     fn _read_frame(self) -> Result<_WsFrame> {
         let head: u8[2];
         if (self.stream.read_exact((char*)&head[0], 2).is_err()) {
@@ -161,6 +164,7 @@ impl WebSocket {
         }
 
         let fin = (head[0] & 0x80) != 0;
+        let reserved = head[0] & 0x70;
         let opcode: u8 = head[0] & 0x0F;
         let masked = (head[1] & 0x80) != 0;
         let len_code = head[1] & 0x7F;
@@ -185,14 +189,14 @@ impl WebSocket {
             }
         }
 
-        if ((opcode & 0x08) != 0) {
-            if (!fin || len64 > 125 || (opcode == _WS_OP_CLOSE && len64 == 1)) {
-                if (self._skip(len64).is_err()) {
-                    return Result<_WsFrame>::Err("Read failed");
-                }
-                self._send_close(_WS_CLOSE_PROTOCOL_ERROR);
-                return Result<_WsFrame>::Err("Protocol error");
+        let is_control = (opcode & 0x08) != 0;
+        let bad_control = is_control && (!fin || len64 > 125 || (opcode == _WS_OP_CLOSE && len64 == 1));
+        if (reserved != 0 || !masked || bad_control) {
+            if (self._skip(len64).is_err()) {
+                return Result<_WsFrame>::Err("Read failed");
             }
+            self._send_close(_WS_CLOSE_PROTOCOL_ERROR);
+            return Result<_WsFrame>::Err("Protocol error");
         }
 
         // The payload is not read: the connection ends here, and its length
@@ -209,10 +213,8 @@ impl WebSocket {
             return Result<_WsFrame>::Err("Read failed");
         }
 
-        if (masked) {
-            for (let i: usize = 0; i < len; i = i + 1) {
-                buf[i] = buf[i] ^ mask_key[i % 4];
-            }
+        for (let i: usize = 0; i < len; i = i + 1) {
+            buf[i] = buf[i] ^ mask_key[i % 4];
         }
         buf[len] = 0;
 
