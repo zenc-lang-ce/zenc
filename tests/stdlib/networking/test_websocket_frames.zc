@@ -1,4 +1,4 @@
-// test_websocket_frames: WebSocket::recv reads every frame to its end, answers pings and closes, joins fragments, and rejects invalid control frames
+// test_websocket_frames: WebSocket::recv reads every frame to its end, answers pings and closes, joins fragments, and answers a frame that breaks the protocol with a close 1002
 import "std/net/websocket.zc"
 import "std/thread.zc"
 
@@ -213,21 +213,28 @@ test "a message larger than 16 MiB in fragments under 16 MiB is rejected" {
     dealloc<char>(big);
 }
 
-// Sends one frame that breaks a rule of control frames; `recv` should give
-// "Protocol error" and answer with a close with the status code 1002.
-fn protocol_error(port: int, b0: u8, payload: char*, len: usize) -> bool {
+// Sends `count` frames with the first bytes in `b0s` and the same payload; the
+// last one breaks the protocol. `recv` should give `err` and answer with a
+// close with the status code 1002.
+fn fails_with_1002(port: int, err: char*, b0s: u8*, count: usize, payload: char*, len: usize) -> bool {
     let t = Thread::spawn(fn() {
         let ws = accept_ws(port);
-        assert(recv_err_is(&ws, "Protocol error"), "an invalid control frame should give Protocol error");
+        assert(recv_err_is(&ws, err), "a frame that breaks the protocol should give its error");
     }).unwrap();
     let c = connect_ws(port);
-    send_frame(&c, b0, payload, len);
+    for (let i: usize = 0; i < count; i = i + 1) {
+        send_frame(&c, b0s[i], payload, len);
+    }
     let reply: char[128];
     let rlen: usize = 0;
     let op = read_reply(&c, &reply[0], &rlen);
     t.join();
     c.close();
     return op == 0x88 && rlen == 2 && (u8)reply[0] == 0x03 && (u8)reply[1] == 0xEA;
+}
+
+fn protocol_error(port: int, b0: u8, payload: char*, len: usize) -> bool {
+    return fails_with_1002(port, "Protocol error", &b0, 1, payload, len);
 }
 
 test "a control frame longer than 125 bytes is a protocol error" {
@@ -267,4 +274,29 @@ test "a ping of 125 bytes is answered" {
     assert(read_reply(&c, &reply[0], &len) == 0x8A && len == 125, "a ping of 125 bytes should get a pong of 125 bytes");
     t.join();
     c.close();
+}
+
+test "a continuation without a message is a protocol error" {
+    let b0s: u8[1] = [0x80];
+    assert(fails_with_1002(9214, "Continuation without a message", &b0s[0], 1, "hi", 2), "a continuation without a message should be answered with close 1002");
+    let mid: u8[1] = [0x00];
+    assert(fails_with_1002(9215, "Continuation without a message", &mid[0], 1, "x", 1), "a continuation without FIN and without a message should be answered with close 1002");
+}
+
+test "a new message before the end of the last one is a protocol error" {
+    let b0s: u8[2] = [0x01, 0x81];
+    assert(fails_with_1002(9216, "New message before the end of the last one", &b0s[0], 2, "ab", 2), "a text frame inside a text message should be answered with close 1002");
+    let bin: u8[2] = [0x02, 0x82];
+    assert(fails_with_1002(9217, "New message before the end of the last one", &bin[0], 2, "ab", 2), "a binary frame inside a binary message should be answered with close 1002");
+}
+
+test "a reserved opcode is a protocol error" {
+    let data: u8[1] = [0x83];
+    assert(fails_with_1002(9218, "Unknown opcode", &data[0], 1, "ab", 2), "the reserved opcode 0x3 should be answered with close 1002");
+    let data7: u8[1] = [0x87];
+    assert(fails_with_1002(9219, "Unknown opcode", &data7[0], 1, "", 0), "the reserved opcode 0x7 should be answered with close 1002");
+    let ctl: u8[1] = [0x8B];
+    assert(fails_with_1002(9220, "Unknown opcode", &ctl[0], 1, "ab", 2), "the reserved control opcode 0xB should be answered with close 1002");
+    let ctlf: u8[1] = [0x8F];
+    assert(fails_with_1002(9221, "Unknown opcode", &ctlf[0], 1, "", 0), "the reserved control opcode 0xF should be answered with close 1002");
 }
