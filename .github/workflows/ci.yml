@@ -86,7 +86,7 @@ jobs:
         cd build-cmake
         cmake -DCMAKE_EXPORT_COMPILE_COMMANDS=ON ..
     - name: Run Clang-Tidy
-      run: run-clang-tidy -p build-cmake -checks='-*,clang-analyzer-*,bugprone-*,performance-*,readibility-*' 'src/.*\.c' 2>&1 | tee clang-tidy-report.txt
+      run: run-clang-tidy -p build-cmake -checks='-*,clang-analyzer-*,bugprone-*,performance-*,readability-*' 'src/.*\.c' 2>&1 | tee clang-tidy-report.txt
     - name: Upload Clang-Tidy Report
       if: always()
       uses: actions/upload-artifact@v7

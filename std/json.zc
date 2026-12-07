@@ -266,7 +266,12 @@ fn _json_parse_object(data: char*, pos: usize*, depth: usize) -> JsonValue* {
 
 fn _json_do_parse(json: char*) -> JsonValue* {
     let pos: usize = 0;
-    return _json_parse_value(json, &pos, 0);
+    let v = _json_parse_value(json, &pos, 0);
+    if (v == NULL) return NULL;
+    // A JSON text is one value: only whitespace may follow it.
+    _json_skip_ws(json, &pos);
+    if (json[pos] != 0) return _json_discard(v);
+    return v;
 }
 
 // Writes `s` as a JSON string, between quotes and escaped: a string value and

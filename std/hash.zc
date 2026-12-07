@@ -1,7 +1,12 @@
 raw {
 #if defined(_WIN32)
-#include <windows.h>
-#include <ntsecapi.h>
+// The C runtime's call of the system's generator (RtlGenRandom). Declared here: <stdlib.h>
+// has it only where _CRT_RAND_S is defined before its first include, and RtlGenRandom's own
+// header, <ntsecapi.h>, is not among tcc's.
+#ifdef __cplusplus
+extern "C"
+#endif
+__declspec(dllimport) int __cdecl rand_s(unsigned int *value);
 #elif defined(__linux__)
 #include <sys/random.h>
 #endif
@@ -10,7 +15,18 @@ raw {
 // when there is no such source.
 static int _z_system_random_bytes(void *out, size_t size) {
 #if defined(_WIN32)
-    return RtlGenRandom(out, (ULONG)size) ? 1 : 0;
+    unsigned char *to = (unsigned char *)out;
+    while (size > 0) {
+        unsigned int value = 0;
+        if (rand_s(&value) != 0) {
+            return 0;
+        }
+        size_t n = size < sizeof(value) ? size : sizeof(value);
+        memcpy(to, &value, n);
+        to += n;
+        size -= n;
+    }
+    return 1;
 #elif defined(__linux__)
     return getrandom(out, size, 0) == (ssize_t)size;
 #elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
