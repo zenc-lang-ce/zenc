@@ -62,7 +62,10 @@ int repl_read_char(char *c)
 int repl_input_pending(int timeout_ms)
 {
     HANDLE hIn = GetStdHandle(STD_INPUT_HANDLE);
-    ULONGLONG deadline = GetTickCount64() + (ULONGLONG)timeout_ms;
+    // GetTickCount, not GetTickCount64, which the headers do not declare when they target a
+    // Windows before Vista (MinGW-w64 8 does by default). Its count wraps every 49.7 days: the
+    // time elapsed, an unsigned difference, is right across it.
+    DWORD start = GetTickCount();
 
     while (1)
     {
@@ -74,12 +77,12 @@ int repl_input_pending(int timeout_ms)
         }
         if (count == 0)
         {
-            ULONGLONG now = GetTickCount64();
-            if (now >= deadline)
+            DWORD elapsed = GetTickCount() - start;
+            if (elapsed >= (DWORD)timeout_ms)
             {
                 return 0;
             }
-            WaitForSingleObject(hIn, (DWORD)(deadline - now));
+            WaitForSingleObject(hIn, (DWORD)timeout_ms - elapsed);
             continue;
         }
         if (record.EventType == KEY_EVENT && record.Event.KeyEvent.bKeyDown &&
