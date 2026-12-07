@@ -403,3 +403,23 @@ test "after a close, recv and send return Closed" {
     t.join();
     c.close();
 }
+
+test "a frame with a reserved bit set is a protocol error" {
+    assert(protocol_error(9232, 0xC1, "hi", 2), "a text frame with RSV1 should be answered with close 1002");
+    assert(protocol_error(9233, 0xA1, "hi", 2), "a text frame with RSV2 should be answered with close 1002");
+    assert(protocol_error(9234, 0x91, "hi", 2), "a text frame with RSV3 should be answered with close 1002");
+    assert(protocol_error(9235, 0xC9, "", 0), "a ping with RSV1 should be answered with close 1002");
+}
+
+test "a frame that is not masked is a protocol error" {
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9236);
+        assert(recv_err_is(&ws, "Protocol error"), "a frame that is not masked should give Protocol error");
+    }).unwrap();
+    let c = connect_ws(9236);
+    let frame: u8[4] = [0x81, 0x02, 'h', 'i'];
+    write_all(&c, &frame[0], 4);
+    assert(reply_is_close(&c, 1002), "a frame that is not masked should be answered with close 1002");
+    t.join();
+    c.close();
+}
