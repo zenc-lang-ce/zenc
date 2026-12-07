@@ -335,9 +335,17 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
             lexer_peek(l).len == 4)
         {
             lexer_next(l); // eat 'else'
-            if (lexer_peek(l).kind == TOK_LBRACE)
+            Token after_else = lexer_peek(l);
+            if (after_else.kind == TOK_LBRACE)
             {
                 else_b = parse_value_block(ctx, l);
+            }
+            else if (after_else.kind == TOK_IDENT && after_else.len == 2 &&
+                     strncmp(after_else.start, "if", 2) == 0)
+            {
+                // `else if` continues the expression: its branches are values too, not the
+                // blocks of an if statement
+                else_b = parse_primary(ctx, l);
             }
             else
             {
