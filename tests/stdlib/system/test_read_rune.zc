@@ -62,3 +62,13 @@ test "a byte that cannot start a code point reads as U+FFFD" {
     _read_runes("test_read_rune_after.tmp", "\xe4\xb8\x80\x80", 4, (rune*)s, 3);
     assert((u32)s[0] == 0x4E00 && (u32)s[1] == 0xFFFD && (u32)s[2] == 0, "continuation byte after a whole code point");
 }
+
+test "a surrogate or an overlong form reads as one U+FFFD per byte" {
+    let r: rune[5];
+    _read_runes("test_read_rune_surrogate.tmp", "\xed\xa0\x80z", 4, (rune*)r, 5);
+    assert((u32)r[0] == 0xFFFD && (u32)r[1] == 0xFFFD && (u32)r[2] == 0xFFFD, "ED A0 80, three U+FFFD");
+    assert((u32)r[3] == (u32)'z', "the byte after the surrogate");
+    let o: rune[3];
+    _read_runes("test_read_rune_overlong.tmp", "\xc0\x80z", 3, (rune*)o, 3);
+    assert((u32)o[0] == 0xFFFD && (u32)o[1] == 0xFFFD && (u32)o[2] == (u32)'z', "C0 80, two U+FFFD, then z");
+}

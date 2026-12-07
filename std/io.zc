@@ -152,14 +152,14 @@ fn read_rune() -> rune {
     bytes[0] = (char)c1;
     let need = Utf8::seq_len((byte)c1);
     let n: usize = 1;
-    // A byte that is not a continuation byte starts the next rune, so it goes
-    // back to the stream.
+    // A byte that cannot continue the rune starts the next one, so it goes back
+    // to the stream.
     while (n < need) {
         let c = fgetc(std_in);
         if (c == -1) {
             break;
         }
-        if ((c & 0xC0) != 0x80) {
+        if (!Utf8::is_continuation((byte)c1, n, (byte)c)) {
             ungetc(c, std_in);
             break;
         }
