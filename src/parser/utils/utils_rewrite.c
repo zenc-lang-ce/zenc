@@ -79,14 +79,15 @@ static void check_default_names_no_parameter(ASTNode *def, const char *param, ch
     char **refs = NULL;
     int ref_count = 0;
     find_var_refs(def, &refs, &ref_count);
-    for (char **ref = refs; ref < refs + ref_count; ref++)
+    // By index: `refs` is NULL when the value names no variable.
+    for (int r = 0; r < ref_count; r++)
     {
-        for (char **name = names; name < names + count; name++)
+        for (int n = 0; n < count; n++)
         {
-            if (strcmp(*ref, *name) == 0)
+            if (strcmp(refs[r], names[n]) == 0)
             {
                 zerror_at(def->token, "The default value of '%s' uses the parameter '%s'", param,
-                          *name);
+                          names[n]);
                 break;
             }
         }

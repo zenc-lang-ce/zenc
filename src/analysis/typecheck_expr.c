@@ -1145,7 +1145,7 @@ static int integer_constant_fits(long long value, ASTNode *node, Type *t)
     {
         return huge && width >= 64;
     }
-    return width >= 64 || value < (1LL << width);
+    return width >= 64 || (unsigned long long)value < (1ULL << width);
 }
 
 // An integer `value` converted to the integer or float type `target`: it keeps its value when
