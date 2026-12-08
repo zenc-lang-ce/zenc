@@ -1,0 +1,8 @@
+// EXPECT: FAIL
+// compiler/diagnostics: a global whose value is not an expression, then a type closed by `>>`,
+// should be rejected with an error (zc used to loop forever)
+let b = :
+let w: A<B<C>>;
+
+fn main() {
+}

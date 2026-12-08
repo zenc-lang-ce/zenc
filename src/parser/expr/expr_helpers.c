@@ -40,6 +40,8 @@ static int token_is_only_stars(Token t)
     return 1;
 }
 
+static int scan_generic_args(Lexer *l, Lexer *end);
+
 int skip_expression(Lexer *l)
 {
     int depth = 0;
@@ -72,14 +74,9 @@ int skip_expression(Lexer *l)
             }
             break;
         case TOK_LANGLE:
-            if (tokens_could_be_generic_args(l))
+            // Past the generic arguments, also when a `>>` closes two lists (`Vec<Vec<int>>`).
+            if (scan_generic_args(l, l))
             {
-                lexer_next(l); // the `<`
-                for (int angles = 1; angles > 0;)
-                {
-                    Token arg = lexer_next(l);
-                    angles += arg.kind == TOK_LANGLE ? 1 : arg.kind == TOK_RANGLE ? -1 : 0;
-                }
                 continue;
             }
             break;
@@ -91,6 +88,14 @@ int skip_expression(Lexer *l)
 }
 
 int tokens_could_be_generic_args(Lexer *l)
+{
+    return scan_generic_args(l, NULL);
+}
+
+// tokens_could_be_generic_args. When the tokens can be generic arguments and `end` is not NULL,
+// `*end` is `l` past the `>` that closes them, or past the `>>` that closes them and a list
+// inside them.
+static int scan_generic_args(Lexer *l, Lexer *end)
 {
     Lexer scan = *l;
     lexer_next(&scan); // eat <
@@ -143,6 +148,10 @@ int tokens_could_be_generic_args(Lexer *l)
             angles--;
             if (angles == 0)
             {
+                if (parens == 0 && end)
+                {
+                    *end = scan;
+                }
                 return parens == 0;
             }
             break;
@@ -171,6 +180,10 @@ int tokens_could_be_generic_args(Lexer *l)
                 angles -= 2;
                 if (angles == 0)
                 {
+                    if (parens == 0 && end)
+                    {
+                        *end = scan;
+                    }
                     return parens == 0;
                 }
                 if (angles < 0)
