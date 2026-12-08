@@ -188,13 +188,31 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
                     else if (pk.kind == TOK_LANGLE)
                     {
                         // The generic arguments of the scope (`Option<Vec<int>>::Some`), which are
-                        // not read: a `>>` closes two of them.
+                        // not read: a `>>` closes two of them. An array size is an expression
+                        // (`Option<[int; 4 >> 1]>`): nothing in its `[...]` opens or closes them.
                         lexer_next(l); // eat <
                         int depth = 1;
+                        int brackets = 0;
                         while (depth > 0)
                         {
                             Token t = lexer_next(l);
-                            if (t.kind == TOK_LANGLE)
+                            if (t.kind == TOK_LBRACKET)
+                            {
+                                brackets++;
+                            }
+                            else if (t.kind == TOK_RBRACKET && brackets > 0)
+                            {
+                                brackets--;
+                            }
+                            else if (t.kind == TOK_EOF)
+                            {
+                                break;
+                            }
+                            else if (brackets > 0)
+                            {
+                                continue;
+                            }
+                            else if (t.kind == TOK_LANGLE)
                             {
                                 depth++;
                             }
@@ -206,10 +224,6 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
                                      strncmp(t.start, ">>", 2) == 0)
                             {
                                 depth -= 2;
-                            }
-                            else if (t.kind == TOK_EOF)
-                            {
-                                break;
                             }
                         }
                     }
