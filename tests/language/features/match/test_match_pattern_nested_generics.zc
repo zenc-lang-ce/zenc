@@ -1,0 +1,40 @@
+// language/features/match: the scope of a pattern can have generic arguments that are
+// themselves generic, closed by `>>` (or `>>>`) as well as by `> >`.
+import "std/option.zc"
+
+struct Cell<T> {
+    v: T;
+}
+
+fn first(o: Option<Cell<int>>) -> int {
+    match o {
+        Option<Cell<int>>::Some(c) => {
+            return c.v;
+        },
+        Option<Cell<int> >::None => {
+            return -1;
+        }
+    }
+}
+
+fn deep(o: Option<Cell<Cell<int>>>) -> int {
+    match o {
+        Option<Cell<Cell<int>>>::Some(c) => {
+            return c.v.v;
+        },
+        Option<Cell<Cell<int>>>::None => {
+            return -1;
+        }
+    }
+}
+
+test "a pattern's scope closes two generic argument lists with >>" {
+    expect_eq(first(Option<Cell<int>>::Some(Cell<int> { v: 7 })), 7, "Some in a scope closed by >> should give its payload");
+    expect_eq(first(Option<Cell<int>>::None()), -1, "None in a scope closed by > > should match");
+}
+
+test "a pattern's scope closes three generic argument lists with >>>" {
+    let c = Cell<Cell<int>> { v: Cell<int> { v: 9 } };
+    expect_eq(deep(Option<Cell<Cell<int>>>::Some(c)), 9, "Some in a scope closed by >>> should give its payload");
+    expect_eq(deep(Option<Cell<Cell<int>>>::None()), -1, "None in a scope closed by >>> should match");
+}

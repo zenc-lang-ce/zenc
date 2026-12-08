@@ -187,6 +187,8 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
                     }
                     else if (pk.kind == TOK_LANGLE)
                     {
+                        // The generic arguments of the scope (`Option<Vec<int>>::Some`), which are
+                        // not read: a `>>` closes two of them.
                         lexer_next(l); // eat <
                         int depth = 1;
                         while (depth > 0)
@@ -199,6 +201,11 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
                             else if (t.kind == TOK_RANGLE)
                             {
                                 depth--;
+                            }
+                            else if (t.kind == TOK_OP && t.len == 2 &&
+                                     strncmp(t.start, ">>", 2) == 0)
+                            {
+                                depth -= 2;
                             }
                             else if (t.kind == TOK_EOF)
                             {
