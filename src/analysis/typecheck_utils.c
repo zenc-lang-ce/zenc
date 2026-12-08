@@ -362,6 +362,35 @@ static int tc_in_std(TypeChecker *tc, Token t)
     return tc_file_in_std(tc, t.file);
 }
 
+// The variable whose own storage an assignment to `place` writes: `v`, or `v` for a field or an
+// element of it, at any depth. NULL when the place is reached through a pointer (`*p`, `p.f`
+// with a pointer `p`), which writes where the pointer points.
+static ASTNode *written_variable(ASTNode *place)
+{
+    while (place && (place->kind == NODE_EXPR_MEMBER || place->kind == NODE_EXPR_INDEX))
+    {
+        ASTNode *holder =
+            place->kind == NODE_EXPR_MEMBER ? place->member.target : place->index.array;
+        if (!holder || is_pointer_type(holder->type_info))
+        {
+            return NULL;
+        }
+        place = holder;
+    }
+    return place && place->kind == NODE_EXPR_VAR ? place : NULL;
+}
+
+void tc_points_as_deep(TypeChecker *tc, ASTNode *place, int depth)
+{
+    ASTNode *written = written_variable(place);
+    ZenSymbol *var = written ? tc_lookup(tc, written->var_ref.name) : NULL;
+    if (var && var->type_info && depth > var->type_info->lifetime_depth)
+    {
+        var->type_info = type_clone(var->type_info);
+        var->type_info->lifetime_depth = depth;
+    }
+}
+
 int tc_storage_depth(TypeChecker *tc, ASTNode *place)
 {
     if (!place)

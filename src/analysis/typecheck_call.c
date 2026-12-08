@@ -333,6 +333,62 @@ static void infer_unknown(Type *unknown, Type *known)
     }
 }
 
+// Where the values that the argument `arg`, given to a parameter written as a pointer, points to
+// point: for `&x` (a method's receiver, or an address taken), where `x` points; else where `arg`
+// points, as the values it reaches may point there too.
+static int held_depth(ASTNode *arg)
+{
+    if (arg->kind == NODE_EXPR_UNARY &&
+        (arg->unary.op == OP_ADDRESS || arg->unary.op == OP_ADDRESS_RVALUE) && arg->unary.operand &&
+        arg->unary.operand->type_info)
+    {
+        return arg->unary.operand->type_info->lifetime_depth;
+    }
+    return arg->type_info ? arg->type_info->lifetime_depth : 0;
+}
+
+// The deepest that an argument given to a parameter written as a type parameter (`val: T`)
+// points, or 0. The receiver of `value.method()` is parameter 0.
+static int type_param_args_depth(ASTNode *call, ASTNode *decl)
+{
+    if (!decl || decl->kind != NODE_FUNCTION || !decl->func.arg_is_type_param)
+    {
+        return 0;
+    }
+    int deepest = 0;
+    int i = call->call.callee && call->call.callee->kind == NODE_EXPR_MEMBER ? 1 : 0;
+    for (ASTNode *a = call->call.args; a && i < decl->func.count; a = a->next, i++)
+    {
+        if (decl->func.arg_is_type_param[i] && a->type_info &&
+            a->type_info->lifetime_depth > deepest)
+        {
+            deepest = a->type_info->lifetime_depth;
+        }
+    }
+    return deepest;
+}
+
+// The value a method is called on: `v` of `v.m()`, or of `&v` given to its `self`. NULL when the
+// function has no `self`.
+static ASTNode *call_receiver(ASTNode *call, ASTNode *decl)
+{
+    if (!decl || decl->kind != NODE_FUNCTION || decl->func.count == 0 || !decl->func.param_names ||
+        !decl->func.param_names[0] || strcmp(decl->func.param_names[0], "self") != 0)
+    {
+        return NULL;
+    }
+    if (call->call.callee && call->call.callee->kind == NODE_EXPR_MEMBER)
+    {
+        return call->call.callee->member.target;
+    }
+    ASTNode *arg = call->call.args;
+    if (arg && arg->kind == NODE_EXPR_UNARY && arg->unary.op == OP_ADDRESS)
+    {
+        return arg->unary.operand;
+    }
+    return arg;
+}
+
 void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
 {
     int prev_callee = tc->is_callee;
@@ -692,6 +748,12 @@ void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
         // Apply Lifetime Elision
         if (sig->elide_from_idx != -1 && node->type_info->kind == TYPE_POINTER)
         {
+            // Written `-> T`, the result is a value of type T, which the parameter written as a
+            // pointer points to: it points where that value does, not into it.
+            ASTNode *decl = sig->decl && sig->decl->kind == NODE_FUNCTION ? sig->decl : NULL;
+            int returns_held = decl && decl->func.ret_is_type_param &&
+                               !(decl->func.arg_is_type_param &&
+                                 decl->func.arg_is_type_param[sig->elide_from_idx]);
             int target_depth = 0; // Default to escaping if not found
             if (node->call.callee && node->call.callee->kind == NODE_EXPR_MEMBER &&
                 sig->elide_from_idx == 0)
@@ -704,7 +766,8 @@ void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
                     target_depth = receiver->type_info->lifetime_depth;
                     Type *receiver_type = get_inner_type(receiver->type_info);
                     int lives_at = tc_storage_depth(tc, receiver);
-                    if (receiver_type->kind != TYPE_POINTER && lives_at > target_depth)
+                    if (!returns_held && receiver_type->kind != TYPE_POINTER &&
+                        lives_at > target_depth)
                     {
                         target_depth = lives_at;
                     }
@@ -719,7 +782,11 @@ void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
                 {
                     if (current_idx == sig->elide_from_idx)
                     {
-                        if (a->type_info)
+                        if (returns_held)
+                        {
+                            target_depth = held_depth(a);
+                        }
+                        else if (a->type_info)
                         {
                             target_depth = a->type_info->lifetime_depth;
                         }
@@ -735,6 +802,22 @@ void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
         {
             // Function results always have depth 0 (static/heap/escaping) by default
             node->type_info->lifetime_depth = 0;
+        }
+
+        // A generic given a value of type T may keep it in its receiver (`push(self, val: T)`)
+        // or in what it returns (`Some(v: T) -> Option<T>`): both point as deep as that value.
+        int given = type_param_args_depth(node, sig->decl);
+        if (given > 0)
+        {
+            ASTNode *receiver = call_receiver(node, sig->decl);
+            if (receiver)
+            {
+                tc_points_as_deep(tc, receiver, given);
+            }
+            if (given > node->type_info->lifetime_depth)
+            {
+                node->type_info->lifetime_depth = given;
+            }
         }
     }
     else if (!node->type_info && node->call.callee && node->call.callee->type_info)

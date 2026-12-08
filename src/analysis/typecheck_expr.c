@@ -280,24 +280,6 @@ static void misra_check_constant_wrap(TypeChecker *tc, ASTNode *node, Type *targ
     misra_check_unsigned_wrap(tc->pctx, op, lval, rval, target, node->token);
 }
 
-// The variable whose own storage an assignment to `place` writes: `v`, or `v` for a field or an
-// element of it, at any depth. NULL when the place is reached through a pointer (`*p`, `p.f`
-// with a pointer `p`), which writes where the pointer points.
-static ASTNode *written_variable(ASTNode *place)
-{
-    while (place && (place->kind == NODE_EXPR_MEMBER || place->kind == NODE_EXPR_INDEX))
-    {
-        ASTNode *holder =
-            place->kind == NODE_EXPR_MEMBER ? place->member.target : place->index.array;
-        if (!holder || is_pointer_type(holder->type_info))
-        {
-            return NULL;
-        }
-        place = holder;
-    }
-    return place && place->kind == NODE_EXPR_VAR ? place : NULL;
-}
-
 // `v[i] = x` on a struct with a `set` method (index_method) is the call `v.set(i, x)`, the
 // operator overload: the node becomes the call, which keeps the assignment as written. 0 when the
 // assignment is not one.
@@ -527,19 +509,9 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
                                      node->binary.right, 0);
             // The value may take the type of the place (`null`): what follows reads that one.
             right_type = node->binary.right->type_info;
-            // A variable points as deep as any value assigned to it, also to a field or an
-            // element of it that is part of it (not reached through a pointer). Its symbol gets
-            // its own copy of the type: a parameter's is the signature's.
-            ASTNode *written = written_variable(node->binary.left);
-            if (written && right_type)
+            if (right_type)
             {
-                ZenSymbol *var = tc_lookup(tc, written->var_ref.name);
-                if (var && var->type_info &&
-                    right_type->lifetime_depth > var->type_info->lifetime_depth)
-                {
-                    var->type_info = type_clone(var->type_info);
-                    var->type_info->lifetime_depth = right_type->lifetime_depth;
-                }
+                tc_points_as_deep(tc, node->binary.left, right_type->lifetime_depth);
             }
 
             // Mark LHS as written to
