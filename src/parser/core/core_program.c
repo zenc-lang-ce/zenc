@@ -303,11 +303,13 @@ static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
         // Standalone @link("path") directive
         if (attrs.link_path)
         {
-            // A @cfg that does not hold leaves the file out, as it does a `raw` block.
-            if (!attrs.cfg_is_false)
+            // A @cfg that does not hold leaves the file and the node out, as it does a `raw`
+            // block.
+            if (attrs.cfg_is_false)
             {
-                add_linked_c_file(ctx, attrs.link_path);
+                continue;
             }
+            add_linked_c_file(ctx, attrs.link_path);
 
             s = ast_create(NODE_LINK);
             s->link.path = attrs.link_path;

@@ -607,6 +607,24 @@ else
     check "doc names a method with __ in it whole" 0
 fi
 
+# A @link whose @cfg does not hold leaves no node in the tree, as a raw block does.
+printf 'int link_cfg_one(void) { return 1; }\n' > "$workdir/link_cfg_one.c"
+cat > "$workdir/link_cfg_node.zc" << 'ZC'
+@cfg(LINK_CFG_NODE_NEVER)
+@link("link_cfg_missing.c")
+@link("link_cfg_one.c")
+extern fn link_cfg_one() -> int;
+fn main() -> int {
+    return link_cfg_one() - 1;
+}
+ZC
+"$ZC" transpile --backend ast-dump "$workdir/link_cfg_node.zc" -o "$workdir/link_cfg_node.ast" >/dev/null 2>&1
+if [ "$(grep -c ' LINK$' "$workdir/link_cfg_node.ast" 2>/dev/null)" = "1" ]; then
+    check "a @link whose @cfg does not hold is not in the tree" 1
+else
+    check "a @link whose @cfg does not hold is not in the tree" 0
+fi
+
 # --- Build directives of imported modules -------------------------------------
 
 # A module's `//> include:`, `link:` and OS-guarded directives reach the build of a program

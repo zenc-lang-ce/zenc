@@ -20,8 +20,9 @@
 @link("tests/compiler/interop/_link_cfg_more.c")
 @link("tests/compiler/interop/test_link_helper.c")
 
-// A @link ends its attributes: what follows it has its own. The function is not compiled
-// (it calls one that no file defines).
+// A @link ends its attributes: what follows it has its own. A @cfg written after a @link is
+// the next declaration's, not the link's: the file is linked whatever the condition, and the
+// function is not compiled (it calls one that no file defines).
 extern fn link_cfg_not_defined() -> int;
 @link("tests/compiler/interop/_link_cfg_then.c")
 @cfg(LINK_CFG_NEVER)
