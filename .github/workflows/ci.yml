@@ -204,10 +204,13 @@ jobs:
         if [ "${{ matrix.cc }}" = "zig cc" ]; then
            make ZC_HAS_JIT=$ZC_HAS_JIT
         elif [ "${{ runner.os }}" = "Windows" ]; then
-           # Against the headers of the oldest Windows a MinGW targets by default (MinGW-w64 8:
-           # XP, _WIN32_WINNT 0x502), not the runner's: a call to a later API, which those
+           # Against the headers of the default MinGW-w64 target (0x502, Windows Server
+           # 2003; XP is 0x501), not the runner's: a call to a later API, which those
            # headers do not declare, fails here as it fails there.
            CC="gcc -D_WIN32_WINNT=0x502 -Werror=implicit-function-declaration" ./build.bat
+           # build.bat returns nonzero when a command fails; a missing first artifact also
+           # fails this step directly if that ever regresses.
+           test -f zc.exe
         else
            make CC="${{ matrix.cc }}" ZC_HAS_JIT=$ZC_HAS_JIT
         fi
