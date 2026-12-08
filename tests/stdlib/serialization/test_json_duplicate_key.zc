@@ -1,0 +1,48 @@
+// test_json_duplicate_key: an object given a key twice keeps the last value, in parse and in set
+import "std/io.zc"
+import "std/json.zc"
+import "std/mem.zc"
+
+fn release(v: JsonValue*) {
+    v.free();
+    dealloc<JsonValue>(v);
+}
+
+test "parse keeps the last value of a key given twice" {
+    let v = JsonValue::parse("{\"a\": [1, 2, 3], \"a\": {\"b\": \"xyz\"}}").unwrap();
+    assert(v.object_val.length() == 1, "the object should have one key");
+    let a = v.get("a").unwrap();
+    assert(a.is_object(), "a should be the second value, an object");
+    assert(strcmp(a.get_string("b").unwrap(), "xyz") == 0, "a.b should be xyz");
+    release(v);
+}
+
+test "parse keeps the last of three values, among other keys" {
+    let v = JsonValue::parse("{\"x\": \"one\", \"k\": 1, \"x\": [true], \"y\": null, \"x\": \"three\"}").unwrap();
+    assert(v.object_val.length() == 3, "the object should have three keys");
+    assert(strcmp(v.get_string("x").unwrap(), "three") == 0, "x should be the last value");
+    assert(v.get_int("k").unwrap() == 1, "k should be 1");
+    release(v);
+}
+
+test "parse keeps the last value of a key given twice in a nested object" {
+    let v = JsonValue::parse("[{\"n\": {\"deep\": [1]}, \"n\": 2}]").unwrap();
+    let inner = v.array_val.get(0);
+    assert(inner.get_int("n").unwrap() == 2, "n should be the last value");
+    release(v);
+}
+
+test "set on a key the object has replaces its value" {
+    let o = JsonValue::object();
+    o.set("k", JsonValue::string("first"));
+    o.set("k", JsonValue::string("second"));
+    assert(o.object_val.length() == 1, "the object should have one key");
+    assert(strcmp(o.get_string("k").unwrap(), "second") == 0, "k should be the second value");
+}
+
+test "set replaces a value that parse put in the object" {
+    let v = JsonValue::parse("{\"k\": {\"inner\": [1, 2]}}").unwrap();
+    v.set("k", JsonValue::number(3.0));
+    assert(v.get_int("k").unwrap() == 3, "k should be the value set");
+    release(v);
+}
