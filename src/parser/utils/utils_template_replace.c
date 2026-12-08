@@ -165,6 +165,22 @@ Bindings bindings_new(char **params, int param_count, Type **args, int count)
     return b;
 }
 
+// The index in `b` of the type parameter `t` is (`T`), or -1.
+static int type_param_index(const Type *t, const Bindings *b)
+{
+    if (t && (t->kind == TYPE_STRUCT || t->kind == TYPE_GENERIC) && t->name && t->count == 0 && b)
+    {
+        for (int i = 0; i < b->count; i++)
+        {
+            if (strcmp(t->name, b->params[i]) == 0)
+            {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
 Type *replace_type_formal(ParserContext *ctx, Type *t, const Bindings *b, const char *os,
                           const char *ns)
 {
@@ -173,15 +189,10 @@ Type *replace_type_formal(ParserContext *ctx, Type *t, const Bindings *b, const 
         return NULL;
     }
 
-    if ((t->kind == TYPE_STRUCT || t->kind == TYPE_GENERIC) && t->name && t->count == 0 && b)
+    int param = type_param_index(t, b);
+    if (param >= 0)
     {
-        for (int i = 0; i < b->count; i++)
-        {
-            if (strcmp(t->name, b->params[i]) == 0)
-            {
-                return type_clone(b->args[i]);
-            }
-        }
+        return type_clone(b->args[param]);
     }
 
     Type *n = type_clone(t);
@@ -264,18 +275,25 @@ static void copy_children_replacing(ParserContext *ctx, ASTNode *new_node, ASTNo
         if (n->func.count > 0 && n->func.arg_types)
         {
             new_node->func.arg_types = xmalloc(sizeof(Type *) * (size_t)(n->func.count));
+            new_node->func.arg_is_type_param = xcalloc((size_t)n->func.count, 1);
             for (int i = 0; i < n->func.count; i++)
             {
                 new_node->func.arg_types[i] =
                     replace_type_formal(ctx, n->func.arg_types[i], b, os, ns);
+                new_node->func.arg_is_type_param[i] =
+                    (n->func.arg_is_type_param && n->func.arg_is_type_param[i]) ||
+                    type_param_index(n->func.arg_types[i], b) >= 0;
             }
         }
         else
         {
             new_node->func.arg_types = NULL;
+            new_node->func.arg_is_type_param = NULL;
         }
 
         new_node->func.ret_type_info = replace_type_formal(ctx, n->func.ret_type_info, b, os, ns);
+        new_node->func.ret_is_type_param =
+            n->func.ret_is_type_param || type_param_index(n->func.ret_type_info, b) >= 0;
 
         // Deep copy default values AST if present
         if (n->func.default_values && n->func.count > 0)

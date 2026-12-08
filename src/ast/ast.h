@@ -334,6 +334,10 @@ struct ASTNode
 
             char **c_type_overrides; // @ctype("...") per parameter
             int elide_from_idx;      // Index of parameter for lifetime elision (-1 if none)
+            // An instance of a generic: whether its return type and each parameter are written
+            // as a type parameter (`-> T`, `val: T`), whatever type T takes. 0 and NULL else.
+            int ret_is_type_param;
+            char *arg_is_type_param;
 
             Attribute *attributes; // Custom attributes
 

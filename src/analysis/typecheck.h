@@ -161,6 +161,11 @@ int tc_file_in_std(TypeChecker *tc, const char *file);
  *        scope. A type's lifetime_depth is the other half: where a value points.
  */
 int tc_storage_depth(TypeChecker *tc, ASTNode *place);
+/**
+ * @brief A value that points `depth` deep is stored in `place`: the variable it is part of (`v`
+ *        of `v`, `v.f`, `v[i]`, not reached through a pointer) points at least as deep from then.
+ */
+void tc_points_as_deep(TypeChecker *tc, ASTNode *place, int depth);
 void tc_error_with_hints(TypeChecker *tc, Token t, const char *msg, const char *const *hints);
 
 /**
