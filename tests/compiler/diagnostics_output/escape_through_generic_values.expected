@@ -1,60 +1,76 @@
    Compiling tests/compiler/diagnostics_output/escape_through_generic_values.zc...
 error: Escape analysis error: pointer assigned to a location that outlives it
-  --> tests/compiler/diagnostics_output/escape_through_generic_values.zc:32:5
+  --> tests/compiler/diagnostics_output/escape_through_generic_values.zc:36:5
    |
-32 |     return c.get();
+36 |     return c.get();
    |     ^ here
    |
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
 error: Escape analysis error: pointer assigned to a location that outlives it
-  --> tests/compiler/diagnostics_output/escape_through_generic_values.zc:38:5
+  --> tests/compiler/diagnostics_output/escape_through_generic_values.zc:42:5
    |
-38 |     return o.unwrap();
+42 |     return o.unwrap();
    |     ^ here
    |
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
 error: Escape analysis error: pointer assigned to a location that outlives it
-  --> tests/compiler/diagnostics_output/escape_through_generic_values.zc:43:5
+  --> tests/compiler/diagnostics_output/escape_through_generic_values.zc:47:5
    |
-43 |     return r.unwrap_ref();
+47 |     return r.unwrap_ref();
    |     ^ here
    |
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
 error: Escape analysis error: pointer assigned to a location that outlives it
-  --> tests/compiler/diagnostics_output/escape_through_generic_values.zc:48:5
+  --> tests/compiler/diagnostics_output/escape_through_generic_values.zc:52:5
    |
-48 |     return identity<int*>(&x);
+52 |     return identity<int*>(&x);
    |     ^ here
    |
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
 error: Escape analysis error: pointer assigned to a location that outlives it
-  --> tests/compiler/diagnostics_output/escape_through_generic_values.zc:54:5
+  --> tests/compiler/diagnostics_output/escape_through_generic_values.zc:58:5
    |
-54 |     return unbox<int*>(&c);
+58 |     return unbox<int*>(&c);
    |     ^ here
    |
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
 error: Escape analysis error: pointer assigned to a location that outlives it
-  --> tests/compiler/diagnostics_output/escape_through_generic_values.zc:61:5
+  --> tests/compiler/diagnostics_output/escape_through_generic_values.zc:65:5
    |
-61 |     return v.get(0);
+65 |     return v.get(0);
    |     ^ here
    |
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
 error: Escape analysis error: pointer assigned to a location that outlives it
-  --> tests/compiler/diagnostics_output/escape_through_generic_values.zc:69:15
+  --> tests/compiler/diagnostics_output/escape_through_generic_values.zc:73:15
    |
-69 |         out = c.get();
+73 |         out = c.get();
    |               ^ here
    |
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
-     error: semantic analysis found 7 errors
-       Check failed with 7 errors
+error: Escape analysis error: pointer assigned to a location that outlives it
+  --> tests/compiler/diagnostics_output/escape_through_generic_values.zc:80:5
+   |
+80 |     return o.unwrap_or(&x);
+   |     ^ here
+   |
+   = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
+   = help: Consider copying the value instead of taking a reference.
+error: Escape analysis error: pointer assigned to a location that outlives it
+  --> tests/compiler/diagnostics_output/escape_through_generic_values.zc:88:5
+   |
+88 |     return s;
+   |     ^ here
+   |
+   = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
+   = help: Consider copying the value instead of taking a reference.
+     error: semantic analysis found 9 errors
+       Check failed with 9 errors
 [exit 1]

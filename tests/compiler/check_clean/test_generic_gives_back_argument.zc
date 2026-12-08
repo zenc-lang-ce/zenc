@@ -1,0 +1,93 @@
+// compiler/check_clean: `zc check` must accept this file with no errors.
+// A method of a generic written `-> T` that is given a value of type T gives that
+// value back (`unwrap_or(self, def_val: T) -> T`): a pointer to a local given to it
+// is in the result, not in the receiver, so the receiver may still leave the scope.
+// Through Option, Result and a generic of the program, called on the receiver or
+// with it as the first argument, and returned or assigned to an outer variable.
+import "std/mem.zc"
+import "std/option.zc"
+import "std/result.zc"
+
+struct Pair<T> {
+    first: T;
+}
+
+impl<T> Pair<T> {
+    fn first_or(self, other: T, use_first: bool) -> T {
+        if (use_first) {
+            return self.first;
+        }
+        return other;
+    }
+}
+
+fn option_default() -> Option<int*>* {
+    let o = alloc<Option<int*>>();
+    *o = Option<int*>::None();
+    let x = 7;
+    let keep = o.unwrap_or(&x);
+    *keep = 8;
+    assert(x == 8, "unwrap_or gives back the default");
+    return o;
+}
+
+fn result_default() -> Result<int*>* {
+    let r = alloc<Result<int*>>();
+    *r = Result<int*>::Err("none");
+    let y = 1;
+    let keep = r.unwrap_or(&y);
+    *keep = 2;
+    assert(y == 2, "unwrap_or gives back the default");
+    return r;
+}
+
+fn program_generic() -> Pair<int*>* {
+    let p = alloc<Pair<int*>>();
+    p.first = NULL;
+    let z = 3;
+    let keep = p.first_or(&z, false);
+    *keep = 4;
+    assert(z == 4, "first_or gives back the other value");
+    return p;
+}
+
+fn receiver_as_first_argument() -> Option<int*>* {
+    let o = alloc<Option<int*>>();
+    *o = Option<int*>::None();
+    let w = 5;
+    let keep = Option<int*>::unwrap_or(o, &w);
+    *keep = 6;
+    assert(w == 6, "unwrap_or gives back the default");
+    return o;
+}
+
+fn to_outer_variable() -> Option<int*>* {
+    let out: Option<int*>* = NULL;
+    {
+        let o = alloc<Option<int*>>();
+        *o = Option<int*>::None();
+        let v = 9;
+        let keep = o.unwrap_or(&v);
+        *keep = 10;
+        out = o;
+    }
+    return out;
+}
+
+fn main() {
+    let o = option_default();
+    assert(o.is_none(), "the Option holds nothing");
+    free(o);
+    let r = result_default();
+    assert(r.is_err(), "the Result holds an error");
+    free(r);
+    let p = program_generic();
+    assert(p.first == NULL, "the Pair holds NULL");
+    free(p);
+    let a = receiver_as_first_argument();
+    assert(a.is_none(), "the Option holds nothing");
+    free(a);
+    let b = to_outer_variable();
+    assert(b.is_none(), "the Option holds nothing");
+    free(b);
+}

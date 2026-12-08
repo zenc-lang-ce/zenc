@@ -2,10 +2,14 @@
 // A pointer to a local escapes through a generic that holds it: a method written
 // `-> T` gives back what the receiver holds, so it keeps the receiver's depth, as
 // a field read does. A method written `-> T*` may return an address in the
-// receiver, and a function written `(x: T) -> T` what it was given. The valid
+// receiver, and a function written `(x: T) -> T` what it was given. A method given
+// a value of type T keeps it in its receiver unless it is written `-> T`, as
+// `unwrap_or` gives it back; `Set::add` keeps it and returns a bool. The valid
 // cases at the end must not be reported.
+import "std/mem.zc"
 import "std/result.zc"
 import "std/option.zc"
+import "std/set.zc"
 import "std/vec.zc"
 
 struct Cell<T> {
@@ -68,6 +72,20 @@ fn to_outer_variable() {
         let c = Cell<int*>{ value: &x };
         out = c.get();
     }
+}
+
+fn given_back_by_unwrap_or() -> int* {
+    let o = Option<int*>::None();
+    let x = 8;
+    return o.unwrap_or(&x);
+}
+
+fn added_to_a_set() -> Set<int*>* {
+    let s = alloc<Set<int*>>();
+    *s = Set<int*>::new();
+    let x = 9;
+    s.add(&x);
+    return s;
 }
 
 fn valid_cases(arg: int*) -> int* {
