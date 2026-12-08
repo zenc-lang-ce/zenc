@@ -129,6 +129,21 @@ const SymbolUse *tc_symbol_use_found(const TypeChecker *tc, const struct ZenSymb
  * @return 0 on success (no errors), non-zero if errors occurred.
  */
 int check_program(ParserContext *ctx, ASTNode *root);
+
+/**
+ * @brief check_program, but only some generic instances are typechecked: the ones above
+ *        `instantiations_checked`, which a new parse has added, and the ones whose body belongs
+ *        to `file`. The language server uses it, where every edit parses one file and
+ *        rechecking every instance the project has accumulated would allocate, per keystroke,
+ *        as much as the whole project took to index.
+ * @param instantiations_checked The head of `ctx->instantiated_funcs` at the end of the last
+ *        check, or NULL to check every instance (a build).
+ * @param file The path of the file whose instances are checked wherever they are in the list
+ *        (instantiate_function() reuses an instance, so a re-parse does not add a new one), or
+ *        NULL.
+ */
+int check_program_since(ParserContext *ctx, ASTNode *root, ASTNode *instantiations_checked,
+                        const char *file);
 /**
  * @brief Everything between parsing a program and generating its code: the Drop traits, the
  *        validation of its types and function definitions, and the typechecker (twice with
