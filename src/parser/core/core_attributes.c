@@ -156,8 +156,11 @@ DeclarationAttributes parse_attributes(ParserContext *ctx, Lexer *l)
         {"host", &res.cuda_host},
     };
 
+    // `@link("file.c")` is a directive of its own, not an attribute of what follows: it ends
+    // the list, so the attributes before it (its `@cfg`) are its own, and each of several
+    // `@link` lines is read.
     Token t = lexer_peek(l);
-    while (t.kind == TOK_AT)
+    while (t.kind == TOK_AT && !res.link_path)
     {
         lexer_next(l);
         Token attr = lexer_next(l);
