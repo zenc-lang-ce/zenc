@@ -232,6 +232,16 @@ fn _json_discard(v: JsonValue*) -> JsonValue* {
     return NULL;
 }
 
+// Puts `val` under `key` in the map of an object. The object owns its values,
+// so the value it had under `key` is freed: the last one wins.
+fn _json_object_put(m: Map<JsonValue*>*, key: char*, val: JsonValue*) {
+    let old = m.get(key);
+    if (old.is_some()) {
+        _json_discard(old.unwrap());
+    }
+    m.put(key, val);
+}
+
 fn _json_parse_array(data: char*, pos: usize*, depth: usize) -> JsonValue* {
     if (data[*pos] != '[') return NULL;
     *pos = *pos + 1;
@@ -289,7 +299,7 @@ fn _json_parse_object(data: char*, pos: usize*, depth: usize) -> JsonValue* {
             dealloc<char>(key);
             return _json_discard(obj);
         }
-        Map__JsonValuePtr__put(m, key, val);
+        _json_object_put(m, key, val);
         dealloc<char>(key);
         _json_skip_ws(data, pos);
         if (data[*pos] == '}') {
@@ -434,7 +444,7 @@ impl JsonValue {
         if (self.kind.tag != JsonType::JSON_OBJECT().tag) return;
         let p: JsonValue* = alloc<JsonValue>();
         *p = val;
-        self.object_val.put(key, p);
+        _json_object_put(self.object_val, key, p);
     }
     
     /// Parses a JSON string into a JsonValue.
