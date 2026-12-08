@@ -140,6 +140,12 @@ void lsp_project_index_workspace(void)
         }
     }
     string_list_free(&files);
+    // The instances the workspace created are the baseline of every file: the first check of a
+    // file looks at the ones it owns, not at the whole workspace again.
+    for (ProjectFile *pf = g_project->files; pf; pf = pf->next)
+    {
+        pf->instantiations_checked = g_project->ctx->instantiated_funcs;
+    }
     char summary[64];
     snprintf(summary, sizeof(summary), "Indexed %d files", g_indexed_file_count);
     lsp_progress_end(summary);
@@ -667,6 +673,9 @@ static ProjectFile *add_project_file(const char *path)
     ProjectFile *f = xcalloc(1, sizeof(ProjectFile));
     f->path = xstrdup(path);
     f->uri = lsp_path_to_uri(path);
+    // A file the workspace did not index starts from the instances the project already has: they
+    // are not its own, and the first check of the file must not typecheck all of them.
+    f->instantiations_checked = g_project->ctx->instantiated_funcs;
 
     f->next = g_project->files;
     g_project->files = f;
@@ -1217,7 +1226,10 @@ void lsp_project_check_file(const char *uri)
     ctx->current_filename = pf->path;
     // Which types have Drop is derived from their declarations and impls, as a build does first.
     propagate_drop_traits(ctx);
-    check_program(ctx, pf->ast);
+    check_program_since(ctx, pf->ast, pf->instantiations_checked, pf->path);
+    // Only a check that ran may move the mark: a parse error leaves the instances it made for
+    // the next check.
+    pf->instantiations_checked = ctx->instantiated_funcs;
     ctx->current_filename = saved_filename;
     ctx->current_scope = saved_scope;
 }

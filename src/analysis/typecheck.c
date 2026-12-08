@@ -1488,9 +1488,8 @@ static void check_implicit_std_imports(TypeChecker *tc)
 // The instances of generic functions and impls, which are not in the tree. Checking one can
 // instantiate more, which add_instantiated_func puts at the head of the list: what is checked is
 // always the list from `checked` on, and the new ones are those before it.
-static void check_instantiations(TypeChecker *tc)
+static void check_new_instantiations(TypeChecker *tc, ASTNode *checked)
 {
-    ASTNode *checked = NULL;
     while (tc->pctx->instantiated_funcs != checked)
     {
         ASTNode *newest = tc->pctx->instantiated_funcs;
@@ -1500,6 +1499,24 @@ static void check_instantiations(TypeChecker *tc)
         }
         checked = newest;
     }
+}
+
+static void check_instantiations(TypeChecker *tc, ASTNode *checked, const char *file)
+{
+    check_new_instantiations(tc, checked);
+    // The instances whose body is in `file` are checked again even when they are below the mark:
+    // instantiate_function() reuses the copy a previous parse made, so a re-parsed file adds no
+    // new instance for the ones it already had.
+    ASTNode *after_new = tc->pctx->instantiated_funcs;
+    for (ASTNode *inst = checked; inst; inst = inst->next)
+    {
+        if (file && inst->token.file && strcmp(inst->token.file, file) == 0)
+        {
+            check_node(tc, inst, 0);
+        }
+    }
+    // Checking those can instantiate more.
+    check_new_instantiations(tc, after_new);
 }
 
 // ** Entry Point **
@@ -1521,6 +1538,12 @@ int analyze_program(ParserContext *ctx, ASTNode *root)
 
 int check_program(ParserContext *ctx, ASTNode *root)
 {
+    return check_program_since(ctx, root, NULL, NULL);
+}
+
+int check_program_since(ParserContext *ctx, ASTNode *root, ASTNode *instantiations_checked,
+                        const char *file)
+{
     TypeChecker tc = {0};
     tc.pctx = ctx;
     // `zc build` reports type errors as warnings in 0.5, except under --misra (use_typecheck).
@@ -1536,7 +1559,7 @@ int check_program(ParserContext *ctx, ASTNode *root)
 
     check_node(&tc, root, 0);
     check_implicit_std_imports(&tc);
-    check_instantiations(&tc);
+    check_instantiations(&tc, instantiations_checked, file);
     check_uncalled_lambdas(&tc, NULL);
 
     if (ctx->move_state)

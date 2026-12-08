@@ -44,6 +44,9 @@ typedef struct ProjectFile
     /// The files its text imports, in the order written.
     FileImport *imports;
     int import_count;
+    /// The head of the project's generic instances at the end of this file's last check. Its
+    /// next check typechecks the instances above it, plus the ones whose body is this file.
+    ASTNode *instantiations_checked;
     struct ProjectFile *next;
 } ProjectFile;
 

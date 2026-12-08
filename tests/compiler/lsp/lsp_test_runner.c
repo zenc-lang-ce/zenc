@@ -3149,6 +3149,51 @@ static void test_imported_trait_after_read_request(void)
     printf("PASS: test_imported_trait_after_read_request\n");
 }
 
+static void test_generic_instance_diagnostics_after_an_edit(void)
+{
+    printf("Running test_generic_instance_diagnostics_after_an_edit...\n");
+    // The error is in the body of a generic instance, not in the file's own declarations.
+    // instantiate_function() reuses the copy the first parse made, so the next parse adds no
+    // instance above the mark: the check must also typecheck the instances whose body is this
+    // file, or the diagnostic disappears after one keystroke.
+    mkdir(C_TEST_DIR, 0755);
+    const char *path = C_TEST_DIR "/generic_instance.zc";
+    const char *text = "fn id<T>(x: T) -> T {\n"           // Line 0
+                       "    return x + missing_symbol;\n"  // Line 1
+                       "}\n"                               // Line 2
+                       "\n"                                // Line 3
+                       "fn use_it() -> int {\n"            // Line 4
+                       "    return id<int>(1);\n"          // Line 5
+                       "}\n";                              // Line 6
+    open_document(path, text);
+    char *diagnostics = wait_for_diagnostics("/generic_instance.zc");
+    if (!diagnostics || !strstr(diagnostics, "Undefined variable 'missing_symbol'"))
+    {
+        printf("Diagnostics after opening: %s\n", diagnostics ? diagnostics : "(none)");
+        fail("A type error inside a generic instance must be reported");
+    }
+    free(diagnostics);
+
+    const char *edited = "fn id<T>(x: T) -> T {\n"
+                         "    return x + missing_symbol;\n"
+                         "}\n"
+                         "\n"
+                         "fn use_it() -> int {\n"
+                         "    return id<int>(1);\n"
+                         "}\n"
+                         "\n"
+                         "// edited\n";
+    change_document(path, 2, edited);
+    diagnostics = wait_for_diagnostics("/generic_instance.zc");
+    if (!diagnostics || !strstr(diagnostics, "Undefined variable 'missing_symbol'"))
+    {
+        printf("Diagnostics after the edit: %s\n", diagnostics ? diagnostics : "(none)");
+        fail("A type error inside a generic instance must stay after an edit");
+    }
+    free(diagnostics);
+    printf("PASS: test_generic_instance_diagnostics_after_an_edit\n");
+}
+
 static void test_member_hover(void)
 {
     printf("Running test_member_hover...\n");
@@ -3893,6 +3938,48 @@ static void test_index_progress(void)
     send_request("{\"jsonrpc\": \"2.0\", \"method\": \"exit\", \"params\": {}}");
     waitpid(child_pid, NULL, 0);
     printf("PASS: test_index_progress\n");
+}
+
+static void test_generic_instance_diagnostics_after_indexing(void)
+{
+    printf("Running test_generic_instance_diagnostics_after_indexing...\n");
+    // Indexing parses the file and creates the instance without checking it. Opening the
+    // document afterwards re-parses it, reuses the instance (no new one above the mark) and must
+    // still report the error in its body.
+    const char *workspace = "/tmp/zc_lsp_generic_index";
+    mkdir(workspace, 0755);
+    const char *path = "/tmp/zc_lsp_generic_index/f.zc";
+    const char *text = "fn id<T>(x: T) -> T {\n"
+                       "    return x + missing_symbol;\n"
+                       "}\n"
+                       "\n"
+                       "fn use_it() -> int {\n"
+                       "    return id<int>(1);\n"
+                       "}\n";
+    write_file(path, text);
+
+    start_lsp_server();
+    send_request("{\"jsonrpc\": \"2.0\", \"id\": 1200, \"method\": \"initialize\", \"params\": "
+                 "{\"rootUri\": \"file:///tmp/zc_lsp_generic_index\"}}");
+    free(wait_for_response(1200));
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"initialized\", \"params\": {}}");
+    open_document(path, text);
+
+    char *diagnostics = wait_for_diagnostics("/f.zc");
+    if (!diagnostics || !strstr(diagnostics, "Undefined variable 'missing_symbol'"))
+    {
+        printf("Diagnostics after indexing and opening: %s\n",
+               diagnostics ? diagnostics : "(none)");
+        fail("A type error inside a generic instance must be reported after indexing");
+    }
+    free(diagnostics);
+
+    send_request(
+        "{\"jsonrpc\": \"2.0\", \"id\": 1201, \"method\": \"shutdown\", \"params\": null}");
+    free(wait_for_response(1201));
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"exit\", \"params\": {}}");
+    waitpid(child_pid, NULL, 0);
+    printf("PASS: test_generic_instance_diagnostics_after_indexing\n");
 }
 
 static void test_shutdown(void)
@@ -4998,6 +5085,7 @@ int main(void)
     // Early: once the arena outgrows the project, an edit rebuilds it and registers every trait
     // again, which would hide the trait the read-only request forgot.
     test_imported_trait_after_read_request();
+    test_generic_instance_diagnostics_after_an_edit();
     test_hover();
     test_hover_signature();
     test_unclosed_include_keeps_server_alive();
@@ -5089,6 +5177,7 @@ int main(void)
     test_content_length_past_int();
     test_workspace_module_alias();
     test_index_progress();
+    test_generic_instance_diagnostics_after_indexing();
     test_project_config();
     test_index_exclude();
     test_std_import_in_other_project();
