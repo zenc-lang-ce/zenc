@@ -1,0 +1,83 @@
+// ARGS: check
+// A pointer to a local escapes through a generic that holds it: a method written
+// `-> T` gives back what the receiver holds, so it keeps the receiver's depth, as
+// a field read does. A method written `-> T*` may return an address in the
+// receiver, and a function written `(x: T) -> T` what it was given. The valid
+// cases at the end must not be reported.
+import "std/result.zc"
+import "std/option.zc"
+import "std/vec.zc"
+
+struct Cell<T> {
+    value: T;
+}
+
+impl<T> Cell<T> {
+    fn get(self) -> T {
+        return self.value;
+    }
+}
+
+fn identity<T>(x: T) -> T {
+    return x;
+}
+
+fn unbox<T>(c: Cell<T>*) -> T {
+    return c.value;
+}
+
+fn cell_holding_a_local() -> int* {
+    let x = 1;
+    let c = Cell<int*>{ value: &x };
+    return c.get();
+}
+
+fn option_holding_a_local() -> int* {
+    let x = 2;
+    let o = Option<int*>::Some(&x);
+    return o.unwrap();
+}
+
+fn address_in_the_receiver() -> int** {
+    let r = Result<int*>::Ok(NULL);
+    return r.unwrap_ref();
+}
+
+fn given_back() -> int* {
+    let x = 3;
+    return identity<int*>(&x);
+}
+
+fn through_pointer_parameter() -> int* {
+    let x = 4;
+    let c = Cell<int*>{ value: &x };
+    return unbox<int*>(&c);
+}
+
+fn pushed_into_a_vec() -> int* {
+    let x = 5;
+    let v = Vec<int*>::new();
+    v.push(&x);
+    return v.get(0);
+}
+
+fn to_outer_variable() {
+    let out: int* = NULL;
+    {
+        let x = 6;
+        let c = Cell<int*>{ value: &x };
+        out = c.get();
+    }
+}
+
+fn valid_cases(arg: int*) -> int* {
+    let x = 7;
+    let c = Cell<int*>{ value: &x };
+    let same_scope = c.get();
+    *same_scope = 8;
+    let given = Cell<int*>{ value: arg };
+    return given.get();
+}
+
+fn main() {
+}

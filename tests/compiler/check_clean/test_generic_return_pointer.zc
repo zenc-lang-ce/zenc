@@ -1,0 +1,154 @@
+// compiler/check_clean: `zc check` must accept this file with no errors.
+// A method of a generic written `-> T` returns a value the receiver holds, not an
+// address in it: when T is a pointer to the heap or to a string literal, the result
+// may leave the scope of a local receiver. Also through a pointer parameter written
+// as a pointer to the generic (`Cell<T>*`), and for each instance of T.
+import "std/mem.zc"
+import "std/result.zc"
+import "std/option.zc"
+import "std/vec.zc"
+
+struct Node {
+    v: int;
+}
+
+struct Cell<T> {
+    value: T;
+}
+
+impl<T> Cell<T> {
+    fn get(self) -> T {
+        return self.value;
+    }
+}
+
+struct Keeper {
+    node: Node*;
+}
+
+fn make(v: int) -> Node* {
+    let n = alloc<Node>();
+    n.v = v;
+    return n;
+}
+
+fn unbox<T>(c: Cell<T>*) -> T {
+    return c.value;
+}
+
+fn first_of<T>(v: Vec<T>*) -> T {
+    return v.get(0);
+}
+
+fn result_unwrap() -> Node* {
+    let r = Result<Node*>::Ok(make(1));
+    return r.unwrap();
+}
+
+fn result_through_variable() -> Node* {
+    let r = Result<Node*>::Ok(make(2));
+    let n = r.unwrap();
+    return n;
+}
+
+fn result_unwrap_or() -> Node* {
+    let r = Result<Node*>::Ok(make(3));
+    return r.unwrap_or(NULL);
+}
+
+fn result_expect() -> int* {
+    let r = Result<int*>::Ok(alloc<int>());
+    return r.expect("a pointer");
+}
+
+fn option_unwrap() -> Node* {
+    let o = Option<Node*>::Some(make(4));
+    return o.unwrap();
+}
+
+fn option_of_string() -> char* {
+    let o = Option<char*>::Some("literal");
+    return o.unwrap_or("none");
+}
+
+fn cell_of_node() -> Node* {
+    let c = Cell<Node*>{ value: make(5) };
+    return c.get();
+}
+
+fn cell_of_string() -> char* {
+    let c = Cell<char*>{ value: "cell" };
+    return c.get();
+}
+
+fn cell_of_cell() -> Node* {
+    let inner = alloc<Cell<Node*>>();
+    inner.value = make(6);
+    let outer = Cell<Cell<Node*>*>{ value: inner };
+    let n = outer.get().get();
+    free(inner);
+    return n;
+}
+
+fn through_pointer_parameter() -> Node* {
+    let c = Cell<Node*>{ value: make(7) };
+    return unbox<Node*>(&c);
+}
+
+fn vec_elements() -> Node* {
+    let v = Vec<Node*>::new();
+    v.push(make(8));
+    v.push(make(9));
+    let last = v.pop();
+    free(last);
+    let first = v.first();
+    let same = first_of<Node*>(&v);
+    if (same != first) {
+        return NULL;
+    }
+    return v.get(0);
+}
+
+fn to_outer_variable() -> Node* {
+    let out: Node* = NULL;
+    {
+        let r = Result<Node*>::Ok(make(10));
+        out = r.unwrap();
+    }
+    return out;
+}
+
+fn to_parameter_field(dst: Keeper*) {
+    let o = Option<Node*>::Some(make(11));
+    dst.node = o.unwrap();
+}
+
+fn in_a_loop() -> Node* {
+    for i in 0..3 {
+        let r = Result<Node*>::Ok(make(i));
+        if (i == 2) {
+            return r.unwrap();
+        }
+        free(r.unwrap());
+    }
+    return NULL;
+}
+
+fn main() {
+    let k = Keeper{ node: NULL };
+    to_parameter_field(&k);
+    free(k.node);
+    free(result_unwrap());
+    free(result_through_variable());
+    free(result_unwrap_or());
+    free(result_expect());
+    free(option_unwrap());
+    assert(option_of_string()[0] == 'l', "the string the Option holds");
+    assert(cell_of_string()[0] == 'c', "the string the Cell holds");
+    free(cell_of_node());
+    free(cell_of_cell());
+    free(vec_elements());
+    free(through_pointer_parameter());
+    free(to_outer_variable());
+    free(in_a_loop());
+}
