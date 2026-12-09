@@ -881,9 +881,10 @@ if command -v make >/dev/null 2>&1; then
         check "--depfile: make transpiles again when an imported file changes" 0
     fi
 fi
-# A build's target is the program.
-(cd "$workdir/depfile" && "$zc_abs" build -q -w main.zc -o prog --depfile prog.d) >/dev/null 2>&1
-if [ "$(head -1 "$workdir/depfile/prog.d" 2>/dev/null)" = 'prog: \' ] &&
+# A build's target is the program. (Named with an extension: on Windows the C compiler adds
+# .exe to a name without one, and zc cannot tell.)
+(cd "$workdir/depfile" && "$zc_abs" build -q -w main.zc -o prog.out --depfile prog.d) >/dev/null 2>&1
+if [ "$(head -1 "$workdir/depfile/prog.d" 2>/dev/null)" = 'prog.out: \' ] && [ -f "$workdir/depfile/prog.out" ] &&
     grep -q 'sub/leaf\.zc' "$workdir/depfile/prog.d"; then
     check "--depfile of a build names the program" 1
 else
