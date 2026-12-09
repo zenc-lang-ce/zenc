@@ -89,6 +89,7 @@ src/utils/config.c
 src/utils/string_list.c
 src/utils/c_headers.c
 src/utils/c_header_cache.c
+src/utils/depfile.c
 src/diagnostics/diagnostics.c
 src/lexer/token.c
 src/lexer/keywords.c

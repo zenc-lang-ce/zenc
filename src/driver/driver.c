@@ -8,6 +8,7 @@
 #include "../analysis/const_fold.h"
 #include "../utils/cmd.h"
 #include "../utils/utils.h"
+#include "../utils/depfile.h"
 #if ZC_HAS_PLUGINS
 #include "../plugins/plugin_manager.h"
 #endif
@@ -291,6 +292,10 @@ static int compile_in_context(ZenCompiler *compiler, ParserContext *ctx)
 
     if (compiler->config.mode_check)
     {
+        if (compiler->config.depfile)
+        {
+            zwarn("--depfile has no effect with zc check, which writes nothing to depend on");
+        }
         if (tc_result != 0 || compiler->error_count > 0)
         {
             fprintf(stderr,
@@ -422,6 +427,23 @@ static int compile_in_context(ZenCompiler *compiler, ParserContext *ctx)
     {
         remove(temp_source_buf);
         return 1;
+    }
+
+    // Once every input has been read. Its target is the file zc was asked for, which the build
+    // system knows: the C of a transpile (the types header with --split-c), the program of a
+    // build.
+    if (compiler->config.depfile)
+    {
+        const char *target = !compiler->config.mode_transpile ? outfile
+                             : split_dir                      ? temp_source_buf
+                                                              : compiler->config.output_file;
+        if (depfile_write(&compiler->config, target) != 0)
+        {
+            zerror_at(TOKEN_UNKNOWN, "could not write the dependency file '%s'",
+                      compiler->config.depfile);
+            remove(temp_source_buf);
+            return 1;
+        }
     }
 
     if (compiler->config.mode_transpile)

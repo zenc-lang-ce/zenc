@@ -189,6 +189,7 @@ upgrade*.
 
 ### Added
 - `--prune-unused`: leaves unreached functions out of the generated C, for faster builds and smaller executables. It reports how many it pruned.
+- `--depfile FILE`: writes the files the compilation read (the sources and what they import, embedded files, C headers, `zenc.json`, plugins) as a Make rule for the output, the way `cc -MD -MF` does. A build system that runs `zc` (Make's `include`, Ninja's `depfile`, CMake's `DEPFILE`) then runs it again when any of them changes.
 
 ### Flagged as deprecated
 Still accepted in 0.5.2 and removed in 0.6:

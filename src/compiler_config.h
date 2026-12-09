@@ -59,6 +59,10 @@ typedef struct CompilerConfig
     /// --split-c DIR: the C goes to DIR, split into a header and one file per module
     /// (codegen_units.c); NULL for one file.
     const char *split_dir;
+    /// --depfile FILE: where to write the files the compilation read, as a Make rule
+    /// (utils/depfile.c); NULL for none.
+    const char *depfile;
+    zvec_Str depfile_inputs; ///< What depfile_note was given, with repeats.
     /// --incremental: zc build splits the C into units in a cache beside the output and compiles
     /// again only the units whose text changed (driver_incremental.c).
     int incremental;

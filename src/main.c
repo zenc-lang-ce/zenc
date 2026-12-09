@@ -395,6 +395,15 @@ int main(int argc, char **argv)
         {
             cfg->incremental = 1;
         }
+        else if (strcmp(arg, "--depfile") == 0)
+        {
+            if (i + 1 >= argc)
+            {
+                report_missing_option_value(arg, "file");
+                return 1;
+            }
+            cfg->depfile = argv[++i];
+        }
         else if (strcmp(arg, "--split-c") == 0)
         {
             if (i + 1 >= argc)

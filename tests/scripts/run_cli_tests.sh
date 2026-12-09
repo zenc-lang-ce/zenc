@@ -836,6 +836,75 @@ else
     echo "$out" | tail -5
     check "--incremental names a C definition with external linkage and builds as usual" 0
 fi
+# --depfile: the files the compilation read, as a Make rule whose target is the file zc was
+# asked for. Each file once, as an absolute path: a source, what it imports and what that
+# imports, a C header in quotes, an embedded file (the space of its name escaped). A file
+# nothing imports is not there. Run from the program's directory: embed reads from there.
+mkdir -p "$workdir/depfile/sub"
+printf 'import "std/io.zc"\nimport "./sub/part.zc"\ninclude "local.h"\nfn main() {\n    let data = embed "some data.bin";\n    println(f"{part()} {LOCAL_VALUE} {data.len}");\n}\n' \
+    > "$workdir/depfile/main.zc"
+printf 'import "./leaf.zc"\nimport "../sub/leaf.zc"\nfn part() -> int { return leaf(); }\n' > "$workdir/depfile/sub/part.zc"
+printf 'fn leaf() -> int { return 1; }\n' > "$workdir/depfile/sub/leaf.zc"
+printf 'fn unused() -> int { return 0; }\n' > "$workdir/depfile/unused.zc"
+printf '#define LOCAL_VALUE 7\n' > "$workdir/depfile/local.h"
+printf 'abc' > "$workdir/depfile/some data.bin"
+depfile="$workdir/depfile/main.d"
+(cd "$workdir/depfile" && "$zc_abs" transpile -q -w main.zc -o main.c --depfile main.d) > "$workdir/depfile/out.txt" 2>&1
+listed() { grep -c "^  [/A-Za-z][^ ]*/$1 *\\\\\{0,1\}\$" "$depfile" 2>/dev/null; }
+if [ "$(head -1 "$depfile" 2>/dev/null)" = 'main.c: \' ] &&
+    [ "$(listed 'depfile/main\.zc')" = "1" ] && [ "$(listed 'sub/part\.zc')" = "1" ] &&
+    [ "$(listed 'sub/leaf\.zc')" = "1" ] && [ "$(listed 'depfile/local\.h')" = "1" ] &&
+    [ "$(listed 'depfile/some\\ data\.bin')" = "1" ] && [ "$(listed 'std/io\.zc')" = "1" ] &&
+    ! grep -q 'unused\.zc' "$depfile" && ! grep -q '/\.\{1,2\}/' "$depfile"; then
+    check "--depfile lists every file the compilation read, once" 1
+else
+    cat "$workdir/depfile/out.txt"
+    grep -v '/usr/' "$depfile" 2>/dev/null | head -20
+    check "--depfile lists every file the compilation read, once" 0
+fi
+# Make reads it: the C is up to date until a file imported by an import changes.
+if command -v make >/dev/null 2>&1; then
+    printf 'main.c:\n\t"%s" transpile -q -w main.zc -o main.c --depfile main.d\n-include main.d\n' "$zc_abs" > "$workdir/depfile/Makefile"
+    make -C "$workdir/depfile" -q main.c >/dev/null 2>&1
+    fresh=$?
+    sleep 1
+    printf 'fn leaf() -> int { return 2; }\n' > "$workdir/depfile/sub/leaf.zc"
+    make -C "$workdir/depfile" -q main.c >/dev/null 2>&1
+    stale=$?
+    make -C "$workdir/depfile" main.c >/dev/null 2>&1
+    make -C "$workdir/depfile" -q main.c >/dev/null 2>&1
+    rebuilt=$?
+    if [ "$fresh" = "0" ] && [ "$stale" = "1" ] && [ "$rebuilt" = "0" ] && grep -q 'return 2' "$workdir/depfile/main.c"; then
+        check "--depfile: make transpiles again when an imported file changes" 1
+    else
+        echo "    make -q: fresh $fresh, after the edit $stale, after the build $rebuilt"
+        check "--depfile: make transpiles again when an imported file changes" 0
+    fi
+fi
+# A build's target is the program.
+(cd "$workdir/depfile" && "$zc_abs" build -q -w main.zc -o prog --depfile prog.d) >/dev/null 2>&1
+if [ "$(head -1 "$workdir/depfile/prog.d" 2>/dev/null)" = 'prog: \' ] &&
+    grep -q 'sub/leaf\.zc' "$workdir/depfile/prog.d"; then
+    check "--depfile of a build names the program" 1
+else
+    head -3 "$workdir/depfile/prog.d" 2>/dev/null
+    check "--depfile of a build names the program" 0
+fi
+# A depfile that cannot be written fails the compilation and leaves no C behind.
+out=$(cd "$workdir/depfile" && "$zc_abs" transpile -q -w main.zc -o nodep.c --depfile no/such/dir/x.d 2>&1)
+if [ $? -ne 0 ] && echo "$out" | grep -q "could not write the dependency file" &&
+    [ -z "$(ls "$workdir/depfile" | grep nodep)" ]; then
+    check "--depfile that cannot be written is an error" 1
+else
+    echo "$out" | head -3
+    check "--depfile that cannot be written is an error" 0
+fi
+out=$("$ZC" transpile "$workdir/depfile/main.zc" --depfile 2>&1)
+if [ $? -ne 0 ] && echo "$out" | grep -q "missing file after '--depfile'"; then
+    check "--depfile without a file is an error" 1
+else
+    check "--depfile without a file is an error" 0
+fi
 # --prune-unused reports how many functions it left out, and -v which ones.
 out=$("$ZC" build -w --prune-unused -v "$workdir/linkage/whole.zc" -o "$workdir/linkage/whole" 2>&1)
 if echo "$out" | grep -Eq 'Pruned [0-9]+ of [0-9]+ functions \([0-9]+%\)' &&
