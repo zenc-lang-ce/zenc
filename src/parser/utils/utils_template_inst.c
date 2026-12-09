@@ -96,6 +96,12 @@ void instantiate_type(ParserContext *ctx, Type *instance, Token token)
     {
         return;
     }
+    // A lookahead only asks whether a type is written there. What it read may not be one: in
+    // `(f<int>())`, `f` is a generic function, which is no template to instantiate.
+    if (ctx->is_speculative)
+    {
+        return;
+    }
     // While declarations are read, an instance waits for them: its template, its arguments, the
     // structs its template uses and its impls may all be declared further down.
     if (!ctx->declarations_read)

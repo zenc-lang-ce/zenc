@@ -1,0 +1,116 @@
+// closures: an arrow lambda's typed parameter (`q: T => body`) is told from a ternary's `a : b`
+// by the type that follows the `:` and the `=>` right after it
+
+struct Cell<T> {
+    v: T;
+}
+
+struct Point {
+    x: int;
+}
+
+fn last_of(pair: [int]) -> int {
+    return pair[1];
+}
+
+fn size_of<T>() -> usize {
+    return sizeof(T);
+}
+
+// A ternary ends each arm, and no comma follows: the next arm's `=>` is not this arm's.
+fn pick_size(n: int, first: bool) -> usize {
+    let zero: usize = 0;
+    return match n {
+        1 => first ? zero : size_of<int>()
+        2 => first ? zero : size_of<Cell<int>>()
+        3 => first ? zero : size_of<Cell<Cell<int>>>()
+        _ => 99
+    };
+}
+
+fn pick_name(n: int, first: bool) -> int {
+    let a = 7;
+    let b = 8;
+    return match n {
+        1 => first ? a : b
+        2 => first ? b : a,
+        _ => 99
+    };
+}
+
+test "a typed parameter's type closed by >>" {
+    // Arrange
+    let inner = Cell<Cell<int>> { v: Cell<int> { v: 4 } };
+    let outer = Cell<Cell<Cell<int>>> { v: inner };
+
+    // Act
+    let spaced = q: Cell<Cell<int> > => q.v.v + 2;
+    let two = q: Cell<Cell<int>> => q.v.v + 1;
+    let three = q: Cell<Cell<Cell<int>>> => q.v.v.v + 10;
+
+    // Assert
+    expect_eq(spaced(inner), 6, "a lambda whose parameter type ends in `> >` should return 6");
+    expect_eq(two(inner), 5, "a lambda whose parameter type ends in `>>` should return 5");
+    expect_eq(three(outer), 14, "a lambda whose parameter type ends in `>>>` should return 14");
+}
+
+test "a typed parameter of a plain, pointer, generic and array type" {
+    // Arrange
+    let point = Point { x: 3 };
+    let cell = Cell<int> { v: 0 };
+    let pair = [7, 8];
+
+    // Act
+    let plain = q: int => q + 1;
+    let pointer = q: Point* => q.x + 1;
+    let generic = q: Cell<int> => q.v;
+    let array = q: [int; 2] => q[1];
+
+    // Assert
+    expect_eq(plain(1), 2, "a lambda with an int parameter should return 2");
+    expect_eq(pointer(&point), 4, "a lambda with a pointer parameter should return 4");
+    expect_eq(generic(cell), 0, "a lambda with a generic parameter should return the zero it holds");
+    expect_eq(array(pair), 8, "a lambda with an array parameter should return its second element");
+}
+
+test "a ternary ending a match arm without a comma" {
+    // Assert
+    expect(pick_size(1, false) == sizeof(int), "the arm ending in size_of<int>() should return its size");
+    expect(pick_size(2, false) == sizeof(Cell<int>), "the arm ending in a generic's size should return it");
+    expect(pick_size(3, false) == sizeof(Cell<Cell<int>>), "the arm ending in `>>>()` should return its size");
+    expect(pick_size(1, true) == 0, "a true condition should take the ternary's first value");
+    expect(pick_size(4, true) == 99, "the arm after the ternaries should still match");
+    expect_eq(pick_name(1, false), 8, "an arm ending in a name should return it");
+    expect_eq(pick_name(2, false), 7, "the arm after a commaless one should return its own value");
+    expect_eq(pick_name(3, true), 99, "the default arm should still match");
+}
+
+test "a ternary's else branch that reads like a type" {
+    // Arrange
+    let first = false;
+    let a = 1;
+    let n = 3;
+    let m = 4;
+
+    // Act
+    let name = first ? a : (n);
+    let sum = first ? a : (n) + (m);
+    let pair = first ? (a, a) : (n, m);
+    let call = first ? a : last_of([n, m]);
+
+    // Assert
+    expect_eq(name, 3, "a name in parentheses should be the ternary's value");
+    expect_eq(sum, 7, "a sum of names in parentheses should be the ternary's value");
+    expect_eq(pair.0 + pair.1, 7, "a tuple of names should be the ternary's value");
+    expect_eq(call, 4, "a call with an array literal should be the ternary's value");
+}
+
+test "a generic function's call in parentheses is not a cast" {
+    // Act
+    let size = (size_of<int>());
+    let sum = (size_of<int>() + size_of<Cell<int>>());
+
+    // Assert
+    expect(size == sizeof(int), "(size_of<int>()) should return the size of an int");
+    expect(sum == 2 * sizeof(int), "a sum of two generic calls in parentheses should add up");
+}

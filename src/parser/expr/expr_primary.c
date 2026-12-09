@@ -417,36 +417,16 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
             Lexer lookahead = *l;
             lexer_next(&lookahead); // consume ':'
 
-            int found_arrow = 0;
-            Lexer arrow_scan = lookahead;
-            int angles = 0;
-            while (1)
-            {
-                Token tk = lexer_peek(&arrow_scan);
-                if (tk.kind == TOK_EOF || tk.kind == TOK_SEMICOLON || tk.kind == TOK_COMMA ||
-                    tk.kind == TOK_LBRACE || tk.kind == TOK_RBRACE ||
-                    (tk.kind == TOK_OP && tk.start[0] == '=' && tk.len == 1))
-                {
-                    break;
-                }
-                if (tk.kind == TOK_LANGLE)
-                {
-                    angles++;
-                }
-                else if (tk.kind == TOK_RANGLE)
-                {
-                    if (angles > 0)
-                    {
-                        angles--;
-                    }
-                }
-                else if (tk.kind == TOK_FAT_ARROW && angles == 0)
-                {
-                    found_arrow = 1;
-                    break;
-                }
-                lexer_next(&arrow_scan);
-            }
+            // A typed parameter (`q: T => body`): the `=>` comes right after the type. The type
+            // is parsed speculatively first, as cast_follows does, so that what follows another
+            // `name :` (a ternary's else branch, as in `c ? a : f<int>()`) is not reported as a
+            // type, and a `=>` further on (the next match arm's) is not taken for this one's.
+            Lexer type_probe = lookahead;
+            int saved_speculative = ctx->is_speculative;
+            ctx->is_speculative = 1;
+            Type *probed_type = parse_type_formal(ctx, &type_probe);
+            ctx->is_speculative = saved_speculative;
+            int found_arrow = probed_type && lexer_peek(&type_probe).kind == TOK_FAT_ARROW;
 
             if (found_arrow)
             {
