@@ -440,6 +440,29 @@ static const IgnoreRule *is_ignored(const char *path, const char *name, int is_d
     return NULL;
 }
 
+// Whether the workspace scan takes the entry `name` at `path`: a directory to go into, or a .zc
+// file. It skips the names that start with `.` and what an ignore rule matches, which it gives in
+// `*ignored_out`.
+static int scan_takes(const char *path, const char *name, int is_directory,
+                      const IgnoreRule **ignored_out)
+{
+    if (name[0] == '.')
+    {
+        return 0;
+    }
+    const IgnoreRule *ignored = is_ignored(path, name, is_directory);
+    if (ignored_out)
+    {
+        *ignored_out = ignored;
+    }
+    if (ignored)
+    {
+        return 0;
+    }
+    const char *ext = strrchr(name, '.');
+    return is_directory || (ext && strcmp(ext, ".zc") == 0);
+}
+
 int lsp_project_in_workspace(const char *path)
 {
     const char *root = g_project ? g_project->root_path : NULL;
@@ -448,9 +471,7 @@ int lsp_project_in_workspace(const char *path)
     {
         root_length--;
     }
-    const char *ext = path ? strrchr(path, '.') : NULL;
-    if (!root || strncmp(path, root, root_length) != 0 || path[root_length] != '/' || !ext ||
-        strcmp(ext, ".zc") != 0)
+    if (!root || !path || strncmp(path, root, root_length) != 0 || path[root_length] != '/')
     {
         return 0;
     }
@@ -469,7 +490,7 @@ int lsp_project_in_workspace(const char *path)
         {
             *slash = '\0';
         }
-        if (name[0] == '.' || is_ignored(scanned, name, slash != NULL))
+        if (!scan_takes(scanned, name, slash != NULL, NULL))
         {
             return 0;
         }
@@ -517,35 +538,31 @@ static void scan_dir(const char *dir_path, StringList *files)
     struct dirent *dir;
     while ((dir = readdir(d)) != NULL)
     {
-        if (dir->d_name[0] == '.')
-        {
-            continue;
-        }
-
         char path[MAX_PATH_LEN];
         snprintf(path, sizeof(path), "%s/%s", dir_path, dir->d_name);
 
         struct stat st;
-        if (stat(path, &st) == 0)
+        if (stat(path, &st) != 0)
         {
-            const IgnoreRule *ignored = is_ignored(path, dir->d_name, S_ISDIR(st.st_mode));
-            if (ignored)
+            continue;
+        }
+        int is_directory = S_ISDIR(st.st_mode);
+        const IgnoreRule *ignored = NULL;
+        if (!scan_takes(path, dir->d_name, is_directory, &ignored))
+        {
+            if (ignored && is_directory)
             {
-                if (S_ISDIR(st.st_mode))
-                {
-                    fprintf(stderr, "zls: skipping %s (%s)\n", path, ignored->source);
-                }
-                continue;
+                fprintf(stderr, "zls: skipping %s (%s)\n", path, ignored->source);
             }
-            const char *ext = strrchr(dir->d_name, '.');
-            if (S_ISDIR(st.st_mode))
-            {
-                scan_dir(path, files);
-            }
-            else if (S_ISREG(st.st_mode) && ext && strcmp(ext, ".zc") == 0)
-            {
-                string_list_add(files, path);
-            }
+            continue;
+        }
+        if (is_directory)
+        {
+            scan_dir(path, files);
+        }
+        else if (S_ISREG(st.st_mode))
+        {
+            string_list_add(files, path);
         }
     }
     closedir(d);
