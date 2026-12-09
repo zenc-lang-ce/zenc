@@ -3974,7 +3974,7 @@ static void on_missing_watcher(int signal_number)
 // Tells the server that `path`, under `root`, was created (1), changed (2) or deleted (3) on disk.
 static void file_changed_on_disk(const char *root, const char *path, int type)
 {
-    char json[1024];
+    char json[PATH_MAX + 256];
     snprintf(json, sizeof(json),
              "{\"jsonrpc\": \"2.0\", \"method\": \"workspace/didChangeWatchedFiles\", \"params\": "
              "{\"changes\": [{\"uri\": \"file://%s/%s\", \"type\": %d}]}}",
@@ -4043,7 +4043,7 @@ static void test_files_on_disk(void)
     global_len = 0;
     global_buf[0] = 0;
     start_lsp_server();
-    char json[1024];
+    char json[PATH_MAX + 256];
     snprintf(json, sizeof(json),
              "{\"jsonrpc\": \"2.0\", \"id\": 1110, \"method\": \"initialize\", \"params\": "
              "{\"rootUri\": \"file://%s\", \"capabilities\": {\"workspace\": "
