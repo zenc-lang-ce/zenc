@@ -216,6 +216,10 @@ int emit_move_invalidation(ParserContext *ctx, ASTNode *node);
  * variable's drop flag, or zeroes the field. Returns 0 when it emitted nothing. */
 int emit_moved_out(ParserContext *ctx, ASTNode *node);
 void codegen_expression_with_move(ParserContext *ctx, ASTNode *node);
+// A value where C initializes an object with it (after the `=` of a declaration, as a member
+// of a struct's initializer): an array literal is a brace list there, and an expression anywhere
+// else (handle_expr_array_literal).
+void emit_initializer(ParserContext *ctx, ASTNode *value);
 void emit_mangled_name(ParserContext *ctx, const char *base, const char *method);
 int is_enum_type(ParserContext *ctx, Type *t);
 

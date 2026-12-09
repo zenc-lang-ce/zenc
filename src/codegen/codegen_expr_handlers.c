@@ -15,6 +15,19 @@
 #include "codegen_internal.h"
 #include "analysis/drop_traits.h"
 
+// A field's value in a struct's initializer, moved out of where it was if it needs dropping.
+static void emit_field_value(ParserContext *ctx, ASTNode *value)
+{
+    if (value->kind == NODE_EXPR_ARRAY_LITERAL)
+    {
+        emit_initializer(ctx, value);
+    }
+    else
+    {
+        codegen_expression_with_move(ctx, value);
+    }
+}
+
 void handle_expr_struct_init(ParserContext *ctx, ASTNode *node)
 {
     const char *struct_name = node->struct_init.struct_name;
@@ -142,7 +155,7 @@ void handle_expr_struct_init(ParserContext *ctx, ASTNode *node)
                     else
                     {
                         EMIT(ctx, ".%s = ", c_name(ctx, f->var_decl.name));
-                        codegen_expression_with_move(ctx, f->var_decl.init_expr);
+                        emit_field_value(ctx, f->var_decl.init_expr);
                     }
                     first = 0;
                     f = f->next;
@@ -212,7 +225,7 @@ void handle_expr_struct_init(ParserContext *ctx, ASTNode *node)
                     {
                         EMIT(ctx, ".%s = ", c_name(ctx, f->var_decl.name));
                     }
-                    codegen_expression_with_move(ctx, f->var_decl.init_expr);
+                    emit_field_value(ctx, f->var_decl.init_expr);
                     first = 0;
                 }
                 f = f->next;
@@ -244,7 +257,7 @@ static void emit_array_assignment(ParserContext *ctx, ASTNode *left, ASTNode *ri
     if (right->kind == NODE_EXPR_ARRAY_LITERAL || is_string_literal(right))
     {
         EMIT(ctx, " = ");
-        codegen_expression(ctx, right);
+        emit_initializer(ctx, right);
         EMIT(ctx, "; ");
     }
     else

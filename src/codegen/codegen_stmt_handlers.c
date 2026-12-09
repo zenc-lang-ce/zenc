@@ -569,7 +569,7 @@ static void emit_discard(ParserContext *ctx, ASTNode *node)
     else
     {
         EMIT(ctx, " = ");
-        codegen_expression(ctx, init);
+        emit_initializer(ctx, init);
         EMIT(ctx, "; ");
         if (emit_move_invalidation(ctx, init))
         {
@@ -631,13 +631,13 @@ void handle_node_var_decl(ParserContext *ctx, ASTNode *node)
                 {
                     char *ct = c_type_spelling(ctx, node->type_info);
                     EMIT(ctx, "(%s)(", ct);
-                    codegen_expression(ctx, node->var_decl.init_expr);
+                    emit_initializer(ctx, node->var_decl.init_expr);
                     EMIT(ctx, ")");
                     zfree(ct);
                 }
                 else
                 {
-                    codegen_expression(ctx, node->var_decl.init_expr);
+                    emit_initializer(ctx, node->var_decl.init_expr);
                 }
             }
             else if (zero_initializer(ctx, node->type_info))
@@ -691,12 +691,12 @@ void handle_node_var_decl(ParserContext *ctx, ASTNode *node)
                      is_enum_type(ctx, init_type)))
                 {
                     EMIT(ctx, "(%s)(", inferred);
-                    codegen_expression(ctx, node->var_decl.init_expr);
+                    emit_initializer(ctx, node->var_decl.init_expr);
                     EMIT(ctx, ")");
                 }
                 else
                 {
-                    codegen_expression(ctx, node->var_decl.init_expr);
+                    emit_initializer(ctx, node->var_decl.init_expr);
                 }
                 EMIT(ctx, ";\n");
 
@@ -720,7 +720,7 @@ void handle_node_var_decl(ParserContext *ctx, ASTNode *node)
                 emit_auto_declaration(ctx, node->var_decl.init_expr,
                                       c_name(ctx, var_decl_name(ctx, node)));
                 EMIT(ctx, " = ");
-                codegen_expression(ctx, node->var_decl.init_expr);
+                emit_initializer(ctx, node->var_decl.init_expr);
                 EMIT(ctx, ";\n");
                 if (node->var_decl.init_expr &&
                     emit_move_invalidation(ctx, node->var_decl.init_expr))
@@ -744,7 +744,7 @@ void handle_node_const(ParserContext *ctx, ASTNode *node)
         emit_auto_declaration(ctx, node->var_decl.init_expr, c_name(ctx, node->var_decl.name));
     }
     EMIT(ctx, " = ");
-    codegen_expression(ctx, node->var_decl.init_expr);
+    emit_initializer(ctx, node->var_decl.init_expr);
     EMIT(ctx, ";\n");
 }
 

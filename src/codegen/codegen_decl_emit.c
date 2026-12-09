@@ -124,12 +124,12 @@ static void emit_global(ParserContext *ctx, ASTNode *node, int as_extern)
             (get_inner_type(init_type)->kind == TYPE_POINTER || is_enum_type(ctx, init_type)))
         {
             EMIT(ctx, "(%s)(", tname);
-            codegen_expression(ctx, node->var_decl.init_expr);
+            emit_initializer(ctx, node->var_decl.init_expr);
             EMIT(ctx, ")");
         }
         else
         {
-            codegen_expression(ctx, node->var_decl.init_expr);
+            emit_initializer(ctx, node->var_decl.init_expr);
         }
         if (tname)
         {

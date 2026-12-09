@@ -1294,6 +1294,13 @@ int check_type_compatibility(TypeChecker *tc, Type *target, Type *value, Token t
     // Fast path: exact match (the MISRA pointer checks ran above)
     if (type_eq(target, value))
     {
+        // type_eq is lax for integers: an array literal takes the array type expected, so that
+        // `[1, 2]` where a `[u8; 2]` is expected is an array of `u8`.
+        if (value_node && value_node->kind == NODE_EXPR_ARRAY_LITERAL &&
+            resolved_target->kind == TYPE_ARRAY)
+        {
+            value_node->type_info = target;
+        }
         return 1;
     }
 
