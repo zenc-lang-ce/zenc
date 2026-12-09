@@ -233,7 +233,7 @@ void lsp_change_file(const char *uri, const char *src)
     // Opening a file with the text on disk changes nothing for the documents that import it.
     if (changed)
     {
-        lsp_project_visit_documents_seeing(uri, lsp_check_file);
+        lsp_project_visit_documents_seeing(lsp_project_get_file(uri), lsp_check_file);
     }
 }
 
@@ -257,7 +257,7 @@ static int sync_with_disk(const char *uri)
         if (pf)
         {
             lsp_project_remove_file(pf);
-            lsp_project_visit_documents_seeing(uri, lsp_check_file);
+            lsp_project_visit_documents_seeing(pf, lsp_check_file);
         }
     }
     else if (!pf)
@@ -271,7 +271,7 @@ static int sync_with_disk(const char *uri)
     else if (is_new_text(uri, src))
     {
         lsp_project_update_file(uri, src);
-        lsp_project_visit_documents_seeing(uri, lsp_check_file);
+        lsp_project_visit_documents_seeing(pf, lsp_check_file);
     }
     zfree(src);
     return added;

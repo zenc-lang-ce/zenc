@@ -23,7 +23,10 @@ typedef struct
 
 typedef struct ProjectFile
 {
-    char *path;      ///< Absolute file path: what identifies the file.
+    char *path; ///< Absolute file path: what identifies the file.
+    /// The path an import that finds it resolves it to, its real path (/tmp is /private/tmp on
+    /// macOS), read while it was on disk: what the files that imported it name once it is gone.
+    char *imported_path;
     char *uri;       ///< Its file:// URI, percent-encoded, as responses give it (lsp_path_to_uri).
     char *source;    ///< Cached source content (in-memory).
     ASTNode *ast;    ///< Cached AST for semantic analysis.
@@ -153,10 +156,10 @@ int lsp_project_in_workspace(const char *path);
 // does after an edit.
 void lsp_project_remove_file(ProjectFile *pf);
 
-// Calls `visit` with the URI and latest text of each open document, other than `uri`, whose file
-// sees the file of `uri`: imports it, directly or through another import. The file may be gone
-// from disk and from the project: what the documents imported when it was there is followed.
-void lsp_project_visit_documents_seeing(const char *uri,
+// Calls `visit` with the URI and latest text of each open document, other than `seen`, whose file
+// sees `seen`: imports it, directly or through another import. `seen` may be gone from disk and
+// from the project: the documents are matched by the path their imports resolved it to.
+void lsp_project_visit_documents_seeing(const ProjectFile *seen,
                                         void (*visit)(const char *uri, const char *source));
 
 // Calls `visit` with the URI and latest text of each open document.

@@ -4150,6 +4150,35 @@ static void test_files_on_disk(void)
     free(diagnostics);
     free(symbols);
 
+    // Deleted with its directory (a branch without it checked out): the documents that imported
+    // it say so, though no path on disk leads to it any more.
+    mkdir("/tmp/zc_lsp_disk/geo", 0755);
+    write_index_fixture("/tmp/zc_lsp_disk/geo/point.zc", "fn point_x() -> int { return 1; }\n");
+    file_changed_on_disk(root, "geo/point.zc", 1);
+    snprintf(path, sizeof(path), "%s/geo_user.zc", root);
+    open_document(path, "import \"./geo/point.zc\";\n"
+                        "fn use_point() -> int { return point_x(); }\n");
+    symbols = symbols_after(1118, "point_x", "geo_user.zc", &diagnostics);
+    if (!diagnostics || strstr(diagnostics, "Could not find module"))
+    {
+        printf("Diagnostics: %s\n", diagnostics ? diagnostics : "none");
+        fail("A file created in a new directory must be found by its import");
+    }
+    free(diagnostics);
+    free(symbols);
+    unlink("/tmp/zc_lsp_disk/geo/point.zc");
+    rmdir("/tmp/zc_lsp_disk/geo");
+    file_changed_on_disk(root, "geo/point.zc", 3);
+    symbols = symbols_after(1119, "point_x", "geo_user.zc", &diagnostics);
+    if (!diagnostics || !strstr(diagnostics, "Could not find module") ||
+        strstr(symbols, "point.zc"))
+    {
+        printf("Diagnostics: %s\nSymbols: %s\n", diagnostics ? diagnostics : "none", symbols);
+        fail("A file deleted with its directory must leave the project and its importers");
+    }
+    free(diagnostics);
+    free(symbols);
+
     send_request(
         "{\"jsonrpc\": \"2.0\", \"id\": 1117, \"method\": \"shutdown\", \"params\": null}");
     free(wait_for_response(1117));

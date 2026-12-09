@@ -741,10 +741,26 @@ ProjectFile *lsp_project_get_file_by_path(const char *path)
     return found ? *found : NULL;
 }
 
+// Reads again the path the imports of `pf` resolve it to, while it is on disk: a file opened before
+// it is saved is found at its real path once it is.
+static void read_imported_path(ProjectFile *pf)
+{
+    char *resolved = z_resolve_path(pf->path, NULL, g_project->ctx->config);
+    if (resolved)
+    {
+        pf->imported_path = resolved;
+    }
+    else if (!pf->imported_path)
+    {
+        pf->imported_path = pf->path;
+    }
+}
+
 static ProjectFile *add_project_file(const char *path)
 {
     ProjectFile *f = xcalloc(1, sizeof(ProjectFile));
     f->path = xstrdup(path);
+    read_imported_path(f);
     f->uri = lsp_path_to_uri(path);
     // A file the workspace did not index starts from the instances the project already has: they
     // are not its own, and the first check of the file must not typecheck all of them.
@@ -921,41 +937,10 @@ static const VisibleFiles *visible_files(const char *path)
     return &visible;
 }
 
-// The path of `path` as an import resolves it, to its real path (/tmp is /private/tmp on macOS).
-// For a file gone from disk, the real path of its directory and its name: what the imports that
-// found it resolved. NULL when neither is on disk.
-static const char *imported_path(const char *path)
-{
-    const char *resolved = z_resolve_path(path, NULL, g_project->ctx->config);
-    const char *slash = resolved ? NULL : strrchr(path, '/');
-    if (resolved || !slash)
-    {
-        return resolved;
-    }
-    char directory[MAX_PATH_LEN];
-    snprintf(directory, sizeof(directory), "%.*s", (int)(slash - path), path);
-    char real[MAX_PATH_LEN];
-    if (!realpath(directory[0] ? directory : "/", real))
-    {
-        return NULL;
-    }
-    char joined[MAX_PATH_LEN];
-    snprintf(joined, sizeof(joined), "%s%s", real, slash);
-    return xstrdup(joined);
-}
-
-void lsp_project_visit_documents_seeing(const char *uri,
+void lsp_project_visit_documents_seeing(const ProjectFile *seen,
                                         void (*visit)(const char *uri, const char *source))
 {
-    if (!g_project || !uri)
-    {
-        return;
-    }
-    // The files a file imports are resolved as the parser resolves them; the path of an open
-    // document is the one of its URI.
-    ProjectFile *seen = lsp_project_get_file(uri);
-    const char *resolved = imported_path(seen ? seen->path : lsp_uri_to_path(uri));
-    if (!resolved)
+    if (!g_project || !seen)
     {
         return;
     }
@@ -967,7 +952,7 @@ void lsp_project_visit_documents_seeing(const char *uri,
             continue;
         }
         const VisibleFiles *visible = visible_files(pf->path);
-        if (is_visible(visible, resolved))
+        if (is_visible(visible, seen->imported_path))
         {
             visit(document->uri, document->source);
         }
@@ -1265,6 +1250,10 @@ void lsp_project_update_file(const char *uri, const char *src)
     if (!pf)
     {
         pf = add_project_file(lsp_uri_to_path(uri));
+    }
+    else
+    {
+        read_imported_path(pf);
     }
     // Opened or in the workspace: a file of the project, even if an import read it first.
     pf->is_external = 0;
