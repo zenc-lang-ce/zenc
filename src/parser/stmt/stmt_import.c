@@ -15,6 +15,7 @@
 #include "zprep_plugin.h"
 #include "analysis/move_check.h"
 #include "utils/c_headers.h"
+#include "utils/depfile.h"
 
 // Registers what a C header included with `include "x.h"` declares, so the program can use
 // it: its functions and variables, its struct and union tags (`struct tag` in C), the names
@@ -33,6 +34,7 @@ static void scan_c_header_contents(ParserContext *ctx, const char *path, int dep
     {
         return;
     }
+    depfile_note(ctx->config, resolved);
 
     if (header->external_definition && !ctx->c_external_definition)
     {

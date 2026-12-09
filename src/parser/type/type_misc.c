@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include "analysis/const_fold.h"
 #include "utils/utils.h"
+#include "utils/depfile.h"
 #include "ast/primitives.h"
 
 char *parse_type(ParserContext *ctx, Lexer *l)
@@ -99,6 +100,7 @@ ASTNode *parse_embed(ParserContext *ctx, Lexer *l)
         return n;
     }
     fclose(f);
+    depfile_note(ctx->config, fn);
 
     n->embed.bytes = b;
     n->embed.len = len;

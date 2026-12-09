@@ -6,6 +6,7 @@
 #include "cmd.h"
 #include "platform/os.h"
 #include "utils/c_headers.h"
+#include "utils/depfile.h"
 #include <sys/stat.h>
 #include <stdarg.h>
 
@@ -422,6 +423,7 @@ char *load_file(const char *fn, const char *relative_to, CompilerConfig *cfg)
     }
     b[l] = 0;
     fclose(f);
+    depfile_note(cfg, resolved);
     return b;
 }
 

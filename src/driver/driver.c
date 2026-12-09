@@ -8,6 +8,7 @@
 #include "../analysis/const_fold.h"
 #include "../utils/cmd.h"
 #include "../utils/utils.h"
+#include "../utils/depfile.h"
 #if ZC_HAS_PLUGINS
 #include "../plugins/plugin_manager.h"
 #endif
@@ -33,6 +34,35 @@ static void add_cfg_define(ZenCompiler *compiler, const char *name)
         }
     }
     zvec_push_Str(&compiler->config.cfg_defines, xstrdup(name));
+}
+
+// The file the C compiler wrote for `-o outfile`. On Windows gcc and clang add .exe to a name
+// without an extension and tcc does not, so the file that is there says which: NAME.exe if it
+// exists, in `buf`, so a file named like the output without .exe is not taken instead.
+static const char *program_file(const char *outfile, char *buf, size_t size)
+{
+    if (z_is_windows())
+    {
+        snprintf(buf, size, "%s.exe", outfile);
+        if (access(buf, F_OK) == 0)
+        {
+            return buf;
+        }
+    }
+    return outfile;
+}
+
+// Writes --depfile's file, once every input has been read. `target` is the file zc was asked
+// for, which the build system knows. Returns non-zero, with the error reported, if it could
+// not.
+static int write_depfile(ZenCompiler *compiler, const char *target)
+{
+    if (!compiler->config.depfile || depfile_write(&compiler->config, target) == 0)
+    {
+        return 0;
+    }
+    zerror_at(TOKEN_UNKNOWN, "could not write the dependency file '%s'", compiler->config.depfile);
+    return 1;
 }
 
 int driver_run(ZenCompiler *compiler)
@@ -291,6 +321,10 @@ static int compile_in_context(ZenCompiler *compiler, ParserContext *ctx)
 
     if (compiler->config.mode_check)
     {
+        if (compiler->config.depfile)
+        {
+            zwarn("--depfile has no effect with zc check, which writes nothing to depend on");
+        }
         if (tc_result != 0 || compiler->error_count > 0)
         {
             fprintf(stderr,
@@ -426,6 +460,12 @@ static int compile_in_context(ZenCompiler *compiler, ParserContext *ctx)
 
     if (compiler->config.mode_transpile)
     {
+        // The target is the C, or the types header with --split-c.
+        if (write_depfile(compiler, split_dir ? temp_source_buf : compiler->config.output_file))
+        {
+            remove(temp_source_buf);
+            return 1;
+        }
         if (split_dir)
         {
             cg_save_split_files(ctx);
@@ -442,6 +482,11 @@ static int compile_in_context(ZenCompiler *compiler, ParserContext *ctx)
     // Skip C compilation for backends that don't need it (e.g. AST dump)
     if (backend && !backend->needs_cc)
     {
+        if (write_depfile(compiler, outfile))
+        {
+            remove(temp_source_buf);
+            return 1;
+        }
         if (compiler->config.output_file &&
             strcmp(temp_source_buf, compiler->config.output_file) != 0)
         {
@@ -494,32 +539,35 @@ static int compile_in_context(ZenCompiler *compiler, ParserContext *ctx)
         }
     }
 
+    // The program depends on the C files it was compiled with too: those of `@link` and of the
+    // command line. Its target is the file the C compiler wrote.
+    if (compiler->config.depfile)
+    {
+        char program_buf[1024];
+        for (size_t cf = 0; cf < compiler->config.c_files.length; cf++)
+        {
+            depfile_note(&compiler->config, compiler->config.c_files.data[cf]);
+        }
+        if (write_depfile(compiler, program_file(outfile, program_buf, sizeof(program_buf))))
+        {
+            return 1;
+        }
+    }
+
     // Run if needed
     if (compiler->config.mode_run)
     {
         ArgList run_args;
         arg_list_init(&run_args);
         char exe_path[1024];
-        if (z_is_windows())
+        const char *program = program_file(outfile, exe_path, sizeof(exe_path));
+        if (!z_is_windows() && program[0] != '/')
         {
-            // The C compiler adds .exe to an output without it: run that file, so a file
-            // named like the output without .exe is not run instead.
-            snprintf(exe_path, sizeof(exe_path), "%s.exe", outfile);
-            if (access(exe_path, F_OK) != 0)
-            {
-                snprintf(exe_path, sizeof(exe_path), "%s", outfile);
-            }
+            snprintf(exe_path, sizeof(exe_path), "./%s", outfile);
         }
-        else
+        else if (program != exe_path)
         {
-            if (outfile[0] == '/')
-            {
-                snprintf(exe_path, sizeof(exe_path), "%s", outfile);
-            }
-            else
-            {
-                snprintf(exe_path, sizeof(exe_path), "./%s", outfile);
-            }
+            snprintf(exe_path, sizeof(exe_path), "%s", program);
         }
 
         arg_list_add(&run_args, exe_path);

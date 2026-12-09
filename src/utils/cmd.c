@@ -115,6 +115,8 @@ void print_usage(void)
                     "Leave out of the C the functions nothing calls");
     print_help_item(COLOR_CYAN "--incremental" COLOR_RESET,
                     "Compile again only the modules whose C changed");
+    print_help_item(COLOR_CYAN "--depfile <file>" COLOR_RESET,
+                    "Write the files read, as a Make rule for the output");
     print_help_item(COLOR_CYAN "-S, -E, -shared" COLOR_RESET,
                     "To the C compiler: assembly / preprocess only / shared library");
 
@@ -137,6 +139,9 @@ void print_command_help(const char *command)
         print_help_item("--incremental",
                         "Split the C by module in <output>.zc-cache and compile again only what "
                         "changed");
+        print_help_item("--depfile <file>",
+                        "Write the files zc read and the C files of the build, as a Make rule for "
+                        "the output binary");
         print_help_item("-v, --verbose", "Show all granular compilation phases");
         print_help_item("-q, --quiet", "Suppress non-essential status messages");
     }
@@ -164,6 +169,8 @@ void print_command_help(const char *command)
         printf("options:\n");
         print_help_item("-o <file>", "Output C file name");
         print_help_item("--emit-c", "Keep the generated C file (implied)");
+        print_help_item("--depfile <file>",
+                        "Write the files zc read, as a Make rule for the C file");
     }
     else if (strcmp(command, "debug") == 0)
     {

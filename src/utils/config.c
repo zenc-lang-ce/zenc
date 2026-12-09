@@ -2,6 +2,7 @@
 #include "zprep.h"
 #include "constants.h"
 #include "cJSON.h"
+#include "depfile.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -82,6 +83,7 @@ static int load_config_file(const char *path, CompilerConfig *cfg)
     }
     data[length] = '\0';
     fclose(f);
+    depfile_note(cfg, path);
 
     cJSON *json = cJSON_Parse(data);
     libc_free(data);
