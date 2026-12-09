@@ -54,7 +54,8 @@ typedef struct
     const char *source; ///< Where the rule comes from, for the log.
 } IgnoreRule;
 
-// Rules of the scan in progress (only valid while lsp_project_index_workspace() runs).
+// Rules of the workspace scan, kept after it for the files created later
+// (lsp_project_in_workspace). In the arena: lsp_project_rebuild() reads them again.
 static IgnoreRule *g_ignore_rules = NULL;
 static int g_ignore_rule_count = 0;
 static size_t g_scan_root_length = 0;
@@ -151,8 +152,6 @@ void lsp_project_index_workspace(void)
     lsp_progress_end(summary);
     fprintf(stderr, "zls: indexed %d files in %.0f ms\n", g_indexed_file_count,
             (z_get_monotonic_time() - start) * 1000.0);
-    g_ignore_rules = NULL;
-    g_ignore_rule_count = 0;
 
     g_workspace_indexed = 1;
     g_built_total = g_arena.total_alloc;
@@ -272,6 +271,8 @@ void lsp_project_rebuild(ZarenaMark base, const ZenCompiler *base_compiler)
     *g_server_compiler = *base_compiler;
     g_project = NULL;
     curr_func_ret = NULL;
+    g_ignore_rules = NULL;
+    g_ignore_rule_count = 0;
 
     lsp_project_init(root_path);
     libc_free(root_path);
@@ -437,6 +438,48 @@ static const IgnoreRule *is_ignored(const char *path, const char *name, int is_d
         }
     }
     return NULL;
+}
+
+int lsp_project_in_workspace(const char *path)
+{
+    const char *root = g_project ? g_project->root_path : NULL;
+    size_t root_length = root ? strlen(root) : 0;
+    while (root_length > 1 && root[root_length - 1] == '/')
+    {
+        root_length--;
+    }
+    const char *ext = path ? strrchr(path, '.') : NULL;
+    if (!root || strncmp(path, root, root_length) != 0 || path[root_length] != '/' || !ext ||
+        strcmp(ext, ".zc") != 0)
+    {
+        return 0;
+    }
+    // Each component below the root, with the path the scan gives it (the root, `/`, the rest).
+    char scanned[MAX_PATH_LEN];
+    int length = snprintf(scanned, sizeof(scanned), "%s/%s", root, path + root_length + 1);
+    if (length < 0 || (size_t)length >= sizeof(scanned))
+    {
+        return 0;
+    }
+    char *name = scanned + strlen(root) + 1;
+    while (1)
+    {
+        char *slash = strchr(name, '/');
+        if (slash)
+        {
+            *slash = '\0';
+        }
+        if (name[0] == '.' || is_ignored(scanned, name, slash != NULL))
+        {
+            return 0;
+        }
+        if (!slash)
+        {
+            return 1;
+        }
+        *slash = '/';
+        name = slash + 1;
+    }
 }
 
 static void scan_file(const char *path)
@@ -722,6 +765,21 @@ static ParseMarks parse_marks(void)
 // Bumped whenever a file's imports are read again: the visible files kept for a file are stale.
 static unsigned g_imports_generation = 0;
 
+void lsp_project_remove_file(ProjectFile *pf)
+{
+    for (ProjectFile **link = &g_project->files; *link; link = &(*link)->next)
+    {
+        if (*link == pf)
+        {
+            *link = pf->next;
+            break;
+        }
+    }
+    zmap_remove(&g_project->files_by_path, pf->path);
+    // The visible files kept for a file that imported it would still list it.
+    g_imports_generation++;
+}
+
 // Reads the files `pf` imports from its text (`import "a.zc"`, `import { f } from "a.zc"`,
 // `import "a.zc" as a`) and resolves them as the parser does. Its AST does not list them all: a
 // file another one imported before leaves no node where it is imported again.
@@ -846,17 +904,44 @@ static const VisibleFiles *visible_files(const char *path)
     return &visible;
 }
 
+// The path of `path` as an import resolves it, to its real path (/tmp is /private/tmp on macOS).
+// For a file gone from disk, the real path of its directory and its name: what the imports that
+// found it resolved. NULL when neither is on disk.
+static const char *imported_path(const char *path)
+{
+    const char *resolved = z_resolve_path(path, NULL, g_project->ctx->config);
+    const char *slash = resolved ? NULL : strrchr(path, '/');
+    if (resolved || !slash)
+    {
+        return resolved;
+    }
+    char directory[MAX_PATH_LEN];
+    snprintf(directory, sizeof(directory), "%.*s", (int)(slash - path), path);
+    char real[MAX_PATH_LEN];
+    if (!realpath(directory[0] ? directory : "/", real))
+    {
+        return NULL;
+    }
+    char joined[MAX_PATH_LEN];
+    snprintf(joined, sizeof(joined), "%s%s", real, slash);
+    return xstrdup(joined);
+}
+
 void lsp_project_visit_documents_seeing(const char *uri,
                                         void (*visit)(const char *uri, const char *source))
 {
-    ProjectFile *seen = g_project ? lsp_project_get_file(uri) : NULL;
-    if (!seen)
+    if (!g_project || !uri)
     {
         return;
     }
-    // The files a file imports are resolved as the parser resolves them, to their real path (/tmp
-    // is /private/tmp on macOS); the path of an open document is the one of its URI.
-    const char *resolved = z_resolve_path(seen->path, NULL, g_project->ctx->config);
+    // The files a file imports are resolved as the parser resolves them; the path of an open
+    // document is the one of its URI.
+    ProjectFile *seen = lsp_project_get_file(uri);
+    const char *resolved = imported_path(seen ? seen->path : lsp_uri_to_path(uri));
+    if (!resolved)
+    {
+        return;
+    }
     for (TrackedDocument *document = g_tracked_documents; document; document = document->next)
     {
         ProjectFile *pf = lsp_project_get_file(document->uri);
@@ -869,6 +954,14 @@ void lsp_project_visit_documents_seeing(const char *uri,
         {
             visit(document->uri, document->source);
         }
+    }
+}
+
+void lsp_project_visit_documents(void (*visit)(const char *uri, const char *source))
+{
+    for (TrackedDocument *document = g_tracked_documents; document; document = document->next)
+    {
+        visit(document->uri, document->source);
     }
 }
 

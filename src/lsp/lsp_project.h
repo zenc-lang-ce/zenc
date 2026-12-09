@@ -143,10 +143,24 @@ void lsp_project_untrack_document(const char *uri);
 // the file's on disk.
 int lsp_project_is_tracked(const char *uri);
 
+// Whether the workspace scan takes the file `path`: a .zc file under the root, in no directory and
+// with no name that starts with `.` or that the .gitignore or `exclude` skips.
+int lsp_project_in_workspace(const char *path);
+
+// Drop a file gone from disk: what is found by going over the project's files (references,
+// workspace symbols, definitions) no longer finds it, and the files that imported it no longer see
+// it. What its parse registered in the parser context stays, as what a file no longer declares
+// does after an edit.
+void lsp_project_remove_file(ProjectFile *pf);
+
 // Calls `visit` with the URI and latest text of each open document, other than `uri`, whose file
-// sees the file of `uri`: imports it, directly or through another import.
+// sees the file of `uri`: imports it, directly or through another import. The file may be gone
+// from disk and from the project: what the documents imported when it was there is followed.
 void lsp_project_visit_documents_seeing(const char *uri,
                                         void (*visit)(const char *uri, const char *source));
+
+// Calls `visit` with the URI and latest text of each open document.
+void lsp_project_visit_documents(void (*visit)(const char *uri, const char *source));
 
 // Arena usage right after the last full build (workspace indexing or rebuild).
 size_t lsp_project_built_total(void);

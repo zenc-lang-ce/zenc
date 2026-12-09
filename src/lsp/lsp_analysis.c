@@ -237,35 +237,65 @@ void lsp_change_file(const char *uri, const char *src)
     }
 }
 
-// Back to the file of `uri` as it is on disk, and the open documents that import it analyzed again
-// when its text changes. A file deleted meanwhile keeps its last contents; one the server has not
-// read is left to the first import that reads it.
-static void reload_from_disk(const char *uri)
+// Brings what the server holds of the file `uri` in line with the disk: its new text read, or the
+// file dropped when it is gone, and the open documents that import it analyzed again. A new file
+// the workspace scan takes is added (a file only imported from outside the workspace is left to
+// the first import that reads it); then it returns 1: an import that did not find a file is in no
+// file's imports, so the caller analyzes again every open document (lsp_check_open_documents).
+static int sync_with_disk(const char *uri)
 {
+    if (!g_project)
+    {
+        return 0;
+    }
     ProjectFile *pf = lsp_project_get_file(uri);
-    char *src = pf ? load_file(pf->path, NULL, g_project->ctx->config) : NULL;
-    if (src && is_new_text(uri, src))
+    const char *path = pf ? pf->path : lsp_uri_to_path(uri);
+    char *src = load_file(path, NULL, g_project->ctx->config);
+    int added = 0;
+    if (!src)
+    {
+        if (pf)
+        {
+            lsp_project_remove_file(pf);
+            lsp_project_visit_documents_seeing(uri, lsp_check_file);
+        }
+    }
+    else if (!pf)
+    {
+        if (lsp_project_in_workspace(path))
+        {
+            lsp_project_update_file(uri, src);
+            added = 1;
+        }
+    }
+    else if (is_new_text(uri, src))
     {
         lsp_project_update_file(uri, src);
         lsp_project_visit_documents_seeing(uri, lsp_check_file);
     }
     zfree(src);
+    return added;
 }
 
-void lsp_file_changed_on_disk(const char *uri)
+int lsp_file_changed_on_disk(const char *uri)
 {
     // An open document is the client's text until it is closed (lsp_close_file).
-    if (!lsp_project_is_tracked(uri))
-    {
-        reload_from_disk(uri);
-    }
+    return lsp_project_is_tracked(uri) ? 0 : sync_with_disk(uri);
+}
+
+void lsp_check_open_documents(void)
+{
+    lsp_project_visit_documents(lsp_check_file);
 }
 
 void lsp_close_file(const char *uri)
 {
     // The client's unsaved changes are gone: back to the file on disk.
     lsp_project_untrack_document(uri);
-    reload_from_disk(uri);
+    if (sync_with_disk(uri))
+    {
+        lsp_check_open_documents();
+    }
 
     // Diagnostics are only computed for open documents, so a closed one's would go stale.
     cJSON *root = cJSON_CreateObject();

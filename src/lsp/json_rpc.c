@@ -341,17 +341,23 @@ static void register_file_watchers(void)
     lsp_send_message(request);
 }
 
-// workspace/didChangeWatchedFiles: each file created, changed or deleted, read again from disk.
+// workspace/didChangeWatchedFiles: each file created, changed or deleted, read again from disk. A
+// branch checked out adds many at once: the open documents are analyzed again once.
 static void watched_files_changed(const cJSON *params)
 {
+    int added = 0;
     const cJSON *change = NULL;
     cJSON_ArrayForEach(change, cJSON_GetObjectItem(params, "changes"))
     {
         const cJSON *changed = cJSON_GetObjectItem(change, "uri");
-        if (cJSON_IsString(changed))
+        if (cJSON_IsString(changed) && lsp_file_changed_on_disk(changed->valuestring))
         {
-            lsp_file_changed_on_disk(changed->valuestring);
+            added = 1;
         }
+    }
+    if (added)
+    {
+        lsp_check_open_documents();
     }
 }
 
