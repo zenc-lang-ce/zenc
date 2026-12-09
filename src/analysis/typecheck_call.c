@@ -806,11 +806,14 @@ void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
 
         // A generic given a value of type T may keep it in its receiver (`push(self, val: T)`)
         // or in what it returns (`Some(v: T) -> Option<T>`): both point as deep as that value.
+        // Written `-> T`, it gives such a value back (`unwrap_or(self, def_val: T) -> T`): the
+        // result carries its depth, and the receiver is left as it was. A method written `-> T`
+        // that also keeps the value in its receiver is not seen to keep it.
         int given = type_param_args_depth(node, sig->decl);
         if (given > 0)
         {
             ASTNode *receiver = call_receiver(node, sig->decl);
-            if (receiver)
+            if (receiver && !sig->decl->func.ret_is_type_param)
             {
                 tc_points_as_deep(tc, receiver, given);
             }
