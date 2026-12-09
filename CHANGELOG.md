@@ -23,6 +23,10 @@ upgrade*.
   the language server indexes a 16,000-file workspace in about 1 s instead of 8.
 - **Incremental builds.** `zc build --incremental` splits the C by module, compiles it
   in parallel and, on the next build, compiles again only what changed.
+- **Dependency files for build systems.** `--depfile FILE` writes every file a
+  compilation read — sources and their imports, embedded files, C headers, `zenc.json`,
+  plugins and the C files it links — as a Make rule for the output, so Make, Ninja and
+  CMake rerun `zc` when one of them changes.
 - **Modules.** Two modules can import each other; aliased and selective imports
   (`import { f } from`, `as *`) find their functions, types, aliases and globals, and
   each module's globals are its own.
