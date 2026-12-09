@@ -18,6 +18,9 @@ void lsp_diagnose_consumer(void *data, const ZenDiagnostic *d);
 void lsp_change_file(const char *uri, const char *src);
 // A document closed: back to the file on disk, and its diagnostics cleared.
 void lsp_close_file(const char *uri);
+// A file changed on disk (workspace/didChangeWatchedFiles): read again, unless the client holds
+// it open, and the open documents that import it, directly or not, analyzed again.
+void lsp_file_changed_on_disk(const char *uri);
 
 // The handlers of the requests: each returns the `result` of its response, which
 // lsp_handle_message sends. NULL answers `null`.

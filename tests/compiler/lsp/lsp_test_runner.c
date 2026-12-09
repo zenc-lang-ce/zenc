@@ -1679,13 +1679,13 @@ static void test_variant_constructor_from_other_file(void)
 }
 
 // The name of the first symbol of /tmp/test_close.zc, as the server knows it.
-static char *first_close_symbol(int id)
+static char *first_symbol(int id, const char *path)
 {
-    char json[256];
+    char json[512];
     snprintf(json, sizeof(json),
              "{\"jsonrpc\": \"2.0\", \"id\": %d, \"method\": \"textDocument/documentSymbol\", "
-             "\"params\": {\"textDocument\": {\"uri\": \"file:///tmp/test_close.zc\"}}}",
-             id);
+             "\"params\": {\"textDocument\": {\"uri\": \"file://%s\"}}}",
+             id, path);
     send_request(json);
     char *response = wait_for_response(id);
     cJSON *parsed = response ? cJSON_Parse(response) : NULL;
@@ -1721,7 +1721,7 @@ static void test_did_close(void)
                  "{\"textDocument\": {\"uri\": \"file:///tmp/test_close.zc\", \"languageId\": "
                  "\"zenc\", \"version\": 1, \"text\": \"fn memory_version() {}\\nfn broken() { "
                  "let x: int = ; }\\n\"}}}");
-    char *symbol = first_close_symbol(950);
+    char *symbol = first_symbol(950, "/tmp/test_close.zc");
     if (strcmp(symbol, "memory_version") != 0)
     {
         printf("Open document: first symbol %s\n", symbol);
@@ -1753,7 +1753,7 @@ static void test_did_close(void)
     }
 
     // ...and the server goes back to the file on disk.
-    symbol = first_close_symbol(951);
+    symbol = first_symbol(951, "/tmp/test_close.zc");
     if (strcmp(symbol, "disk_version") != 0)
     {
         printf("Closed document: first symbol %s\n", symbol);
@@ -2864,6 +2864,29 @@ static void test_importers_follow_an_edit(void)
                  "{\"textDocument\": {\"uri\": \"file://" C_TEST_DIR "/stale_console.zc\"}}}");
     usleep(100000);
     expect_definition(1605, "speed after closing unsaved", imports_through, 2, 14, NULL, 0);
+
+    // Changed on disk while closed (another program, a branch checked out): the client reports
+    // it, and the documents that import the file see the new text.
+    write_file(declares, "struct Console { n: int; speed: int; }\n"
+                         "impl Console {\n"
+                         "    fn create() -> Console { return Console { n: 0, speed: 0 }; }\n"
+                         "}\n");
+    // An open document stays the client's text, whatever its file on disk says.
+    write_file(imports, "fn disk_run() {}\n");
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"workspace/didChangeWatchedFiles\", "
+                 "\"params\": {\"changes\": [{\"uri\": \"file://" C_TEST_DIR
+                 "/stale_console.zc\", \"type\": 2}, {\"uri\": \"file://" C_TEST_DIR
+                 "/stale_run.zc\", \"type\": 2}]}}");
+    usleep(100000);
+    expect_definition(1606, "speed once changed on disk", imports_through, 2, 14,
+                      "/stale_console.zc", 0);
+    char *symbol = first_symbol(1607, imports);
+    if (strcmp(symbol, "stale_run") != 0)
+    {
+        printf("Open document changed on disk: first symbol %s\n", symbol);
+        fail("An open document must stay the client's text when its file changes on disk");
+    }
+    free(symbol);
     printf("PASS: test_importers_follow_an_edit\n");
 }
 
@@ -3938,6 +3961,59 @@ static void test_index_progress(void)
     send_request("{\"jsonrpc\": \"2.0\", \"method\": \"exit\", \"params\": {}}");
     waitpid(child_pid, NULL, 0);
     printf("PASS: test_index_progress\n");
+}
+
+static void on_missing_watcher(int signal_number)
+{
+    (void)signal_number;
+    const char message[] = "TEST FAIL: no file watchers registered on initialized\n";
+    write(STDERR_FILENO, message, sizeof(message) - 1);
+    _exit(1);
+}
+
+static void test_file_watchers_registered(void)
+{
+    printf("Running test_file_watchers_registered...\n");
+    mkdir("/tmp/zc_lsp_watch", 0755);
+    write_index_fixture("/tmp/zc_lsp_watch/a.zc", "fn a() {}\n");
+
+    // A server of its own, for a client that registers file watchers: on `initialized` it asks
+    // for the changes on disk of the Zen C files (test_importers_follow_an_edit applies them).
+    global_len = 0;
+    global_buf[0] = 0;
+    start_lsp_server();
+    send_request("{\"jsonrpc\": \"2.0\", \"id\": 1110, \"method\": \"initialize\", \"params\": "
+                 "{\"rootUri\": \"file:///tmp/zc_lsp_watch\", \"capabilities\": {\"workspace\": "
+                 "{\"didChangeWatchedFiles\": {\"dynamicRegistration\": true}}}}}");
+    free(wait_for_response(1110));
+    signal(SIGALRM, on_missing_watcher);
+    alarm(10);
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"initialized\", \"params\": {}}");
+    int registered = 0;
+    while (!registered)
+    {
+        char *message = read_message();
+        if (!message)
+        {
+            break;
+        }
+        registered = strstr(message, "\"client/registerCapability\"") &&
+                     strstr(message, "\"workspace/didChangeWatchedFiles\"") &&
+                     strstr(message, "\"globPattern\":\"**/*.zc\"");
+        free(message);
+    }
+    alarm(0);
+    if (!registered)
+    {
+        fail("A client that registers file watchers must be asked to watch the Zen C files");
+    }
+
+    send_request(
+        "{\"jsonrpc\": \"2.0\", \"id\": 1111, \"method\": \"shutdown\", \"params\": null}");
+    free(wait_for_response(1111));
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"exit\", \"params\": {}}");
+    waitpid(child_pid, NULL, 0);
+    printf("PASS: test_file_watchers_registered\n");
 }
 
 static void test_generic_instance_diagnostics_after_indexing(void)
@@ -5177,6 +5253,7 @@ int main(void)
     test_content_length_past_int();
     test_workspace_module_alias();
     test_index_progress();
+    test_file_watchers_registered();
     test_generic_instance_diagnostics_after_indexing();
     test_project_config();
     test_index_exclude();

@@ -12,6 +12,9 @@
 
 // The client shows work done progress (`window.workDoneProgress`), read at initialize.
 static int g_work_done_progress = 0;
+// The client registers file watchers the server asks for
+// (`workspace.didChangeWatchedFiles.dynamicRegistration`), read at initialize.
+static int g_watched_files_registration = 0;
 // Each progress gets its own token, which is also the id of the request that creates it.
 static int g_progress_count = 0;
 static char g_progress_token[32];
@@ -262,6 +265,10 @@ static cJSON *initialize(const cJSON *params)
     g_lsp_definition_link_support = cJSON_IsTrue(cJSON_GetObjectItem(definition, "linkSupport"));
     g_work_done_progress = cJSON_IsTrue(
         cJSON_GetObjectItem(cJSON_GetObjectItem(capabilities, "window"), "workDoneProgress"));
+    cJSON *watched_files = cJSON_GetObjectItem(cJSON_GetObjectItem(capabilities, "workspace"),
+                                               "didChangeWatchedFiles");
+    g_watched_files_registration =
+        cJSON_IsTrue(cJSON_GetObjectItem(watched_files, "dynamicRegistration"));
     // The root: a path (rootPath, from before rootUri), or the URI of rootUri or of the first
     // workspace folder.
     cJSON *root_path = cJSON_GetObjectItem(params, "rootPath");
@@ -305,6 +312,47 @@ static cJSON *initialize(const cJSON *params)
         cJSON_GetObjectItem(cJSON_GetObjectItem(result, "capabilities"), "semanticTokensProvider");
     cJSON_AddItemToObject(semantic_tokens, "legend", lsp_semantic_tokens_legend());
     return result;
+}
+
+// Asks the client to report the changes on disk of the Zen C files
+// (workspace/didChangeWatchedFiles): the server reads the workspace once, and a file changed
+// outside the editor (another program, a branch checked out) would otherwise keep, for the
+// documents that import it, the text it had then. The client answers the request; the answer has no
+// method, so lsp_handle_message ignores it.
+static void register_file_watchers(void)
+{
+    if (!g_watched_files_registration)
+    {
+        return;
+    }
+    cJSON *request = cJSON_CreateObject();
+    cJSON_AddStringToObject(request, "jsonrpc", "2.0");
+    cJSON_AddStringToObject(request, "id", "zc-watch-files");
+    cJSON_AddStringToObject(request, "method", "client/registerCapability");
+    cJSON *registration = cJSON_CreateObject();
+    cJSON_AddStringToObject(registration, "id", "zc-watch-files");
+    cJSON_AddStringToObject(registration, "method", "workspace/didChangeWatchedFiles");
+    cJSON *watcher = cJSON_CreateObject();
+    cJSON_AddStringToObject(watcher, "globPattern", "**/*.zc");
+    cJSON *options = cJSON_AddObjectToObject(registration, "registerOptions");
+    cJSON_AddItemToArray(cJSON_AddArrayToObject(options, "watchers"), watcher);
+    cJSON *params = cJSON_AddObjectToObject(request, "params");
+    cJSON_AddItemToArray(cJSON_AddArrayToObject(params, "registrations"), registration);
+    lsp_send_message(request);
+}
+
+// workspace/didChangeWatchedFiles: each file created, changed or deleted, read again from disk.
+static void watched_files_changed(const cJSON *params)
+{
+    const cJSON *change = NULL;
+    cJSON_ArrayForEach(change, cJSON_GetObjectItem(params, "changes"))
+    {
+        const cJSON *changed = cJSON_GetObjectItem(change, "uri");
+        if (cJSON_IsString(changed))
+        {
+            lsp_file_changed_on_disk(changed->valuestring);
+        }
+    }
 }
 
 // The result of textDocument/formatting: one edit that replaces the whole document with its
@@ -390,6 +438,7 @@ void lsp_handle_message(const char *json_str)
     else if (strcmp(method, "initialized") == 0)
     {
         g_lsp_request_is_readonly = 0;
+        register_file_watchers();
         lsp_project_index_workspace();
     }
     else if (strcmp(method, "textDocument/didOpen") == 0 ||
@@ -407,6 +456,11 @@ void lsp_handle_message(const char *json_str)
         {
             lsp_change_file(uri, text->valuestring);
         }
+    }
+    else if (strcmp(method, "workspace/didChangeWatchedFiles") == 0)
+    {
+        g_lsp_request_is_readonly = 0;
+        watched_files_changed(params);
     }
     else if (strcmp(method, "textDocument/didClose") == 0)
     {

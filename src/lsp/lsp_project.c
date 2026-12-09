@@ -220,6 +220,19 @@ void lsp_project_untrack_document(const char *uri)
     }
 }
 
+int lsp_project_is_tracked(const char *uri)
+{
+    const char *path = lsp_uri_to_path(uri);
+    for (TrackedDocument *document = g_tracked_documents; document; document = document->next)
+    {
+        if (strcmp(lsp_uri_to_path(document->uri), path) == 0)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 size_t lsp_project_built_total(void)
 {
     return g_built_total;

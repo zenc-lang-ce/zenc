@@ -139,6 +139,10 @@ void lsp_project_track_document(const char *uri, const char *src);
 // Forget a document the client closed: a rebuild reads it from disk again.
 void lsp_project_untrack_document(const char *uri);
 
+// Whether the client holds `uri` open, however it encodes the URI: the server keeps its text, not
+// the file's on disk.
+int lsp_project_is_tracked(const char *uri);
+
 // Calls `visit` with the URI and latest text of each open document, other than `uri`, whose file
 // sees the file of `uri`: imports it, directly or through another import.
 void lsp_project_visit_documents_seeing(const char *uri,
