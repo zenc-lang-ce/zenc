@@ -20,7 +20,8 @@ void lsp_change_file(const char *uri, const char *src);
 void lsp_close_file(const char *uri);
 // A file created, changed or deleted on disk (workspace/didChangeWatchedFiles), unless the client
 // holds it open: read again, added to the project or dropped from it, and the open documents that
-// import it, directly or not, analyzed again. Returns 1 when the file was added: no import names
+// import it, directly or not, analyzed again. A directory deleted drops the files of the project
+// in it, as if each had been reported. Returns 1 when the file was added: no import names
 // it yet, so it is lsp_check_open_documents() that analyzes them, once for all the files of a
 // notification.
 int lsp_file_changed_on_disk(const char *uri);

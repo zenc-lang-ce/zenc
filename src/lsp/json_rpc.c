@@ -317,8 +317,9 @@ static cJSON *initialize(const cJSON *params)
 // Asks the client to report the changes on disk of the Zen C files
 // (workspace/didChangeWatchedFiles): the server reads the workspace once, and a file changed
 // outside the editor (another program, a branch checked out) would otherwise keep, for the
-// documents that import it, the text it had then. The client answers the request; the answer has no
-// method, so lsp_handle_message ignores it.
+// documents that import it, the text it had then. A directory deleted is reported as the directory
+// alone, not as each file in it, so every deletion is asked for too (WatchKind.Delete, 4). The
+// client answers the request; the answer has no method, so lsp_handle_message ignores it.
 static void register_file_watchers(void)
 {
     if (!g_watched_files_registration)
@@ -332,10 +333,15 @@ static void register_file_watchers(void)
     cJSON *registration = cJSON_CreateObject();
     cJSON_AddStringToObject(registration, "id", "zc-watch-files");
     cJSON_AddStringToObject(registration, "method", "workspace/didChangeWatchedFiles");
-    cJSON *watcher = cJSON_CreateObject();
-    cJSON_AddStringToObject(watcher, "globPattern", "**/*.zc");
     cJSON *options = cJSON_AddObjectToObject(registration, "registerOptions");
-    cJSON_AddItemToArray(cJSON_AddArrayToObject(options, "watchers"), watcher);
+    cJSON *watchers = cJSON_AddArrayToObject(options, "watchers");
+    cJSON *zen_files = cJSON_CreateObject();
+    cJSON_AddStringToObject(zen_files, "globPattern", "**/*.zc");
+    cJSON_AddItemToArray(watchers, zen_files);
+    cJSON *deletions = cJSON_CreateObject();
+    cJSON_AddStringToObject(deletions, "globPattern", "**/*");
+    cJSON_AddNumberToObject(deletions, "kind", 4);
+    cJSON_AddItemToArray(watchers, deletions);
     cJSON *params = cJSON_AddObjectToObject(request, "params");
     cJSON_AddItemToArray(cJSON_AddArrayToObject(params, "registrations"), registration);
     lsp_send_message(request);

@@ -4064,7 +4064,8 @@ static void test_files_on_disk(void)
         }
         registered = strstr(message, "\"client/registerCapability\"") &&
                      strstr(message, "\"workspace/didChangeWatchedFiles\"") &&
-                     strstr(message, "\"globPattern\":\"**/*.zc\"");
+                     strstr(message, "\"globPattern\":\"**/*.zc\"") &&
+                     strstr(message, "\"globPattern\":\"**/*\",\"kind\":4");
         free(message);
     }
     alarm(0);
@@ -4175,6 +4176,31 @@ static void test_files_on_disk(void)
     {
         printf("Diagnostics: %s\nSymbols: %s\n", diagnostics ? diagnostics : "none", symbols);
         fail("A file deleted with its directory must leave the project and its importers");
+    }
+    free(diagnostics);
+    free(symbols);
+
+    // The same, reported as the directory alone, as an editor reports a directory deleted.
+    mkdir("/tmp/zc_lsp_disk/geo", 0755);
+    write_index_fixture("/tmp/zc_lsp_disk/geo/point.zc", "fn point_x() -> int { return 1; }\n");
+    file_changed_on_disk(root, "geo/point.zc", 1);
+    symbols = symbols_after(1120, "point_x", "geo_user.zc", &diagnostics);
+    if (!diagnostics || strstr(diagnostics, "Could not find module"))
+    {
+        printf("Diagnostics: %s\n", diagnostics ? diagnostics : "none");
+        fail("A file created again in a new directory must be found by its import");
+    }
+    free(diagnostics);
+    free(symbols);
+    unlink("/tmp/zc_lsp_disk/geo/point.zc");
+    rmdir("/tmp/zc_lsp_disk/geo");
+    file_changed_on_disk(root, "geo", 3);
+    symbols = symbols_after(1121, "point_x", "geo_user.zc", &diagnostics);
+    if (!diagnostics || !strstr(diagnostics, "Could not find module") ||
+        strstr(symbols, "point.zc"))
+    {
+        printf("Diagnostics: %s\nSymbols: %s\n", diagnostics ? diagnostics : "none", symbols);
+        fail("A directory deleted must take its files out of the project and their importers");
     }
     free(diagnostics);
     free(symbols);

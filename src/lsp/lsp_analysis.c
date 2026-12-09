@@ -237,6 +237,38 @@ void lsp_change_file(const char *uri, const char *src)
     }
 }
 
+// Drops the files of the project under the directory `path`, gone from disk with it (a client
+// reports a directory deleted, not each file in it), and analyzes again the open documents that
+// imported them. An open document stays the client's text until it is closed.
+static void drop_directory(const char *path)
+{
+    size_t length = strlen(path);
+    int count = 0;
+    for (ProjectFile *pf = g_project->files; pf; pf = pf->next)
+    {
+        count++;
+    }
+    ProjectFile **gone = xmalloc(sizeof(ProjectFile *) * (size_t)(count + 1));
+    int gone_count = 0;
+    for (ProjectFile *pf = g_project->files; pf; pf = pf->next)
+    {
+        if (strncmp(pf->path, path, length) == 0 && pf->path[length] == '/' &&
+            !lsp_project_is_tracked(pf->uri))
+        {
+            gone[gone_count++] = pf;
+        }
+    }
+    // All of them first: a document is analyzed again without any of them.
+    for (int i = 0; i < gone_count; i++)
+    {
+        lsp_project_remove_file(gone[i]);
+    }
+    for (int i = 0; i < gone_count; i++)
+    {
+        lsp_project_visit_documents_seeing(gone[i], lsp_check_file);
+    }
+}
+
 // Brings what the server holds of the file `uri` in line with the disk: its new text read, or the
 // file dropped when it is gone, and the open documents that import it analyzed again. A new file
 // the workspace scan takes is added (a file only imported from outside the workspace is left to
@@ -258,6 +290,10 @@ static int sync_with_disk(const char *uri)
         {
             lsp_project_remove_file(pf);
             lsp_project_visit_documents_seeing(pf, lsp_check_file);
+        }
+        else
+        {
+            drop_directory(path);
         }
     }
     else if (!pf)
