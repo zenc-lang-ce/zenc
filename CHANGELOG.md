@@ -2,7 +2,7 @@
 
 The most significant changes of each release. Every change is listed in the [full changelog](https://zenc-lang-ce.github.io/docs/changelog/).
 
-## 0.5.2 (WIP)
+## 0.5.2
 
 Mainly a bug-fix release, but a large one. `zc build` and `zc run` now run the same
 typechecker as `zc check`: what only `zc check` used to catch is a warning in a build,
