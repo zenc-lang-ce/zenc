@@ -140,7 +140,8 @@ void print_command_help(const char *command)
                         "Split the C by module in <output>.zc-cache and compile again only what "
                         "changed");
         print_help_item("--depfile <file>",
-                        "Write the files zc read, as a Make rule for the output binary");
+                        "Write the files zc read and the C files of the build, as a Make rule for "
+                        "the output binary");
         print_help_item("-v, --verbose", "Show all granular compilation phases");
         print_help_item("-q, --quiet", "Suppress non-essential status messages");
     }

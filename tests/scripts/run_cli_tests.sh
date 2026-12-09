@@ -881,15 +881,51 @@ if command -v make >/dev/null 2>&1; then
         check "--depfile: make transpiles again when an imported file changes" 0
     fi
 fi
-# A build's target is the program. (Named with an extension: on Windows the C compiler adds
-# .exe to a name without one, and zc cannot tell.)
-(cd "$workdir/depfile" && "$zc_abs" build -q -w main.zc -o prog.out --depfile prog.d) >/dev/null 2>&1
-if [ "$(head -1 "$workdir/depfile/prog.d" 2>/dev/null)" = 'prog.out: \' ] && [ -f "$workdir/depfile/prog.out" ] &&
-    grep -q 'sub/leaf\.zc' "$workdir/depfile/prog.d"; then
-    check "--depfile of a build names the program" 1
+# A build's target is the program, as the C compiler named it (on Windows gcc adds .exe to a
+# name without an extension). The program depends on the C files it is compiled with too, the
+# one of an @link and the one of the command line; the C of a transpile does not.
+printf '@link("linked.c")\nextern fn linked_value() -> int;\nextern fn given_value() -> int;\nfn main() -> int { return linked_value() + given_value() + leaf() - 10; }\nimport "./sub/leaf.zc"\n' \
+    > "$workdir/depfile/withc.zc"
+printf 'int linked_value(void) { return 7; }\n' > "$workdir/depfile/linked.c"
+printf 'int given_value(void) { return 1; }\n' > "$workdir/depfile/given.c"
+(cd "$workdir/depfile" && "$zc_abs" build -q -w withc.zc given.c -o prog --depfile prog.d) >/dev/null 2>&1
+depfile="$workdir/depfile/prog.d"
+prog=prog
+[ -f "$workdir/depfile/prog.exe" ] && prog=prog.exe
+if [ "$(head -1 "$depfile" 2>/dev/null)" = "$prog: \\" ] && [ -f "$workdir/depfile/$prog" ] &&
+    [ "$(listed 'sub/leaf\.zc')" = "1" ] && [ "$(listed 'depfile/linked\.c')" = "1" ] &&
+    [ "$(listed 'depfile/given\.c')" = "1" ]; then
+    check "--depfile of a build names the program and the C files it is compiled with" 1
 else
-    head -3 "$workdir/depfile/prog.d" 2>/dev/null
-    check "--depfile of a build names the program" 0
+    grep -v '/usr/' "$depfile" 2>/dev/null | head -8
+    check "--depfile of a build names the program and the C files it is compiled with" 0
+fi
+(cd "$workdir/depfile" && "$zc_abs" transpile -q -w withc.zc -o withc.c --depfile withc.d) >/dev/null 2>&1
+depfile="$workdir/depfile/withc.d"
+if [ "$(listed 'depfile/withc\.zc')" = "1" ] && ! grep -q 'linked\.c\|given\.c' "$depfile"; then
+    check "--depfile of a transpile leaves out the C files of the build" 1
+else
+    grep -v '/usr/' "$depfile" 2>/dev/null | head -8
+    check "--depfile of a transpile leaves out the C files of the build" 0
+fi
+# Make builds the program again when the linked C file changes.
+if command -v make >/dev/null 2>&1; then
+    printf '%s:\n\t"%s" build -q -w withc.zc given.c -o prog --depfile prog.d\n-include prog.d\n' "$prog" "$zc_abs" > "$workdir/depfile/Makefile.prog"
+    make -C "$workdir/depfile" -f Makefile.prog -q "$prog" >/dev/null 2>&1
+    fresh=$?
+    sleep 1
+    printf 'int linked_value(void) { return 8; }\n' > "$workdir/depfile/linked.c"
+    make -C "$workdir/depfile" -f Makefile.prog -q "$prog" >/dev/null 2>&1
+    stale=$?
+    make -C "$workdir/depfile" -f Makefile.prog "$prog" >/dev/null 2>&1
+    (cd "$workdir/depfile" && "./$prog")
+    ran=$?
+    if [ "$fresh" = "0" ] && [ "$stale" = "1" ] && [ "$ran" = "1" ]; then
+        check "--depfile: make builds again when a linked C file changes" 1
+    else
+        echo "    make -q: fresh $fresh, after the edit $stale; the program returned $ran"
+        check "--depfile: make builds again when a linked C file changes" 0
+    fi
 fi
 # A depfile that cannot be written fails the compilation and leaves no C behind.
 out=$(cd "$workdir/depfile" && "$zc_abs" transpile -q -w main.zc -o nodep.c --depfile no/such/dir/x.d 2>&1)
