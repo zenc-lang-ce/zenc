@@ -1,7 +1,9 @@
 // compiler/check_clean: `zc check` must accept this file with no errors.
-// A method called on `(*c)` is checked as one called on `c`: what is given and read back
-// within the scope it lives in, or what lives longer, passes. A value read through `*p` of a
-// local holding a global pointer is not a pointer to that local.
+// A method that keeps what it is given in its receiver is checked as an assignment to it: what
+// lives at least as long as the receiver may be kept there, whatever the receiver is written as.
+// A value read through `*p` of a local holding a global pointer is not a pointer to that local.
+import "std/vec.zc"
+
 struct Cell<T> {
     value: T;
 }
@@ -16,6 +18,10 @@ impl<T> Cell<T> {
     }
 }
 
+struct Outer {
+    inner: Cell<int*>;
+}
+
 let ANSWER: int = 42;
 
 fn keep_global(c: Cell<int*>*) -> int* {
@@ -26,6 +32,17 @@ fn keep_global(c: Cell<int*>*) -> int* {
 fn keep_argument(c: Cell<int*>*, arg: int*) -> int* {
     (*c).set(arg);
     return c.get();
+}
+
+fn keep_in_field(o: Outer*, arg: int*) -> int* {
+    o.inner.set(arg);
+    (*o).inner.set(&ANSWER);
+    return o.inner.get();
+}
+
+fn keep_in_element(cs: Cell<int*>*, arg: int*) -> int* {
+    cs[0].set(arg);
+    return cs[0].get();
 }
 
 fn read_through_local_pointer() -> int* {
@@ -40,7 +57,17 @@ fn copy_local_struct() -> Cell<int> {
     return *p;
 }
 
-test "receivers written with a dereference" {
+fn local_in_same_scope() -> int {
+    let x = 5;
+    let v = Vec<int*>::new();
+    v.push(&x);
+    (*(&v)).push(&x);
+    let n = *v.get(0) + *v.get(1);
+    v.free();
+    return n;
+}
+
+test "values kept in receivers" {
     let x = 1;
     let cell = Cell<int*>{ value: &x };
     let c = &cell;
@@ -50,6 +77,10 @@ test "receivers written with a dereference" {
     assert(*keep_global(c) == 42, "global");
     let z = 3;
     assert(*keep_argument(c, &z) == 3, "argument");
+    let o = Outer{ inner: Cell<int*>{ value: &x } };
+    assert(*keep_in_field(&o, &z) == 42, "field");
+    assert(*keep_in_element(c, &y) == 2, "element");
     assert(*read_through_local_pointer() == 42, "read through *p");
     assert(copy_local_struct().value == 6, "local struct");
+    assert(local_in_same_scope() == 10, "vec in the same scope");
 }

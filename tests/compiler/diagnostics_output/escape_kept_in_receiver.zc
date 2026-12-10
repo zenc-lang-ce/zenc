@@ -1,0 +1,90 @@
+// ARGS: check
+// A method that keeps what it is given in its receiver stores it there, as an assignment to a
+// field of the receiver does: a pointer to a local must not be kept in a receiver that outlives
+// it, whatever the receiver is written as and whether or not it is read back. The valid cases at
+// the end must not be reported.
+import "std/vec.zc"
+
+struct Cell<T> {
+    value: T;
+}
+
+impl<T> Cell<T> {
+    fn get(self) -> T {
+        return self.value;
+    }
+
+    fn set(self, v: T) {
+        self.value = v;
+    }
+}
+
+struct Outer {
+    inner: Cell<int*>;
+}
+
+fn through_the_name(c: Cell<int*>*) -> int* {
+    let x = 7;
+    c.set(&x);
+    return c.get();
+}
+
+fn set_through_deref(c: Cell<int*>*) -> int* {
+    let x = 7;
+    (*c).set(&x);
+    return c.get();
+}
+
+fn read_through_deref(cell: Cell<int*>*) -> int* {
+    let z = 12;
+    (*cell).set(&z);
+    return (*cell).get();
+}
+
+fn two_levels(c: Cell<int*>**) {
+    let x = 13;
+    (**c).set(&x);
+}
+
+fn as_a_function(c: Cell<int*>*) {
+    let x = 14;
+    Cell<int*>::set(&(*c), &x);
+}
+
+fn field_of_pointer(o: Outer*) {
+    let x = 15;
+    o.inner.set(&x);
+    (*o).inner.set(&x);
+}
+
+fn element_of_pointer(cs: Cell<int*>*) {
+    let x = 16;
+    cs[0].set(&x);
+}
+
+fn vec_through_deref(v: Vec<int*>*) {
+    let x = 17;
+    (*v).push(&x);
+}
+
+fn local_from_inner_scope() {
+    let c = Cell<int*>{ value: NULL };
+    {
+        let y = 18;
+        c.set(&y);
+    }
+}
+
+fn valid_cases(c: Cell<int*>*, arg: int*) -> int {
+    c.set(arg);
+    (*c).set(arg);
+    let x = 19;
+    let local = Cell<int*>{ value: NULL };
+    local.set(&x);
+    let p = &local;
+    (*p).set(&x);
+    return *p.get();
+}
+
+fn main() {
+}

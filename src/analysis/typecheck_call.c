@@ -368,9 +368,8 @@ static int type_param_args_depth(ASTNode *call, ASTNode *decl)
     return deepest;
 }
 
-// The value a method is called on: `v` of `v.m()`, or of `&v` given to its `self`, and `p` of
-// `(*p).m()`, which is called on what `p` points to as `p.m()` is. NULL when the function has no
-// `self`.
+// The value a method is called on: `v` of `v.m()`, or of `&v` given to its `self`. NULL when the
+// function has no `self`.
 static ASTNode *call_receiver(ASTNode *call, ASTNode *decl)
 {
     if (!decl || decl->kind != NODE_FUNCTION || decl->func.count == 0 || !decl->func.param_names ||
@@ -378,20 +377,16 @@ static ASTNode *call_receiver(ASTNode *call, ASTNode *decl)
     {
         return NULL;
     }
-    ASTNode *receiver = call->call.args;
     if (call->call.callee && call->call.callee->kind == NODE_EXPR_MEMBER)
     {
-        receiver = call->call.callee->member.target;
+        return call->call.callee->member.target;
     }
-    else if (receiver && receiver->kind == NODE_EXPR_UNARY && receiver->unary.op == OP_ADDRESS)
+    ASTNode *arg = call->call.args;
+    if (arg && arg->kind == NODE_EXPR_UNARY && arg->unary.op == OP_ADDRESS)
     {
-        receiver = receiver->unary.operand;
+        return arg->unary.operand;
     }
-    while (receiver && receiver->kind == NODE_EXPR_UNARY && receiver->unary.op == OP_DEREF)
-    {
-        receiver = receiver->unary.operand;
-    }
-    return receiver;
+    return arg;
 }
 
 void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)

@@ -64,10 +64,10 @@ error: Escape analysis error: pointer assigned to a location that outlives it
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
 error: Escape analysis error: pointer assigned to a location that outlives it
-  --> tests/compiler/diagnostics_output/escape_through_generic_values.zc:88:5
+  --> tests/compiler/diagnostics_output/escape_through_generic_values.zc:87:11
    |
-88 |     return s;
-   |     ^ here
+87 |     s.add(&x);
+   |           ^ here
    |
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
