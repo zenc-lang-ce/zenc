@@ -389,6 +389,19 @@ static ASTNode *call_receiver(ASTNode *call, ASTNode *decl)
     return arg;
 }
 
+// Where the value a method is called on lives: where the receiver points when it is a pointer
+// (`c` of type `Cell*`), else where the receiver itself is stored (`c`, `(*c)`, `c.inner`,
+// `cs[0]`).
+static int receiver_storage_depth(TypeChecker *tc, ASTNode *receiver)
+{
+    Type *t = get_inner_type(receiver->type_info);
+    if (t && t->kind == TYPE_POINTER)
+    {
+        return receiver->type_info->lifetime_depth;
+    }
+    return tc_storage_depth(tc, receiver);
+}
+
 void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
 {
     int prev_callee = tc->is_callee;
@@ -815,7 +828,23 @@ void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
             ASTNode *receiver = call_receiver(node, sig->decl);
             if (receiver && !sig->decl->func.ret_is_type_param)
             {
-                tc_points_as_deep(tc, receiver, given);
+                // Kept in the receiver, a value is stored there as `receiver.f = val` stores it.
+                // One reported here is not reported again where the receiver is read back.
+                int lives_at = receiver_storage_depth(tc, receiver);
+                int stored = 1;
+                int i = node->call.callee && node->call.callee->kind == NODE_EXPR_MEMBER ? 1 : 0;
+                for (ASTNode *a = node->call.args; a && i < sig->decl->func.count; a = a->next, i++)
+                {
+                    if (sig->decl->func.arg_is_type_param[i] && a->type_info &&
+                        !tc_check_stored_depth(tc, lives_at, a->type_info, a->token))
+                    {
+                        stored = 0;
+                    }
+                }
+                if (stored)
+                {
+                    tc_points_as_deep(tc, receiver, given);
+                }
             }
             if (given > node->type_info->lifetime_depth)
             {
