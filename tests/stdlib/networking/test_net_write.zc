@@ -1,0 +1,137 @@
+// test_net_write: a write to a peer that has closed returns an error instead of ending the program with SIGPIPE, TcpStream::write_all writes to the end, and WebSocket::send and the HTTP server report or survive a disconnected client
+import "std/net/http.zc"
+import "std/net/websocket.zc"
+import "std/thread.zc"
+
+def BIG: usize = 4194304;
+
+// Writes `data` until a write fails, as a server does with a client that has
+// gone; returns whether one failed.
+fn write_until_err(s: TcpStream*, data: u8*, len: usize) -> bool {
+    for (let i = 0; i < 50; i = i + 1) {
+        if (s.write(data, len).is_err()) {
+            return true;
+        }
+        sleep_ms(10);
+    }
+    return false;
+}
+
+fn send_until_err(ws: WebSocket*) -> bool {
+    for (let i = 0; i < 50; i = i + 1) {
+        if (ws.send(String::new("hello")).is_err()) {
+            return true;
+        }
+        sleep_ms(10);
+    }
+    return false;
+}
+
+fn accept_ws(l: TcpListener*) -> WebSocket {
+    let stream = l.accept().unwrap();
+    let req: char[1024];
+    stream.read(&req[0], 1024);
+    return WebSocket::handshake(stream, String::new("dGhlIHNhbXBsZSBub25jZQ==")).unwrap();
+}
+
+fn connect_ws_then_close(port: int) {
+    let c = TcpStream::connect("127.0.0.1", port).unwrap();
+    let req = "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    c.write_all((u8*)req, strlen(req)).unwrap();
+    let buf: char[1024];
+    c.read(&buf[0], 1024);
+    c.close();
+}
+
+test "a write to a peer that has closed returns an error" {
+    let l = TcpListener::bind("127.0.0.1", 9401).unwrap();
+    let t = Thread::spawn(fn() {
+        let c = TcpStream::connect("127.0.0.1", 9401).unwrap();
+        c.close();
+    }).unwrap();
+    let s = l.accept().unwrap();
+    t.join();
+    sleep_ms(50);
+    assert(write_until_err(&s, (u8*)"x", 1), "write to a closed peer should fail");
+    assert(s.write_all((u8*)"abc", 3).is_err(), "write_all to a closed peer should fail");
+}
+
+test "write_all writes a buffer larger than the socket buffer to its end" {
+    let l = TcpListener::bind("127.0.0.1", 9402).unwrap();
+    let t = Thread::spawn(fn() {
+        let c = TcpStream::connect("127.0.0.1", 9402).unwrap();
+        let buf: char[65536];
+        let total: usize = 0;
+        let ok = true;
+        while (true) {
+            let n = c.read(&buf[0], 65536).unwrap();
+            if (n == 0) break;
+            for (let i: usize = 0; i < n; i = i + 1) {
+                if ((u8)buf[i] != (u8)((total + i) % 251)) ok = false;
+            }
+            total = total + n;
+        }
+        assert(total == BIG, "the reader should get every byte");
+        assert(ok, "the bytes should arrive in order");
+    }).unwrap();
+    let s = l.accept().unwrap();
+    let data = alloc_n<u8>(BIG);
+    for (let i: usize = 0; i < BIG; i = i + 1) {
+        data[i] = (u8)(i % 251);
+    }
+    let r = s.write_all(data, BIG);
+    assert(r.is_ok() && r.unwrap() == BIG, "write_all should write every byte");
+    s.close();
+    t.join();
+    dealloc<u8>(data);
+}
+
+test "WebSocket::send to a client that has closed returns an error, then Closed" {
+    let l = TcpListener::bind("127.0.0.1", 9403).unwrap();
+    let t = Thread::spawn(fn() { connect_ws_then_close(9403); }).unwrap();
+    let ws = accept_ws(&l);
+    t.join();
+    sleep_ms(50);
+    assert(send_until_err(&ws), "send to a client that has closed should fail");
+    let r = ws.send(String::new("again"));
+    assert(r.is_err() && strcmp(r.err, "Closed") == 0, "send after a failed send should give Closed");
+}
+
+test "WebSocket::send on a stream closed on our side returns an error" {
+    let l = TcpListener::bind("127.0.0.1", 9404).unwrap();
+    let t = Thread::spawn(fn() { connect_ws_then_close(9404); }).unwrap();
+    let ws = accept_ws(&l);
+    t.join();
+    ws.stream.close();
+    assert(ws.send(String::new("hello")).is_err(), "send on a closed stream should fail");
+}
+
+fn big_handler(req: Request*, res: Response*) {
+    if (req.path.eq_str("/big")) {
+        let body = String::new("");
+        for (let i: usize = 0; i < BIG / 64; i = i + 1) {
+            body.append_c("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+        }
+        res.set_body(body);
+    } else {
+        res.set_body(String::new("small"));
+    }
+}
+
+test "an HTTP server keeps serving after a client closes before its response" {
+    let server = Server::new(9405, big_handler);
+    Thread::spawn(fn() {
+        server.start();
+    });
+    sleep_ms(100);
+
+    let c = TcpStream::connect("127.0.0.1", 9405).unwrap();
+    let req = "GET /big HTTP/1.1\r\nHost: x\r\n\r\n";
+    c.write_all((u8*)req, strlen(req)).unwrap();
+    c.close();
+    sleep_ms(200);
+
+    let response = fetch(String::new("http://127.0.0.1:9405/small"));
+    assert(response.status == 200, "the server should answer the next request");
+    assert(response.body.eq_str("small"), "the next response should be whole");
+}
