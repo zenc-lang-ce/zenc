@@ -77,8 +77,21 @@ void handle_expr_unary(ParserContext *ctx, ASTNode *node)
     }
 }
 
-// The brace list of an array literal, as C writes it to initialize an array. An element that is
-// an array literal is a brace list too.
+static void emit_brace_list(ParserContext *ctx, ASTNode *node);
+
+void emit_member(ParserContext *ctx, ASTNode *value)
+{
+    if (value->kind == NODE_EXPR_ARRAY_LITERAL)
+    {
+        emit_brace_list(ctx, value);
+    }
+    else
+    {
+        codegen_expression_with_move(ctx, value);
+    }
+}
+
+// The brace list of an array literal, as C writes it to initialize an array.
 static void emit_brace_list(ParserContext *ctx, ASTNode *node)
 {
     EMIT(ctx, "{");
@@ -90,14 +103,7 @@ static void emit_brace_list(ParserContext *ctx, ASTNode *node)
         {
             EMIT(ctx, ", ");
         }
-        if (elem->kind == NODE_EXPR_ARRAY_LITERAL)
-        {
-            emit_brace_list(ctx, elem);
-        }
-        else
-        {
-            codegen_expression_with_move(ctx, elem);
-        }
+        emit_member(ctx, elem);
         elem = elem->next;
         first_arr = 0;
     }
@@ -138,10 +144,12 @@ void handle_expr_array_literal(ParserContext *ctx, ASTNode *node)
         zfree(array);
         return;
     }
-    // `int32_t[]`: C counts the elements itself.
+    // `int32_t[]`: C counts the elements itself. In parentheses, so that the commas of the
+    // elements do not split the argument of a macro.
     char *array = c_declaration(ctx, elem, "[]");
-    EMIT(ctx, "(%s)", array);
+    EMIT(ctx, "((%s)", array);
     emit_brace_list(ctx, node);
+    EMIT(ctx, ")");
     zfree(array);
 }
 
@@ -156,7 +164,7 @@ void handle_expr_tuple_literal(ParserContext *ctx, ASTNode *node)
         {
             EMIT(ctx, ", ");
         }
-        codegen_expression_with_move(ctx, tup_elem);
+        emit_member(ctx, tup_elem);
         tup_elem = tup_elem->next;
         first_tup = 0;
     }

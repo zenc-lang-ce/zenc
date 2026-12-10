@@ -39,6 +39,14 @@ fn first(p: int*) -> int {
     return p[0];
 }
 
+fn second_byte(p: u8*) -> int {
+    return (int)p[1];
+}
+
+fn second_wide(p: i64*) -> i64 {
+    return p[1];
+}
+
 impl Holder {
     fn with(self, a: [int; 2]) -> int {
         return self.v[0] + a[1];
@@ -63,6 +71,8 @@ test "an array literal takes the parameter's element type" {
     assert(corner([[1, 2], [n, 4]]) == 3, "an array of arrays should keep its rows");
     assert(far([Point { x: 1, y: 2 }, Point { x: n, y: 9 }]) == 9, "an array of structs should keep its elements");
     assert(name_of(["a", "b"], 1)[0] == 'b', "an array of strings should keep its elements");
+    assert(second_byte([1, 2]) == 2, "the elements should be u8 for a u8* parameter");
+    assert(second_wide([n, 7]) == 7, "the elements should be i64 for an i64* parameter");
 }
 
 test "an array literal as a ternary's branch" {
@@ -90,6 +100,8 @@ test "an array literal indexed, iterated and discarded" {
     }
     assert(total == 6, "a for over a literal should visit each element");
     let _ = [n, 1];
+    let text = f"{[n, 8][1]}";
+    assert(text[0] == '8', "an f-string should take the literal's element");
 }
 
 static let TABLE: [int; 3] = [1, 2, 3];
@@ -108,4 +120,7 @@ test "an array literal still initializes a declaration" {
     assert(TABLE[2] == 3 && seen[1] == 1, "a static should be initialized from its literal");
     assert(h.v[1] == 8 && hs[1].v[1] == 9, "a struct's field should be initialized from its literal");
     assert(z[0] == 5 && z[1] == 5, "an assignment should copy the literal");
+    let pair = (n, [n, 4]);
+    let pairs = [(1, [1, 2]), (n, [n, 3])];
+    assert(pair.1[1] == 4 && pairs[1].1[0] == 5, "a tuple's element should be initialized from its literal");
 }

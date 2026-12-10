@@ -15,19 +15,6 @@
 #include "codegen_internal.h"
 #include "analysis/drop_traits.h"
 
-// A field's value in a struct's initializer, moved out of where it was if it needs dropping.
-static void emit_field_value(ParserContext *ctx, ASTNode *value)
-{
-    if (value->kind == NODE_EXPR_ARRAY_LITERAL)
-    {
-        emit_initializer(ctx, value);
-    }
-    else
-    {
-        codegen_expression_with_move(ctx, value);
-    }
-}
-
 void handle_expr_struct_init(ParserContext *ctx, ASTNode *node)
 {
     const char *struct_name = node->struct_init.struct_name;
@@ -155,7 +142,7 @@ void handle_expr_struct_init(ParserContext *ctx, ASTNode *node)
                     else
                     {
                         EMIT(ctx, ".%s = ", c_name(ctx, f->var_decl.name));
-                        emit_field_value(ctx, f->var_decl.init_expr);
+                        emit_member(ctx, f->var_decl.init_expr);
                     }
                     first = 0;
                     f = f->next;
@@ -225,7 +212,7 @@ void handle_expr_struct_init(ParserContext *ctx, ASTNode *node)
                     {
                         EMIT(ctx, ".%s = ", c_name(ctx, f->var_decl.name));
                     }
-                    emit_field_value(ctx, f->var_decl.init_expr);
+                    emit_member(ctx, f->var_decl.init_expr);
                     first = 0;
                 }
                 f = f->next;
@@ -881,7 +868,7 @@ skip_callee_gen:
                             EMIT(ctx, ", ");
                         }
                         first_field = 0;
-                        codegen_expression_with_move(ctx, curr);
+                        emit_member(ctx, curr);
                         curr = curr->next;
                     }
                     EMIT(ctx, "}");
