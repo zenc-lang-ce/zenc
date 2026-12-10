@@ -1,5 +1,6 @@
 // closures: an arrow lambda's typed parameter (`q: T => body`) is told from a ternary's `a : b`
-// by the type that follows the `:` and the `=>` right after it
+// by the type that follows the `:` and the `=>` right after it; in parentheses
+// (`(p: T, n: U) => body`), each parameter's type is read as a type
 
 struct Cell<T> {
     v: T;
@@ -7,6 +8,11 @@ struct Cell<T> {
 
 struct Point {
     x: int;
+}
+
+struct Pair<A, B> {
+    a: A;
+    b: B;
 }
 
 fn last_of(pair: [int]) -> int {
@@ -113,4 +119,40 @@ test "a generic function's call in parentheses is not a cast" {
     // Assert
     expect(size == sizeof(int), "(size_of<int>()) should return the size of an int");
     expect(sum == 2 * sizeof(int), "a sum of two generic calls in parentheses should add up");
+}
+
+test "a parenthesized parameter whose type holds a comma or a parenthesis" {
+    // Arrange
+    let n = 3;
+
+    // Act
+    let sum = (p: Pair<int, int>) => p.a + p.b;
+    let deep = (p: Pair<int, Pair<int, int>>, k: int) => p.b.b + k;
+    let call = (h: fn(int) -> int) => h(3);
+    let both = (u: (int, int)) => u.0 + u.1;
+    let mixed = (k: int, u: (int, int), last: int) => k + u.1 + last;
+
+    // Assert
+    expect_eq(sum(Pair<int, int>{a: 1, b: 2}), 3, "a Pair<int, int> parameter should be read");
+    expect_eq(deep(Pair<int, Pair<int, int>>{a: 1, b: Pair<int, int>{a: 2, b: n}}, 7), 10,
+              "a type closed by >> before another parameter should be read");
+    expect_eq(call((x: int) => x * 2), 6, "a function type parameter should be read");
+    expect_eq(both((4, 5)), 9, "a tuple type parameter should be read");
+    expect_eq(mixed(1, (2, n), 4), 8, "a tuple type between two other parameters should be read");
+}
+
+test "parentheses that are not a lambda's parameters" {
+    // Arrange
+    let n = 3;
+    let yes = true;
+
+    // Act
+    let group = (n);
+    let pair = (n, 4);
+    let cast = (i64)n;
+    let pick = (yes ? n : 0);
+
+    // Assert
+    expect(group == 3 && pair.1 == 4, "a group and a tuple should keep their values");
+    expect(cast == 3 && pick == 3, "a cast and a ternary in parentheses should keep their values");
 }

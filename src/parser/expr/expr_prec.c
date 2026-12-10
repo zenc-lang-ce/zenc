@@ -1235,13 +1235,11 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
                 lexer_next(&lookahead);
 
                 int valid_generic = 0;
-                int saved = ctx->is_speculative;
-                ctx->is_speculative = 1;
 
                 // Speculatively check if it's a valid generic list
                 while (1)
                 {
-                    parse_type(ctx, &lookahead);
+                    probe_type(ctx, &lookahead);
                     if (lexer_peek(&lookahead).kind == TOK_COMMA)
                     {
                         lexer_next(&lookahead);
@@ -1253,7 +1251,6 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
                     }
                     break;
                 }
-                ctx->is_speculative = saved;
 
                 if (valid_generic)
                 {
