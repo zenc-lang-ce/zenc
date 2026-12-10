@@ -1,0 +1,61 @@
+// ARGS: check
+// A method called on `(*c)` is called on what `c` points to, as `c.m()` is: a pointer to a
+// local given to it is kept where `c` points. The valid cases at the end must not be reported.
+struct Cell<T> {
+    value: T;
+}
+
+impl<T> Cell<T> {
+    fn get(self) -> T {
+        return self.value;
+    }
+
+    fn set(self, v: T) {
+        self.value = v;
+    }
+}
+
+fn through_the_name(c: Cell<int*>*) -> int* {
+    let x = 7;
+    c.set(&x);
+    return c.get();
+}
+
+fn set_through_deref(c: Cell<int*>*) -> int* {
+    let x = 7;
+    (*c).set(&x);
+    return c.get();
+}
+
+fn another_name(cell: Cell<int*>*) -> int* {
+    let z = 12;
+    (*cell).set(&z);
+    return cell.get();
+}
+
+fn two_levels(c: Cell<int*>**) -> int* {
+    let x = 13;
+    (**c).set(&x);
+    return c.get();
+}
+
+fn to_outer_variable(c: Cell<int*>*) {
+    let out: int* = NULL;
+    {
+        let x = 14;
+        (*c).set(&x);
+        out = c.get();
+    }
+}
+
+fn valid_cases(c: Cell<int*>*, arg: int*) -> int* {
+    let x = 15;
+    (*c).set(&x);
+    let same_scope = c.get();
+    *same_scope = 16;
+    (*c).set(arg);
+    return arg;
+}
+
+fn main() {
+}

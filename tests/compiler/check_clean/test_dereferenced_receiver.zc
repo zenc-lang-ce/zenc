@@ -1,0 +1,55 @@
+// compiler/check_clean: `zc check` must accept this file with no errors.
+// A method called on `(*c)` is checked as one called on `c`: what is given and read back
+// within the scope it lives in, or what lives longer, passes. A value read through `*p` of a
+// local holding a global pointer is not a pointer to that local.
+struct Cell<T> {
+    value: T;
+}
+
+impl<T> Cell<T> {
+    fn get(self) -> T {
+        return self.value;
+    }
+
+    fn set(self, v: T) {
+        self.value = v;
+    }
+}
+
+let ANSWER: int = 42;
+
+fn keep_global(c: Cell<int*>*) -> int* {
+    (*c).set(&ANSWER);
+    return c.get();
+}
+
+fn keep_argument(c: Cell<int*>*, arg: int*) -> int* {
+    (*c).set(arg);
+    return c.get();
+}
+
+fn read_through_local_pointer() -> int* {
+    let cell = Cell<int*>{ value: &ANSWER };
+    let p = &cell;
+    return (*p).get();
+}
+
+fn copy_local_struct() -> Cell<int> {
+    let cell = Cell<int>{ value: 6 };
+    let p = &cell;
+    return *p;
+}
+
+test "receivers written with a dereference" {
+    let x = 1;
+    let cell = Cell<int*>{ value: &x };
+    let c = &cell;
+    let y = 2;
+    (*c).set(&y);
+    assert(*c.get() == 2, "set through (*c)");
+    assert(*keep_global(c) == 42, "global");
+    let z = 3;
+    assert(*keep_argument(c, &z) == 3, "argument");
+    assert(*read_through_local_pointer() == 42, "read through *p");
+    assert(copy_local_struct().value == 6, "local struct");
+}
