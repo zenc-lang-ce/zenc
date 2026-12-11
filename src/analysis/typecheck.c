@@ -289,6 +289,30 @@ static void check_struct_layout_for_tcc(TypeChecker *tc, ASTNode *node)
     tc_warning(tc, node->token, msg);
 }
 
+// The type of `if` used as a value, and the values of its branches checked against it: the
+// type the context expects (a declared `let`), or else that of the first branch that gives one.
+static void check_if_value(TypeChecker *tc, ASTNode *node)
+{
+    ASTNode *values[] = {branch_value(node->if_stmt.then_body),
+                         branch_value(node->if_stmt.else_body)};
+    for (int i = 0; i < 2; i++)
+    {
+        Type *t = values[i] ? values[i]->type_info : NULL;
+        if (!t || t->kind == TYPE_VOID || t->kind == TYPE_UNKNOWN)
+        {
+            continue;
+        }
+        if (!node->type_info)
+        {
+            node->type_info = t;
+        }
+        else
+        {
+            check_type_compatibility(tc, node->type_info, t, values[i]->token, values[i], 0);
+        }
+    }
+}
+
 void check_node(TypeChecker *tc, ASTNode *node, int depth)
 {
     if (!node || !tc)
@@ -515,6 +539,10 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         }
 
         tc->is_unreachable = then_unreachable && else_unreachable;
+        if (!old_stmt_ctx)
+        {
+            check_if_value(tc, node);
+        }
         break;
     }
     case NODE_MATCH:

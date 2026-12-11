@@ -1934,6 +1934,20 @@ ASTNode *ast_turn_into(ASTNode *node, NodeType kind)
     return was;
 }
 
+ASTNode *branch_value(ASTNode *body)
+{
+    if (!body || body->kind != NODE_BLOCK)
+    {
+        return body;
+    }
+    ASTNode *last = body->block.statements;
+    while (last && last->next)
+    {
+        last = last->next;
+    }
+    return last;
+}
+
 ASTNode *written_expr(ASTNode *node)
 {
     while (node && node->kind == NODE_IMPLICIT_CONVERSION)
