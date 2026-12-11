@@ -556,7 +556,7 @@ static void emit_discard(ParserContext *ctx, ASTNode *node)
     snprintf(name, sizeof(name), "_z_discard_%d", ctx->cg.tmp_counter++);
     EMIT(ctx, "{ ");
     emit_var_decl_type(ctx, t, name);
-    if (is_fixed_size_array(t) && init->kind != NODE_EXPR_ARRAY_LITERAL)
+    if (is_fixed_size_array(t) && !is_array_initializer(init))
     {
         EMIT(ctx, "; memcpy(%s, ", name);
         codegen_expression(ctx, init);
@@ -608,8 +608,7 @@ void handle_node_var_decl(ParserContext *ctx, ASTNode *node)
             emit_var_decl_type(ctx, node->type_info, var_decl_name(ctx, node));
 
             ASTNode *init = node->var_decl.init_expr;
-            if (init && init->kind != NODE_EXPR_ARRAY_LITERAL &&
-                is_fixed_size_array(node->type_info) && is_fixed_size_array(init->type_info))
+            if (copies_array(node->type_info, init))
             {
                 // C cannot initialize an array from another array: copy its bytes. An array
                 // of values that need dropping is moved, so its source is marked as moved out.
