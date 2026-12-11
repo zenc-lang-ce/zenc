@@ -2,8 +2,10 @@
 // Escape analysis: a pointer to a local cannot leave the scope of the local,
 // whether returned directly, through an array, a struct field, a call or a
 // method that returns what it was given, or assigned to an outer variable,
-// also when the assignment that makes it point there comes later in a loop.
-// The valid cases at the end must not be reported.
+// also when the assignment that makes it point there comes later in a loop, or
+// kept in a `static` local, which outlives the call as a global does.
+// The valid cases at the end must not be reported, among them the address of a
+// `static` local, returned.
 
 struct PtrBox {
     ptr: int*
@@ -73,6 +75,12 @@ fn escape_in_a_later_iteration(out: int**) {
     }
 }
 
+fn keep_in_static() {
+    static let kept: int* = NULL;
+    let x = 1;
+    kept = &x;
+}
+
 fn valid_cases(arg_p: int*) -> int* {
     let x = 10;
     let _same_scope = &x;
@@ -84,6 +92,18 @@ fn valid_cases(arg_p: int*) -> int* {
     let _from_method = s.get_x_ptr();
     let _from_call = identity(&x);
     return arg_p;
+}
+
+fn valid_static_counter() -> int* {
+    static let count: int = 0;
+    count = count + 1;
+    return &count;
+}
+
+fn valid_static_buffer() -> char* {
+    static let buffer: char[8];
+    buffer[0] = 0;
+    return (char*)buffer;
 }
 
 fn main() {
