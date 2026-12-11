@@ -94,6 +94,17 @@ typedef enum
 } TypeKind;
 
 /**
+ * @brief Why a type is TYPE_UNKNOWN. Only one not worked out is a gap of the compiler: the others
+ *        are accepted where a type is expected.
+ */
+typedef enum
+{
+    UNKNOWN_NOT_WORKED_OUT = 0, ///< The checker has not worked it out (a gap).
+    UNKNOWN_REPORTED,           ///< Its expression already gave an error: nothing more to say.
+    UNKNOWN_FROM_C,             ///< It comes from C, whose declaration zc does not read.
+} UnknownOrigin;
+
+/**
  * @brief Represents a formal type in the type system.
  */
 typedef struct Type
@@ -127,6 +138,7 @@ typedef struct Type
             int is_opaque_alias;
             char *alias_defined_in_file;
         } alias;
+        UnknownOrigin unknown_origin; ///< For TYPE_UNKNOWN.
     };
 } Type;
 
@@ -926,6 +938,20 @@ ASTChildren ast_children(ASTNode *node);
 const char *ast_kind_name(NodeType kind);
 
 Type *type_new(TypeKind kind);
+/**
+ * @brief A TYPE_UNKNOWN that says why it is unknown.
+ */
+Type *type_new_unknown(UnknownOrigin origin);
+/**
+ * @brief Why the type `t` of an expression is unknown: no type is one not worked out. For a type
+ *        that is known, UNKNOWN_NOT_WORKED_OUT too: ask only of an unknown one.
+ */
+UnknownOrigin unknown_origin(Type *t);
+/**
+ * @brief The unknown type of an expression made of operands of types `a` and `b`, either of which
+ *        may be NULL: reported if one of them was, from C if one comes from C.
+ */
+Type *type_new_unknown_of(Type *a, Type *b);
 Type *type_new_ptr(Type *inner);
 Type *type_new_array(Type *inner, int size);
 Type *type_new_tuple(Type **elements, int count);
