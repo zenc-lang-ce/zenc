@@ -1,0 +1,10 @@
+// ARGS: check
+// A header imported with quotes that is not beside the file is one of the system's, as C finds
+// it: what it declares has its types, as with `include <x.h>`, also through an alias.
+import "ctype.h";
+import "ctype.h" as ct;
+
+fn main() {
+    let _upper: string = toupper(97);
+    let _lower: string = ct::tolower(65);
+}
