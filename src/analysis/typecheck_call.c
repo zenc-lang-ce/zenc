@@ -444,31 +444,6 @@ static int is_holder(const Holders *h, const char *name)
     return 0;
 }
 
-// Whether `node` reads one of the holders anywhere in it.
-static int reads_holder(ASTNode *node, const Holders *h)
-{
-    if (!node)
-    {
-        return 0;
-    }
-    if (node->kind == NODE_EXPR_VAR && is_holder(h, node->var_ref.name))
-    {
-        return 1;
-    }
-    ASTChildren children = ast_children(node);
-    for (int i = 0; i < children.count; i++)
-    {
-        for (ASTNode *child = *children.slots[i]; child; child = child->next)
-        {
-            if (reads_holder(child, h))
-            {
-                return 1;
-            }
-        }
-    }
-    return 0;
-}
-
 // Whether `expr` is a holder itself (`t` of `let u = t;`), not a value computed from one.
 static int is_holder_var(ASTNode *expr, const Holders *h)
 {
@@ -543,9 +518,8 @@ static Type *place_type(TypeChecker *tc, ASTNode *decl, ASTNode *place)
 
 static int keeps_in_receiver(TypeChecker *tc, ASTNode *decl, int index);
 
-// Whether `call`, in the body of the method `decl`, gives what a holder holds to a method that
-// keeps it in a value reached from `self` (`self.push(val)`, `self.items.add(val)`).
-static int passes_to_keeper(TypeChecker *tc, ASTNode *decl, ASTNode *call, const Holders *h)
+// The function `call` calls, in the body of `decl`, which may not be checked yet.
+static ASTNode *called_function(TypeChecker *tc, ASTNode *decl, ASTNode *call)
 {
     ASTNode *callee = call->call.callee;
     FuncSig *sig = NULL;
@@ -560,16 +534,124 @@ static int passes_to_keeper(TypeChecker *tc, ASTNode *decl, ASTNode *call, const
                   : find_method_sig(tc, place_type(tc, decl, callee->member.target),
                                     callee->member.field, NULL);
     }
-    ASTNode *called = sig ? sig->decl : NULL;
+    return sig && sig->decl && sig->decl->kind == NODE_FUNCTION ? sig->decl : NULL;
+}
+
+// How many functions deep `carries` follows a value given to a function that returns it.
+#define CARRIES_MAX_DEPTH 8
+
+static int returns_param(TypeChecker *tc, ASTNode *decl, int index, int depth);
+
+// Whether the value of `expr`, in the body of `decl`, is what a holder holds: the holder itself,
+// or a literal that holds it (`S { f: val }`, `[val]`), or the result of a function that returns
+// what it is given (`Some(val)`). A value computed from a holder (`self.value == val`) is not.
+static int carries(TypeChecker *tc, ASTNode *decl, ASTNode *expr, const Holders *h, int depth)
+{
+    if (!expr)
+    {
+        return 0;
+    }
+    switch (expr->kind)
+    {
+    case NODE_EXPR_VAR:
+        return is_holder(h, expr->var_ref.name);
+    case NODE_IMPLICIT_CONVERSION:
+        return carries(tc, decl, expr->conversion.expr, h, depth);
+    case NODE_FIELD_INIT:
+        return carries(tc, decl, expr->var_decl.init_expr, h, depth);
+    case NODE_EXPR_STRUCT_INIT:
+    case NODE_EXPR_ARRAY_LITERAL:
+    case NODE_EXPR_TUPLE_LITERAL:
+    {
+        ASTNode *part = expr->kind == NODE_EXPR_STRUCT_INIT     ? expr->struct_init.fields
+                        : expr->kind == NODE_EXPR_ARRAY_LITERAL ? expr->array_literal.elements
+                                                                : expr->tuple_literal.elements;
+        for (; part; part = part->next)
+        {
+            if (carries(tc, decl, part, h, depth))
+            {
+                return 1;
+            }
+        }
+        return 0;
+    }
+    case NODE_EXPR_CALL:
+    {
+        ASTNode *called = depth < CARRIES_MAX_DEPTH ? called_function(tc, decl, expr) : NULL;
+        int i = expr->call.callee && expr->call.callee->kind == NODE_EXPR_MEMBER ? 1 : 0;
+        for (ASTNode *a = expr->call.args; called && a && i < called->func.count; a = a->next, i++)
+        {
+            if (carries(tc, decl, a, h, depth) && returns_param(tc, called, i, depth + 1))
+            {
+                return 1;
+            }
+        }
+        return 0;
+    }
+    default:
+        return 0;
+    }
+}
+
+// Adds to `h` the locals of `node` (with the statements after it) a holder is copied to.
+static void add_all_copies(ASTNode *body, Holders *h, const char *self)
+{
+    while (add_copies(body, h, self))
+    {
+    }
+}
+
+// Whether `node` (with the statements after it), in the body of `decl`, returns what a holder
+// holds.
+static int returns_held(TypeChecker *tc, ASTNode *decl, ASTNode *node, const Holders *h, int depth)
+{
+    for (; node; node = node->next)
+    {
+        if (node->kind == NODE_RETURN && carries(tc, decl, node->ret.value, h, depth))
+        {
+            return 1;
+        }
+        ASTChildren children = ast_children(node);
+        for (int i = 0; i < children.count; i++)
+        {
+            if (returns_held(tc, decl, *children.slots[i], h, depth))
+            {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+// Whether the function `decl` returns what its parameter `index` is given, in a value that holds
+// it (`fn Some(v: T) -> Option<T> { return Option<T> { val: v }; }`).
+static int returns_param(TypeChecker *tc, ASTNode *decl, int index, int depth)
+{
+    if (index < 0 || index >= decl->func.count || !decl->func.param_names ||
+        !decl->func.param_names[index])
+    {
+        return 0;
+    }
+    Holders h = {xmalloc(sizeof(char *)), 1};
+    h.names[0] = decl->func.param_names[index];
+    add_all_copies(decl->func.body, &h, "");
+    return returns_held(tc, decl, decl->func.body, &h, depth);
+}
+
+// Whether `call`, in the body of the method `decl`, gives what a holder holds to a method that
+// keeps it in a value reached from `self` (`self.push(val)`, `self.items.add(val)`).
+static int passes_to_keeper(TypeChecker *tc, ASTNode *decl, ASTNode *call, const Holders *h)
+{
+    ASTNode *called = called_function(tc, decl, call);
     ASTNode *receiver = call_receiver(call, called);
     if (!receiver || !reached_from(receiver, decl->func.param_names[0]))
     {
         return 0;
     }
-    int i = callee->kind == NODE_EXPR_MEMBER ? 1 : 0;
+    int i = call->call.callee->kind == NODE_EXPR_MEMBER ? 1 : 0;
     for (ASTNode *a = call->call.args; a && i < called->func.count; a = a->next, i++)
     {
-        if (i > 0 && reads_holder(a, h) && keeps_in_receiver(tc, called, i))
+        if (i > 0 && carries(tc, decl, a, h, 0) && keeps_in_receiver(tc, called, i))
         {
             return 1;
         }
@@ -578,15 +660,15 @@ static int passes_to_keeper(TypeChecker *tc, ASTNode *decl, ASTNode *call, const
 }
 
 // Whether `node` (with the statements after it), in the body of the method `decl`, keeps what a
-// holder holds in a value reached from `self`: it is assigned there, or given to a method of
-// such a value that keeps it.
+// holder holds in a value reached from `self`: it is assigned there (as it is, or in a value that
+// holds it), or given to a method of such a value that keeps it.
 static int keeps_held(TypeChecker *tc, ASTNode *decl, ASTNode *node, const Holders *h)
 {
     for (; node; node = node->next)
     {
         if (node->kind == NODE_EXPR_BINARY && node->binary.op == OP_ASSIGN &&
             reached_from(node->binary.left, decl->func.param_names[0]) &&
-            reads_holder(node->binary.right, h))
+            carries(tc, decl, node->binary.right, h, 0))
         {
             return 1;
         }
@@ -611,9 +693,7 @@ static int keeps_param(TypeChecker *tc, ASTNode *decl, const char *param)
 {
     Holders h = {xmalloc(sizeof(char *)), 1};
     h.names[0] = param;
-    while (add_copies(decl->func.body, &h, decl->func.param_names[0]))
-    {
-    }
+    add_all_copies(decl->func.body, &h, decl->func.param_names[0]);
     return keeps_held(tc, decl, decl->func.body, &h);
 }
 
