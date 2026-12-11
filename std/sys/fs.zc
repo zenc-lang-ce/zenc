@@ -35,18 +35,21 @@ fn _z_fs_get_metadata(path: const char*, size: u64*, is_dir: c_int*, is_file: c_
 }
 
 fn _z_fs_read_entry(dir: void*, out_name: char*, buf_size: c_int, is_dir: c_int*) -> c_int {
+    let found: c_int = 0;
     raw {
         struct dirent* ent = readdir((DIR*)dir);
-        if (!ent) return 0;
-        strncpy(out_name, ent->d_name, buf_size - 1);
-        out_name[buf_size - 1] = 0;
+        if (ent) {
+            strncpy(out_name, ent->d_name, buf_size - 1);
+            out_name[buf_size - 1] = 0;
 #if defined(_DIRENT_HAVE_D_TYPE) || defined(DT_DIR)
-        *is_dir = (ent->d_type == DT_DIR);
+            *is_dir = (ent->d_type == DT_DIR);
 #else
-        *is_dir = 0;
+            *is_dir = 0;
 #endif
-        return 1;
+            found = 1;
+        }
     }
+    return found;
 }
 
 @cfg(windows)
