@@ -1,0 +1,204 @@
+// language/features/enums: a variant whose payload is a fixed-size array, or a tuple that holds
+// one, keeps a copy of the array given to its constructor
+
+struct Point {
+    x: int;
+    y: int;
+}
+
+alias Row = [u8; 3];
+
+enum Pair {
+    Two([int; 2]),
+    None
+}
+
+// The constructor of Line is declared before Point is defined.
+enum Shape {
+    Line([Point; 2]),
+    Dot(Point)
+}
+
+enum Mix {
+    Both(int, [int; 2]),
+    Rows([[int; 2]; 2]),
+    Bytes(Row),
+    Names([string; 2])
+}
+
+fn make(n: int) -> Pair {
+    return Pair.Two([n, n + 1]);
+}
+
+fn second(p: Pair) -> int {
+    match p {
+        Two(v) => { return v[1]; },
+        _ => { return -1; }
+    }
+}
+
+fn byte_sum(m: Mix) -> int {
+    match m {
+        Bytes(b) => { return (int)b[0] + (int)b[1] + (int)b[2]; },
+        _ => { return -1; }
+    }
+}
+
+test "a variant with an array payload" {
+    let n = 3;
+    let p = Pair.Two([n, 4]);
+    assert(second(p) == 4, "the payload should hold the literal's elements");
+    assert(second(make(10)) == 11, "a variant returned from a function should keep its payload");
+    assert(second(Pair.None()) == -1, "a variant without a payload should not match Two");
+}
+
+test "the payload is a copy of the array" {
+    let arr: [u8; 3] = [1, 2, 3];
+    let m = Mix.Bytes(arr);
+    arr[0] = 100;
+    assert(byte_sum(m) == 6, "the payload should keep the elements the array had");
+    assert(byte_sum(Mix.Bytes([4, 5, 6])) == 15, "a literal should take the payload's element type");
+}
+
+test "an array of structs as a payload" {
+    let n = 3;
+    let line = Shape.Line([Point { x: 1, y: 2 }, Point { x: n, y: 4 }]);
+    let dot = Shape.Dot(Point { x: 5, y: 6 });
+    let total = 0;
+    match line {
+        Line(ps) => { total = ps[1].x + ps[1].y; },
+        _ => { total = -1; }
+    }
+    match dot {
+        Dot(d) => { total = total + d.x; },
+        _ => { total = -1; }
+    }
+    assert(total == 12, "Line should hold both points and Dot its point");
+}
+
+test "an array among the values of a variant" {
+    let n = 3;
+    let both = Mix.Both(n, [n, 4]);
+    let rows = Mix.Rows([[1, 2], [n, 4]]);
+    let names = Mix.Names(["a", "bc"]);
+    let total = 0;
+    match both {
+        Both(k, a) => { total = k + a[1]; },
+        _ => { total = -1; }
+    }
+    match rows {
+        Rows(g) => { total = total + g[1][0]; },
+        _ => { total = -1; }
+    }
+    match names {
+        Names(ns) => { total = total + (ns[1][1] == 'c' ? 100 : 0); },
+        _ => { total = -1; }
+    }
+    assert(total == 110, "each variant should hold the array it was given");
+}
+
+enum Small {
+    Letter(char),
+    Byte(u8),
+    Flag(bool),
+    Short(i16)
+}
+
+// With tcc, what a match binds is declared by the macro that also binds an array payload.
+test "a small payload keeps its type when a match binds it" {
+    let small_char = Small.Letter('x');
+    let small_byte = Small.Byte(200);
+    let small_flag = Small.Flag(true);
+    let small_short = Small.Short(-3);
+    match small_char {
+        Letter(v) => {
+            let text = f"{v}";
+            assert(sizeof(v) == 1 && text[0] == 'x', "a char payload should stay a char");
+        },
+        _ => { assert(false, "small_char should match Letter"); }
+    }
+    match small_byte {
+        Byte(v) => {
+            v = v + 100;
+            assert(sizeof(v) == 1 && v == 44, "a u8 payload should wrap around as a u8");
+        },
+        _ => { assert(false, "small_byte should match Byte"); }
+    }
+    match small_flag {
+        Flag(v) => { assert(sizeof(v) == sizeof(bool), "a bool payload should stay a bool"); },
+        _ => { assert(false, "small_flag should match Flag"); }
+    }
+    match small_short {
+        Short(v) => { assert(sizeof(v) == 2 && v == -3, "an i16 payload should stay an i16"); },
+        _ => { assert(false, "small_short should match Short"); }
+    }
+}
+
+let DROPPED = 0;
+
+struct Held {
+    id: int;
+}
+
+impl Drop for Held {
+    fn drop(self) {
+        DROPPED = DROPPED + self.id;
+    }
+}
+
+struct Shelf {
+    held: [Held; 2];
+}
+
+enum Crate {
+    Pack([Held; 2]),
+    Tagged(int, [Held; 2])
+}
+
+fn pack_literal() {
+    let c = Crate.Pack([Held { id: 1 }, Held { id: 10 }]);
+}
+
+fn pack_variable() {
+    let a: [Held; 2] = [Held { id: 1 }, Held { id: 10 }];
+    let c = Crate.Pack(a);
+}
+
+fn pack_tagged() {
+    let a: [Held; 2] = [Held { id: 1 }, Held { id: 10 }];
+    let c = Crate.Tagged(5, a);
+}
+
+fn pack_field() {
+    let s = Shelf { held: [Held { id: 1 }, Held { id: 10 }] };
+    let c = Crate.Pack(s.held);
+}
+
+// A variable that only one path moves is still dropped on the other.
+fn pack_if(pack: bool) {
+    let a: [Held; 2] = [Held { id: 1 }, Held { id: 10 }];
+    if pack {
+        let c = Crate.Pack(a);
+    }
+}
+
+test "a variant takes the array it is given, and drops it once" {
+    DROPPED = 0;
+    pack_literal();
+    assert(DROPPED == 11, "a literal's elements should be dropped once");
+    DROPPED = 0;
+    pack_variable();
+    assert(DROPPED == 11, "a variable's elements should be dropped once");
+    DROPPED = 0;
+    pack_tagged();
+    assert(DROPPED == 11, "an array among a variant's values should be dropped once");
+    DROPPED = 0;
+    pack_field();
+    assert(DROPPED == 11, "a field's elements should be dropped once");
+    DROPPED = 0;
+    pack_if(true);
+    assert(DROPPED == 11, "an array moved in a branch should be dropped once");
+    DROPPED = 0;
+    pack_if(false);
+    assert(DROPPED == 11, "an array not moved should be dropped by its variable");
+}

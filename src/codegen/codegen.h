@@ -157,6 +157,11 @@ void emit_auto_declaration(ParserContext *ctx, ASTNode *expr, const char *declar
  */
 void emit_variant_constructor_params(ParserContext *ctx, Type *tuple);
 /**
+ * @brief Writes one parameter of a variant's constructor. An array is written as the pointer to
+ *        its element that C makes of it, which needs no definition of the element's type.
+ */
+void emit_variant_constructor_param(ParserContext *ctx, Type *t, const char *name);
+/**
  * @brief Writes the start of the declaration of a function, `declarator` (its name, or `(*name)`
  *        for a function pointer), returning `ret`, up to the `(` of its parameters. Returns what
  *        the return type writes after their `)`: "" but for one that returns a function pointer,
