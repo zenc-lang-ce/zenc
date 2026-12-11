@@ -1679,13 +1679,13 @@ static void test_variant_constructor_from_other_file(void)
 }
 
 // The name of the first symbol of /tmp/test_close.zc, as the server knows it.
-static char *first_close_symbol(int id)
+static char *first_symbol(int id, const char *path)
 {
-    char json[256];
+    char json[512];
     snprintf(json, sizeof(json),
              "{\"jsonrpc\": \"2.0\", \"id\": %d, \"method\": \"textDocument/documentSymbol\", "
-             "\"params\": {\"textDocument\": {\"uri\": \"file:///tmp/test_close.zc\"}}}",
-             id);
+             "\"params\": {\"textDocument\": {\"uri\": \"file://%s\"}}}",
+             id, path);
     send_request(json);
     char *response = wait_for_response(id);
     cJSON *parsed = response ? cJSON_Parse(response) : NULL;
@@ -1721,7 +1721,7 @@ static void test_did_close(void)
                  "{\"textDocument\": {\"uri\": \"file:///tmp/test_close.zc\", \"languageId\": "
                  "\"zenc\", \"version\": 1, \"text\": \"fn memory_version() {}\\nfn broken() { "
                  "let x: int = ; }\\n\"}}}");
-    char *symbol = first_close_symbol(950);
+    char *symbol = first_symbol(950, "/tmp/test_close.zc");
     if (strcmp(symbol, "memory_version") != 0)
     {
         printf("Open document: first symbol %s\n", symbol);
@@ -1753,7 +1753,7 @@ static void test_did_close(void)
     }
 
     // ...and the server goes back to the file on disk.
-    symbol = first_close_symbol(951);
+    symbol = first_symbol(951, "/tmp/test_close.zc");
     if (strcmp(symbol, "disk_version") != 0)
     {
         printf("Closed document: first symbol %s\n", symbol);
@@ -2864,6 +2864,29 @@ static void test_importers_follow_an_edit(void)
                  "{\"textDocument\": {\"uri\": \"file://" C_TEST_DIR "/stale_console.zc\"}}}");
     usleep(100000);
     expect_definition(1605, "speed after closing unsaved", imports_through, 2, 14, NULL, 0);
+
+    // Changed on disk while closed (another program, a branch checked out): the client reports
+    // it, and the documents that import the file see the new text.
+    write_file(declares, "struct Console { n: int; speed: int; }\n"
+                         "impl Console {\n"
+                         "    fn create() -> Console { return Console { n: 0, speed: 0 }; }\n"
+                         "}\n");
+    // An open document stays the client's text, whatever its file on disk says.
+    write_file(imports, "fn disk_run() {}\n");
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"workspace/didChangeWatchedFiles\", "
+                 "\"params\": {\"changes\": [{\"uri\": \"file://" C_TEST_DIR
+                 "/stale_console.zc\", \"type\": 2}, {\"uri\": \"file://" C_TEST_DIR
+                 "/stale_run.zc\", \"type\": 2}]}}");
+    usleep(100000);
+    expect_definition(1606, "speed once changed on disk", imports_through, 2, 14,
+                      "/stale_console.zc", 0);
+    char *symbol = first_symbol(1607, imports);
+    if (strcmp(symbol, "stale_run") != 0)
+    {
+        printf("Open document changed on disk: first symbol %s\n", symbol);
+        fail("An open document must stay the client's text when its file changes on disk");
+    }
+    free(symbol);
     printf("PASS: test_importers_follow_an_edit\n");
 }
 
@@ -3938,6 +3961,256 @@ static void test_index_progress(void)
     send_request("{\"jsonrpc\": \"2.0\", \"method\": \"exit\", \"params\": {}}");
     waitpid(child_pid, NULL, 0);
     printf("PASS: test_index_progress\n");
+}
+
+static void on_missing_watcher(int signal_number)
+{
+    (void)signal_number;
+    const char message[] = "TEST FAIL: no file watchers registered on initialized\n";
+    write(STDERR_FILENO, message, sizeof(message) - 1);
+    _exit(1);
+}
+
+// Tells the server that `path`, under `root`, was created (1), changed (2) or deleted (3) on disk.
+static void file_changed_on_disk(const char *root, const char *path, int type)
+{
+    char json[PATH_MAX + 256];
+    snprintf(json, sizeof(json),
+             "{\"jsonrpc\": \"2.0\", \"method\": \"workspace/didChangeWatchedFiles\", \"params\": "
+             "{\"changes\": [{\"uri\": \"file://%s/%s\", \"type\": %d}]}}",
+             root, path, type);
+    send_request(json);
+}
+
+// Asks for the workspace symbols named `query` and reads up to the response. Every message the
+// server sent before it comes from what it was sent before: the last diagnostics published for
+// `file_name` among them go to *diagnostics (NULL if none; the caller frees them), and the
+// response is returned.
+static char *symbols_after(int id, const char *query, const char *file_name, char **diagnostics)
+{
+    char json[256];
+    snprintf(json, sizeof(json),
+             "{\"jsonrpc\": \"2.0\", \"id\": %d, \"method\": \"workspace/symbol\", \"params\": "
+             "{\"query\": \"%s\"}}",
+             id, query);
+    send_request(json);
+    char id_text[32];
+    snprintf(id_text, sizeof(id_text), "\"id\":%d", id);
+    *diagnostics = NULL;
+    for (int i = 0; i < 500; i++)
+    {
+        char *message = read_message();
+        if (!message)
+        {
+            break;
+        }
+        if (strstr(message, id_text) && !strstr(message, "publishDiagnostics"))
+        {
+            return message;
+        }
+        if (strstr(message, "publishDiagnostics") && strstr(message, file_name))
+        {
+            free(*diagnostics);
+            *diagnostics = message;
+            continue;
+        }
+        free(message);
+    }
+    fail("No response to workspace/symbol");
+}
+
+static void test_files_on_disk(void)
+{
+    printf("Running test_files_on_disk...\n");
+    // The files are compared by the path the client gives, and /tmp is a link on macOS: the
+    // workspace is given by its real path.
+    mkdir("/tmp/zc_lsp_disk", 0755);
+    mkdir("/tmp/zc_lsp_disk/build", 0755);
+    char root[PATH_MAX];
+    if (!realpath("/tmp/zc_lsp_disk", root))
+    {
+        fail("realpath of the workspace failed");
+    }
+    char path[PATH_MAX + 64];
+    unlink("/tmp/zc_lsp_disk/later.zc");
+    unlink("/tmp/zc_lsp_disk/build/generated.zc");
+    write_index_fixture("/tmp/zc_lsp_disk/.gitignore", "build/\n");
+    write_index_fixture("/tmp/zc_lsp_disk/shape.zc", "struct Shape { n: int; }\n"
+                                                     "fn shape_first() -> int { return 1; }\n");
+
+    // A server of its own, for a client that registers file watchers: on `initialized` it asks
+    // for the changes on disk of the Zen C files.
+    global_len = 0;
+    global_buf[0] = 0;
+    start_lsp_server();
+    char json[PATH_MAX + 256];
+    snprintf(json, sizeof(json),
+             "{\"jsonrpc\": \"2.0\", \"id\": 1110, \"method\": \"initialize\", \"params\": "
+             "{\"rootUri\": \"file://%s\", \"capabilities\": {\"workspace\": "
+             "{\"didChangeWatchedFiles\": {\"dynamicRegistration\": true}}}}}",
+             root);
+    send_request(json);
+    free(wait_for_response(1110));
+    signal(SIGALRM, on_missing_watcher);
+    alarm(10);
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"initialized\", \"params\": {}}");
+    int registered = 0;
+    while (!registered)
+    {
+        char *message = read_message();
+        if (!message)
+        {
+            break;
+        }
+        registered = strstr(message, "\"client/registerCapability\"") &&
+                     strstr(message, "\"workspace/didChangeWatchedFiles\"") &&
+                     strstr(message, "\"globPattern\":\"**/*.zc\"") &&
+                     strstr(message, "\"globPattern\":\"**/*\",\"kind\":4");
+        free(message);
+    }
+    alarm(0);
+    if (!registered)
+    {
+        fail("A client that registers file watchers must be asked to watch the Zen C files");
+    }
+
+    snprintf(path, sizeof(path), "%s/shape_user.zc", root);
+    open_document(path, "import \"./shape.zc\";\n"
+                        "fn use_shape(s: Shape) -> int { return s.n; }\n");
+    char *diagnostics = NULL;
+    char *symbols = symbols_after(1111, "shape_first", "shape_user.zc", &diagnostics);
+    if (!diagnostics || strstr(diagnostics, "Could not find module") ||
+        !strstr(symbols, "shape.zc"))
+    {
+        printf("Diagnostics: %s\nSymbols: %s\n", diagnostics ? diagnostics : "none", symbols);
+        fail("The imported file must be found, and its symbols listed");
+    }
+    free(diagnostics);
+    free(symbols);
+
+    // Deleted: the documents that import it say so at once, and its symbols are gone.
+    unlink("/tmp/zc_lsp_disk/shape.zc");
+    file_changed_on_disk(root, "shape.zc", 3);
+    symbols = symbols_after(1112, "shape_first", "shape_user.zc", &diagnostics);
+    if (!diagnostics || !strstr(diagnostics, "Could not find module") ||
+        strstr(symbols, "shape.zc"))
+    {
+        printf("Diagnostics: %s\nSymbols: %s\n", diagnostics ? diagnostics : "none", symbols);
+        fail("A file deleted on disk must leave the project and its importers");
+    }
+    free(diagnostics);
+    free(symbols);
+
+    // Created again with other contents (a branch checked out and back): the new ones.
+    write_index_fixture("/tmp/zc_lsp_disk/shape.zc", "struct Shape { n: int; }\n"
+                                                     "fn shape_second() -> int { return 2; }\n");
+    file_changed_on_disk(root, "shape.zc", 1);
+    symbols = symbols_after(1113, "shape_", "shape_user.zc", &diagnostics);
+    if (!diagnostics || strstr(diagnostics, "Could not find module") ||
+        !strstr(symbols, "shape_second") || strstr(symbols, "shape_first"))
+    {
+        printf("Diagnostics: %s\nSymbols: %s\n", diagnostics ? diagnostics : "none", symbols);
+        fail("A file created again on disk must come back with its new contents");
+    }
+    free(diagnostics);
+    free(symbols);
+
+    // Imported before it exists, then created: the import finds it.
+    snprintf(path, sizeof(path), "%s/later_user.zc", root);
+    open_document(path, "import \"./later.zc\";\n"
+                        "fn use_later() -> int { return later_value(); }\n");
+    symbols = symbols_after(1114, "later_value", "later_user.zc", &diagnostics);
+    if (!diagnostics || !strstr(diagnostics, "Could not find module"))
+    {
+        printf("Diagnostics: %s\n", diagnostics ? diagnostics : "none");
+        fail("An import of a file that does not exist yet must fail");
+    }
+    free(diagnostics);
+    free(symbols);
+    write_index_fixture("/tmp/zc_lsp_disk/later.zc", "fn later_value() -> int { return 3; }\n");
+    file_changed_on_disk(root, "later.zc", 1);
+    symbols = symbols_after(1115, "later_value", "later_user.zc", &diagnostics);
+    if (!diagnostics || strstr(diagnostics, "Could not find module") ||
+        !strstr(symbols, "later.zc"))
+    {
+        printf("Diagnostics: %s\nSymbols: %s\n", diagnostics ? diagnostics : "none", symbols);
+        fail("A file created on disk must be found by the import that waited for it");
+    }
+    free(diagnostics);
+    free(symbols);
+
+    // Created where the workspace scan does not look: not part of the workspace.
+    write_index_fixture("/tmp/zc_lsp_disk/build/generated.zc", "fn generated_only() {}\n");
+    file_changed_on_disk(root, "build/generated.zc", 1);
+    symbols = symbols_after(1116, "generated_only", "later_user.zc", &diagnostics);
+    if (strstr(symbols, "generated.zc"))
+    {
+        printf("Symbols: %s\n", symbols);
+        fail("A file created in a directory the .gitignore skips must stay out of the workspace");
+    }
+    free(diagnostics);
+    free(symbols);
+
+    // Deleted with its directory (a branch without it checked out): the documents that imported
+    // it say so, though no path on disk leads to it any more.
+    mkdir("/tmp/zc_lsp_disk/geo", 0755);
+    write_index_fixture("/tmp/zc_lsp_disk/geo/point.zc", "fn point_x() -> int { return 1; }\n");
+    file_changed_on_disk(root, "geo/point.zc", 1);
+    snprintf(path, sizeof(path), "%s/geo_user.zc", root);
+    open_document(path, "import \"./geo/point.zc\";\n"
+                        "fn use_point() -> int { return point_x(); }\n");
+    symbols = symbols_after(1118, "point_x", "geo_user.zc", &diagnostics);
+    if (!diagnostics || strstr(diagnostics, "Could not find module"))
+    {
+        printf("Diagnostics: %s\n", diagnostics ? diagnostics : "none");
+        fail("A file created in a new directory must be found by its import");
+    }
+    free(diagnostics);
+    free(symbols);
+    unlink("/tmp/zc_lsp_disk/geo/point.zc");
+    rmdir("/tmp/zc_lsp_disk/geo");
+    file_changed_on_disk(root, "geo/point.zc", 3);
+    symbols = symbols_after(1119, "point_x", "geo_user.zc", &diagnostics);
+    if (!diagnostics || !strstr(diagnostics, "Could not find module") ||
+        strstr(symbols, "point.zc"))
+    {
+        printf("Diagnostics: %s\nSymbols: %s\n", diagnostics ? diagnostics : "none", symbols);
+        fail("A file deleted with its directory must leave the project and its importers");
+    }
+    free(diagnostics);
+    free(symbols);
+
+    // The same, reported as the directory alone, as an editor reports a directory deleted.
+    mkdir("/tmp/zc_lsp_disk/geo", 0755);
+    write_index_fixture("/tmp/zc_lsp_disk/geo/point.zc", "fn point_x() -> int { return 1; }\n");
+    file_changed_on_disk(root, "geo/point.zc", 1);
+    symbols = symbols_after(1120, "point_x", "geo_user.zc", &diagnostics);
+    if (!diagnostics || strstr(diagnostics, "Could not find module"))
+    {
+        printf("Diagnostics: %s\n", diagnostics ? diagnostics : "none");
+        fail("A file created again in a new directory must be found by its import");
+    }
+    free(diagnostics);
+    free(symbols);
+    unlink("/tmp/zc_lsp_disk/geo/point.zc");
+    rmdir("/tmp/zc_lsp_disk/geo");
+    file_changed_on_disk(root, "geo", 3);
+    symbols = symbols_after(1121, "point_x", "geo_user.zc", &diagnostics);
+    if (!diagnostics || !strstr(diagnostics, "Could not find module") ||
+        strstr(symbols, "point.zc"))
+    {
+        printf("Diagnostics: %s\nSymbols: %s\n", diagnostics ? diagnostics : "none", symbols);
+        fail("A directory deleted must take its files out of the project and their importers");
+    }
+    free(diagnostics);
+    free(symbols);
+
+    send_request(
+        "{\"jsonrpc\": \"2.0\", \"id\": 1117, \"method\": \"shutdown\", \"params\": null}");
+    free(wait_for_response(1117));
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"exit\", \"params\": {}}");
+    waitpid(child_pid, NULL, 0);
+    printf("PASS: test_files_on_disk\n");
 }
 
 static void test_generic_instance_diagnostics_after_indexing(void)
@@ -5177,6 +5450,7 @@ int main(void)
     test_content_length_past_int();
     test_workspace_module_alias();
     test_index_progress();
+    test_files_on_disk();
     test_generic_instance_diagnostics_after_indexing();
     test_project_config();
     test_index_exclude();
