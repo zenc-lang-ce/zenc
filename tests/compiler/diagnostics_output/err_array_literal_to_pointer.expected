@@ -1,0 +1,52 @@
+   Compiling tests/compiler/diagnostics_output/err_array_literal_to_pointer.zc...
+error: An array literal cannot give its address to the pointer 'i32*': no variable holds the array
+  --> tests/compiler/diagnostics_output/err_array_literal_to_pointer.zc:9:5
+   |
+9  | let SHARED: int* = [1, 2];
+   |     ^ here
+   |
+   = help: Keep the array in a variable and point to it: 'let a = [1, 2]; let p = &a[0];'
+   = help: An array literal is accepted for a pointer parameter, as an argument of a call
+error: An array literal cannot give its address to the pointer 'i32*': no variable holds the array
+  --> tests/compiler/diagnostics_output/err_array_literal_to_pointer.zc:12:5
+   |
+12 |     return [1, 2];
+   |     ^ here
+   |
+   = help: Keep the array in a variable and point to it: 'let a = [1, 2]; let p = &a[0];'
+   = help: An array literal is accepted for a pointer parameter, as an argument of a call
+error: An array literal cannot give its address to the pointer 'i32*': no variable holds the array
+  --> tests/compiler/diagnostics_output/err_array_literal_to_pointer.zc:22:9
+   |
+22 |     let q: int* = [n, 7];
+   |         ^ here
+   |
+   = help: Keep the array in a variable and point to it: 'let a = [1, 2]; let p = &a[0];'
+   = help: An array literal is accepted for a pointer parameter, as an argument of a call
+error: An array literal cannot give its address to the pointer 'i32*': no variable holds the array
+  --> tests/compiler/diagnostics_output/err_array_literal_to_pointer.zc:23:20
+   |
+23 |     let h = Holder{p: [n, 7]};
+   |                    ^ here
+   |
+   = help: Keep the array in a variable and point to it: 'let a = [1, 2]; let p = &a[0];'
+   = help: An array literal is accepted for a pointer parameter, as an argument of a call
+error: An array literal cannot give its address to the pointer 'i32*': no variable holds the array
+  --> tests/compiler/diagnostics_output/err_array_literal_to_pointer.zc:24:9
+   |
+24 |     q = [n, 8];
+   |         ^ here
+   |
+   = help: Keep the array in a variable and point to it: 'let a = [1, 2]; let p = &a[0];'
+   = help: An array literal is accepted for a pointer parameter, as an argument of a call
+error: An array literal cannot give its address to the pointer 'void*': no variable holds the array
+  --> tests/compiler/diagnostics_output/err_array_literal_to_pointer.zc:25:9
+   |
+25 |     let v: void* = [n, 9];
+   |         ^ here
+   |
+   = help: Keep the array in a variable and point to it: 'let a = [1, 2]; let p = &a[0];'
+   = help: An array literal is accepted for a pointer parameter, as an argument of a call
+     error: semantic analysis found 6 errors
+       Check failed with 6 errors
+[exit 1]

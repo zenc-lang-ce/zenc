@@ -1,0 +1,37 @@
+// compiler/check_clean: `zc check` must accept this file with no errors.
+// An array literal is accepted where a pointer is expected as an argument of a call (of a
+// function, a method, a generic function), and a pointer can point into an array a variable holds.
+struct Scale {
+    k: int;
+}
+
+impl Scale {
+    fn second(self, p: u8*) -> int {
+        return (int)p[1] * self.k;
+    }
+}
+
+fn second(p: int*) -> int {
+    return p[1];
+}
+
+fn pick<T>(p: T*, i: int) -> T {
+    return p[i];
+}
+
+test "an array literal as the argument of a pointer parameter" {
+    let n = 3;
+    let s = Scale{k: 2};
+    assert(second([n, 7]) == 7, "second([n, 7]) should read the second element");
+    assert(s.second([3, 4]) == 8, "a method should take the literal for a u8* parameter");
+    assert(pick<int>([5, 6], 1) == 6, "a generic function should take the literal for a T* parameter");
+}
+
+test "a pointer into an array that a variable holds" {
+    let n = 3;
+    let kept = [n, 7];
+    let q: int* = &kept[0];
+    let rows: [int*; 2] = [&kept[0], &kept[1]];
+    assert(q[1] == 7, "a pointer to the first element should reach the second");
+    assert(*rows[1] == 7, "an array of pointers should hold the addresses of the elements");
+}

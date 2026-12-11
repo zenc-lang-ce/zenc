@@ -1465,6 +1465,24 @@ static int check_compatibility(TypeChecker *tc, Type *target, Type *value, Token
     return 0;
 }
 
+// An array literal where the pointer `target` is expected, anywhere but as an argument of a
+// call: the pointer would keep the address of an array that no variable holds. An argument's
+// array lives until the call returns, in C and in C++; no other one does in both.
+static void report_literal_kept_by_pointer(TypeChecker *tc, Type *target, Token t)
+{
+    char *t_str = zen_c_type_spelling(tc->pctx, target);
+    char msg[MAX_ERROR_MSG_LEN];
+    snprintf(
+        msg, sizeof(msg),
+        "An array literal cannot give its address to the pointer '%s': no variable holds the array",
+        t_str);
+    const char *hints[] = {
+        "Keep the array in a variable and point to it: 'let a = [1, 2]; let p = &a[0];'",
+        "An array literal is accepted for a pointer parameter, as an argument of a call", NULL};
+    tc_error_with_hints(tc, t, msg, hints);
+    zfree(t_str);
+}
+
 int check_type_compatibility(TypeChecker *tc, Type *target, Type *value, Token t,
                              ASTNode *value_node, int is_call_arg)
 {
@@ -1472,9 +1490,14 @@ int check_type_compatibility(TypeChecker *tc, Type *target, Type *value, Token t
     {
         return 0;
     }
-    // Whatever rule accepted it, an array literal has the type expected from here on.
     if (target && value && value_node && value_node->kind == NODE_EXPR_ARRAY_LITERAL)
     {
+        if (!is_call_arg && pointee_of(resolve_alias(target)))
+        {
+            report_literal_kept_by_pointer(tc, target, t);
+            return 0;
+        }
+        // Whatever rule accepted it, an array literal has the type expected from here on.
         array_literal_takes(value_node, target);
     }
     return 1;

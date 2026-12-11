@@ -5,6 +5,7 @@ The most significant changes of each release. Every change is listed in the [ful
 ## 0.5.3 (WIP)
 
 ### Fixes
+- `zc check` reports an array literal where a pointer is expected, anywhere but as an argument of a call: `let q: int* = [n, 7];`, a struct's field, an assignment, a `return`. It was accepted, and the program crashed, or did not build with `--cpp`: no variable holds the array the pointer would point to. Keep the array in a variable and point to it (`let a = [n, 7]; let q = &a[0];`). `second([n, 7])` for a pointer parameter is accepted as before. In a build it is a warning until 0.6. [#632](https://github.com/zenc-lang-ce/zenc/issues/632)
 - Standard library:
   - A write to a socket whose peer has closed returns an error. `TcpStream::write` ended the program with `SIGPIPE` (exit status 141), so a server built on `std/net` stopped when one client disconnected while it was answering. The new `TcpStream::write_all` writes until every byte is written or a write fails. `WebSocket::send` and `WebSocket::handshake` write the whole frame or response and return the error of a write that fails, where they returned `Ok`; after a failed `send`, the connection is over and `recv` and `send` return "Closed". The HTTP `Server` and `fetch` write the whole response and request, and `fetch` returns a response with status 0 when the request cannot be written [#540](https://github.com/zenc-lang-ce/zenc/issues/540).
 
