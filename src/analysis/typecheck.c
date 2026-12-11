@@ -336,9 +336,14 @@ static void check_struct_layout_for_tcc(TypeChecker *tc, ASTNode *node)
 }
 
 // The type of `if` used as a value, and the values of its branches checked against it: the
-// type the context expects (a declared `let`), or else that of the first branch that gives one.
-static void check_if_value(TypeChecker *tc, ASTNode *node)
+// type the context expects (`expected`: a declared `let`, a `return`), or else that of the first
+// branch that gives one.
+static void check_if_value(TypeChecker *tc, ASTNode *node, Type *expected)
 {
+    if (expected)
+    {
+        node->type_info = expected;
+    }
     ASTNode *values[] = {branch_value(node->if_stmt.then_body),
                          branch_value(node->if_stmt.else_body)};
     for (int i = 0; i < 2; i++)
@@ -365,6 +370,9 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
     {
         return;
     }
+    // The expected type is this expression's, not its operands'.
+    Type *expected = tc->expected_type;
+    tc->expected_type = NULL;
     RECURSION_GUARD_TOKEN(tc->pctx, node->token, );
     if (depth > 1024)
     {
@@ -390,7 +398,6 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
     {
         node->type_info = NULL;
     }
-
     switch (node->kind)
     {
     case NODE_ROOT:
@@ -463,6 +470,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                 Type *ret_type = NULL;
                 return_target(tc->pctx, tc->returns_from, &ret_name, &ret_type);
                 adopt_context_type(node->ret.value, ret_type);
+                tc->expected_type = ret_type;
             }
             check_node(tc, node->ret.value, depth + 1);
             tc->is_stmt_context = old_stmt_ctx;
@@ -595,7 +603,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         tc->is_unreachable = then_unreachable && else_unreachable;
         if (!old_stmt_ctx)
         {
-            check_if_value(tc, node);
+            check_if_value(tc, node, expected);
         }
         break;
     }
