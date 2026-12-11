@@ -233,23 +233,105 @@ void lsp_change_file(const char *uri, const char *src)
     // Opening a file with the text on disk changes nothing for the documents that import it.
     if (changed)
     {
-        lsp_project_visit_documents_seeing(uri, lsp_check_file);
+        lsp_project_visit_documents_seeing(lsp_project_get_file(uri), lsp_check_file);
     }
+}
+
+// Drops the files of the project under the directory `path`, gone from disk with it (a client
+// reports a directory deleted, not each file in it), and analyzes again the open documents that
+// imported them. An open document stays the client's text until it is closed.
+static void drop_directory(const char *path)
+{
+    size_t length = strlen(path);
+    int count = 0;
+    for (ProjectFile *pf = g_project->files; pf; pf = pf->next)
+    {
+        count++;
+    }
+    ProjectFile **gone = xmalloc(sizeof(ProjectFile *) * (size_t)(count + 1));
+    int gone_count = 0;
+    for (ProjectFile *pf = g_project->files; pf; pf = pf->next)
+    {
+        if (strncmp(pf->path, path, length) == 0 && pf->path[length] == '/' &&
+            !lsp_project_is_tracked(pf->uri))
+        {
+            gone[gone_count++] = pf;
+        }
+    }
+    // All of them first: a document is analyzed again without any of them.
+    for (int i = 0; i < gone_count; i++)
+    {
+        lsp_project_remove_file(gone[i]);
+    }
+    for (int i = 0; i < gone_count; i++)
+    {
+        lsp_project_visit_documents_seeing(gone[i], lsp_check_file);
+    }
+}
+
+// Brings what the server holds of the file `uri` in line with the disk: its new text read, or the
+// file dropped when it is gone, and the open documents that import it analyzed again. A new file
+// the workspace scan takes is added (a file only imported from outside the workspace is left to
+// the first import that reads it); then it returns 1: an import that did not find a file is in no
+// file's imports, so the caller analyzes again every open document (lsp_check_open_documents).
+static int sync_with_disk(const char *uri)
+{
+    if (!g_project)
+    {
+        return 0;
+    }
+    ProjectFile *pf = lsp_project_get_file(uri);
+    const char *path = pf ? pf->path : lsp_uri_to_path(uri);
+    char *src = load_file(path, NULL, g_project->ctx->config);
+    int added = 0;
+    if (!src)
+    {
+        if (pf)
+        {
+            lsp_project_remove_file(pf);
+            lsp_project_visit_documents_seeing(pf, lsp_check_file);
+        }
+        else
+        {
+            drop_directory(path);
+        }
+    }
+    else if (!pf)
+    {
+        if (lsp_project_in_workspace(path))
+        {
+            lsp_project_update_file(uri, src);
+            added = 1;
+        }
+    }
+    else if (is_new_text(uri, src))
+    {
+        lsp_project_update_file(uri, src);
+        lsp_project_visit_documents_seeing(pf, lsp_check_file);
+    }
+    zfree(src);
+    return added;
+}
+
+int lsp_file_changed_on_disk(const char *uri)
+{
+    // An open document is the client's text until it is closed (lsp_close_file).
+    return lsp_project_is_tracked(uri) ? 0 : sync_with_disk(uri);
+}
+
+void lsp_check_open_documents(void)
+{
+    lsp_project_visit_documents(lsp_check_file);
 }
 
 void lsp_close_file(const char *uri)
 {
-    // The client's unsaved changes are gone: back to the file on disk. A file deleted
-    // meanwhile keeps its last contents.
+    // The client's unsaved changes are gone: back to the file on disk.
     lsp_project_untrack_document(uri);
-    ProjectFile *pf = lsp_project_get_file(uri);
-    char *src = pf ? load_file(pf->path, NULL, g_project->ctx->config) : NULL;
-    if (src && is_new_text(uri, src))
+    if (sync_with_disk(uri))
     {
-        lsp_project_update_file(uri, src);
-        lsp_project_visit_documents_seeing(uri, lsp_check_file);
+        lsp_check_open_documents();
     }
-    zfree(src);
 
     // Diagnostics are only computed for open documents, so a closed one's would go stale.
     cJSON *root = cJSON_CreateObject();

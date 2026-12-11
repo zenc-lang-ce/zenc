@@ -8,8 +8,8 @@ import "../utf8.zc"
 
 struct WebSocket {
     stream: TcpStream;
-    // Set when `recv` has returned an error: the connection is over, and
-    // `recv` and `send` no longer touch the stream.
+    // Set when `recv` or `send` has returned an error: the connection is over,
+    // and `recv` and `send` no longer touch the stream.
     closed: bool;
 }
 
@@ -86,8 +86,11 @@ impl WebSocket {
         
         accept_key.free();
         
-        ws.stream.write((u8*)res.c_str(), res.length());
+        let w = ws.stream.write_all((u8*)res.c_str(), res.length());
         res.free();
+        if (w.is_err()) {
+            return Result<WebSocket>::Err(w.err);
+        }
         
         return Result<WebSocket>::Ok(ws);
     }
@@ -96,7 +99,11 @@ impl WebSocket {
         if (self.closed) {
             return Result<int>::Err("Closed");
         }
-        return self._send_frame(_WS_OP_TEXT, (u8*)msg.c_str(), msg.length());
+        let r = self._send_frame(_WS_OP_TEXT, (u8*)msg.c_str(), msg.length());
+        if (r.is_err()) {
+            self.closed = true;
+        }
+        return r;
     }
 
     // Sends one unmasked frame with FIN set, as a server does.
@@ -123,9 +130,13 @@ impl WebSocket {
             header_len = 10;
         }
 
-        self.stream.write(&header[0], header_len);
-        self.stream.write(data, len);
-
+        let w = self.stream.write_all(&header[0], header_len);
+        if (w.is_ok()) {
+            w = self.stream.write_all(data, len);
+        }
+        if (w.is_err()) {
+            return Result<int>::Err(w.err);
+        }
         return Result<int>::Ok(0);
     }
 
@@ -251,8 +262,11 @@ impl WebSocket {
             let f = fr.unwrap();
 
             if (f.opcode == _WS_OP_PING) {
-                self._send_frame(_WS_OP_PONG, f.data, f.len);
+                let p = self._send_frame(_WS_OP_PONG, f.data, f.len);
                 dealloc<u8>(f.data);
+                if (p.is_err()) {
+                    return Result<String>::Err(p.err);
+                }
                 continue;
             }
             if (f.opcode == _WS_OP_PONG) {

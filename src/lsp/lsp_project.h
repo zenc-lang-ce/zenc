@@ -23,7 +23,10 @@ typedef struct
 
 typedef struct ProjectFile
 {
-    char *path;      ///< Absolute file path: what identifies the file.
+    char *path; ///< Absolute file path: what identifies the file.
+    /// The path an import that finds it resolves it to, its real path (/tmp is /private/tmp on
+    /// macOS), read while it was on disk: what the files that imported it name once it is gone.
+    char *imported_path;
     char *uri;       ///< Its file:// URI, percent-encoded, as responses give it (lsp_path_to_uri).
     char *source;    ///< Cached source content (in-memory).
     ASTNode *ast;    ///< Cached AST for semantic analysis.
@@ -139,10 +142,28 @@ void lsp_project_track_document(const char *uri, const char *src);
 // Forget a document the client closed: a rebuild reads it from disk again.
 void lsp_project_untrack_document(const char *uri);
 
-// Calls `visit` with the URI and latest text of each open document, other than `uri`, whose file
-// sees the file of `uri`: imports it, directly or through another import.
-void lsp_project_visit_documents_seeing(const char *uri,
+// Whether the client holds `uri` open, however it encodes the URI: the server keeps its text, not
+// the file's on disk.
+int lsp_project_is_tracked(const char *uri);
+
+// Whether the workspace scan takes the file `path`: a .zc file under the root, in no directory and
+// with no name that starts with `.` or that the .gitignore or `exclude` skips.
+int lsp_project_in_workspace(const char *path);
+
+// Drop a file gone from disk: what is found by going over the project's files (references,
+// workspace symbols, definitions) no longer finds it, and the files that imported it no longer see
+// it. What its parse registered in the parser context stays, as what a file no longer declares
+// does after an edit.
+void lsp_project_remove_file(ProjectFile *pf);
+
+// Calls `visit` with the URI and latest text of each open document, other than `seen`, whose file
+// sees `seen`: imports it, directly or through another import. `seen` may be gone from disk and
+// from the project: the documents are matched by the path their imports resolved it to.
+void lsp_project_visit_documents_seeing(const ProjectFile *seen,
                                         void (*visit)(const char *uri, const char *source));
+
+// Calls `visit` with the URI and latest text of each open document.
+void lsp_project_visit_documents(void (*visit)(const char *uri, const char *source));
 
 // Arena usage right after the last full build (workspace indexing or rebuild).
 size_t lsp_project_built_total(void);

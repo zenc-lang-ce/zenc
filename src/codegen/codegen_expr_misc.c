@@ -38,7 +38,7 @@ static void emit_array_as_slice(ParserContext *ctx, ASTNode *node)
     {
         char *heap = c_declaration(ctx, type_new_ptr(elem), "__heap");
         EMIT(ctx, "({ %s = ", tmp_array);
-        codegen_expression(ctx, array);
+        emit_initializer(ctx, array);
         EMIT(ctx,
              "; %s = (%s)malloc(sizeof(__tmp)); memcpy(__heap, __tmp, sizeof(__tmp)); "
              "(%s){__heap, %d, %d}; })",
@@ -64,14 +64,14 @@ static void emit_array_as_slice(ParserContext *ctx, ASTNode *node)
         char *static_array = c_declaration(ctx, const_elem, "__tmp[]");
         EMIT(ctx, "({ static %s = ", static_array);
         zfree(static_array);
-        codegen_expression(ctx, array);
+        emit_initializer(ctx, array);
         EMIT(ctx, "; (%s){(%s)__tmp, %d%s}; })", slice_name, elem_pointer, len, cap_positional);
     }
     else
     {
         char *literal = c_declaration(ctx, elem, "[]");
         EMIT(ctx, "(%s){.data = (%s)", slice_name, literal);
-        codegen_expression(ctx, array);
+        emit_initializer(ctx, array);
         EMIT(ctx, ", .len = %d%s}", len, cap);
     }
 }

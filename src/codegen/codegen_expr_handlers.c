@@ -142,7 +142,7 @@ void handle_expr_struct_init(ParserContext *ctx, ASTNode *node)
                     else
                     {
                         EMIT(ctx, ".%s = ", c_name(ctx, f->var_decl.name));
-                        codegen_expression_with_move(ctx, f->var_decl.init_expr);
+                        emit_member(ctx, f->var_decl.init_expr);
                     }
                     first = 0;
                     f = f->next;
@@ -212,7 +212,7 @@ void handle_expr_struct_init(ParserContext *ctx, ASTNode *node)
                     {
                         EMIT(ctx, ".%s = ", c_name(ctx, f->var_decl.name));
                     }
-                    codegen_expression_with_move(ctx, f->var_decl.init_expr);
+                    emit_member(ctx, f->var_decl.init_expr);
                     first = 0;
                 }
                 f = f->next;
@@ -244,7 +244,7 @@ static void emit_array_assignment(ParserContext *ctx, ASTNode *left, ASTNode *ri
     if (right->kind == NODE_EXPR_ARRAY_LITERAL || is_string_literal(right))
     {
         EMIT(ctx, " = ");
-        codegen_expression(ctx, right);
+        emit_initializer(ctx, right);
         EMIT(ctx, "; ");
     }
     else
@@ -868,7 +868,7 @@ skip_callee_gen:
                             EMIT(ctx, ", ");
                         }
                         first_field = 0;
-                        codegen_expression_with_move(ctx, curr);
+                        emit_member(ctx, curr);
                         curr = curr->next;
                     }
                     EMIT(ctx, "}");

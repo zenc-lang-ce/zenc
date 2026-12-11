@@ -85,10 +85,7 @@ static int cast_follows(ParserContext *ctx, Lexer *l)
     }
 
     Lexer look = *l;
-    int saved_speculative = ctx->is_speculative;
-    ctx->is_speculative = 1;
-    Type *type = parse_type_formal(ctx, &look);
-    ctx->is_speculative = saved_speculative;
+    Type *type = probe_type(ctx, &look);
     if (!type || lexer_peek(&look).kind != TOK_RPAREN)
     {
         return 0;
@@ -417,36 +414,13 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
             Lexer lookahead = *l;
             lexer_next(&lookahead); // consume ':'
 
-            int found_arrow = 0;
-            Lexer arrow_scan = lookahead;
-            int angles = 0;
-            while (1)
-            {
-                Token tk = lexer_peek(&arrow_scan);
-                if (tk.kind == TOK_EOF || tk.kind == TOK_SEMICOLON || tk.kind == TOK_COMMA ||
-                    tk.kind == TOK_LBRACE || tk.kind == TOK_RBRACE ||
-                    (tk.kind == TOK_OP && tk.start[0] == '=' && tk.len == 1))
-                {
-                    break;
-                }
-                if (tk.kind == TOK_LANGLE)
-                {
-                    angles++;
-                }
-                else if (tk.kind == TOK_RANGLE)
-                {
-                    if (angles > 0)
-                    {
-                        angles--;
-                    }
-                }
-                else if (tk.kind == TOK_FAT_ARROW && angles == 0)
-                {
-                    found_arrow = 1;
-                    break;
-                }
-                lexer_next(&arrow_scan);
-            }
+            // A typed parameter (`q: T => body`): the `=>` comes right after the type. The type
+            // is probed first, as cast_follows does, so that what follows another `name :` (a
+            // ternary's else branch, as in `c ? a : f<int>()`) is not reported as a type, and a
+            // `=>` further on (the next match arm's) is not taken for this one's.
+            Lexer type_probe = lookahead;
+            int found_arrow =
+                probe_type(ctx, &type_probe) && lexer_peek(&type_probe).kind == TOK_FAT_ARROW;
 
             if (found_arrow)
             {
@@ -731,11 +705,9 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
                 lexer_next(&lookahead);
 
                 int valid_generic = 0;
-                int saved_speculative = ctx->is_speculative;
-                ctx->is_speculative = 1;
                 while (1)
                 {
-                    parse_type(ctx, &lookahead);
+                    probe_type(ctx, &lookahead);
                     if (lexer_peek(&lookahead).kind == TOK_COMMA)
                     {
                         lexer_next(&lookahead);
@@ -747,7 +719,6 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
                     }
                     break;
                 }
-                ctx->is_speculative = saved_speculative;
 
                 if (valid_generic)
                 {
@@ -1518,17 +1489,16 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
             zvec_push_Token(&params, lexer_next(&lookahead));
             zvec_push_Type(&param_types, NULL);
 
+            // A parameter's type is read as one, not skipped up to a `,` or a `)`: it can hold
+            // either (`Pair<int, int>`, `fn(int) -> int`, `(int, int)`).
             if (lexer_peek(&lookahead).kind == TOK_COLON)
             {
                 lexer_next(&lookahead);
-                while (1)
+                if (!probe_type(ctx, &lookahead))
                 {
-                    Token tk = lexer_peek(&lookahead);
-                    if (tk.kind == TOK_EOF || tk.kind == TOK_COMMA || tk.kind == TOK_RPAREN)
-                    {
-                        break;
-                    }
-                    lexer_next(&lookahead);
+                    // Only a parameter is written `(name:`: reading it again reports its type.
+                    is_lambda = 1;
+                    break;
                 }
             }
 
