@@ -1206,6 +1206,23 @@ static void check_integer_conversion(TypeChecker *tc, Type *target, Type *value,
     zfree(v_str);
 }
 
+// A value stored in a place that lives at `place_depth`: a pointer must not point into a scope
+// shorter than the place (a higher depth is a shorter scope). 0 when it does, after the error.
+int tc_check_stored_depth(TypeChecker *tc, int place_depth, Type *value, Token t)
+{
+    Type *resolved = resolve_alias(value);
+    if (!resolved || resolved->kind != TYPE_POINTER || place_depth >= resolved->lifetime_depth)
+    {
+        return 1;
+    }
+    const char *hints[] = {"The source pointer belongs to a child scope and will become "
+                           "invalid when that scope ends.",
+                           "Consider copying the value instead of taking a reference.", NULL};
+    tc_escape_error(tc, t, "Escape analysis error: pointer assigned to a location that outlives it",
+                    hints);
+    return 0;
+}
+
 static int check_compatibility(TypeChecker *tc, Type *target, Type *value, Token t,
                                ASTNode *value_node, int is_call_arg)
 {
@@ -1299,21 +1316,9 @@ static int check_compatibility(TypeChecker *tc, Type *target, Type *value, Token
     }
 
     if (!is_call_arg && resolved_target->kind == TYPE_POINTER &&
-        resolved_value->kind == TYPE_POINTER)
+        !tc_check_stored_depth(tc, resolved_target->lifetime_depth, value, t))
     {
-        // Higher depth = shorter scope.
-        if (resolved_target->lifetime_depth < resolved_value->lifetime_depth)
-        {
-            char msg[MAX_ERROR_MSG_LEN];
-            snprintf(msg, sizeof(msg),
-                     "Escape analysis error: pointer assigned to a location that outlives it");
-            const char *hints[] = {"The source pointer belongs to a child scope and will become "
-                                   "invalid when that scope ends.",
-                                   "Consider copying the value instead of taking a reference.",
-                                   NULL};
-            tc_escape_error(tc, t, msg, hints);
-            return 0;
-        }
+        return 0;
     }
 
     // Fast path: exact match (the MISRA pointer checks ran above)

@@ -368,12 +368,18 @@ static int type_param_args_depth(ASTNode *call, ASTNode *decl)
     return deepest;
 }
 
+// Whether `decl` is a function whose first parameter is `self`.
+static int has_self(ASTNode *decl)
+{
+    return decl && decl->kind == NODE_FUNCTION && decl->func.count > 0 && decl->func.param_names &&
+           decl->func.param_names[0] && strcmp(decl->func.param_names[0], "self") == 0;
+}
+
 // The value a method is called on: `v` of `v.m()`, or of `&v` given to its `self`. NULL when the
 // function has no `self`.
 static ASTNode *call_receiver(ASTNode *call, ASTNode *decl)
 {
-    if (!decl || decl->kind != NODE_FUNCTION || decl->func.count == 0 || !decl->func.param_names ||
-        !decl->func.param_names[0] || strcmp(decl->func.param_names[0], "self") != 0)
+    if (!has_self(decl))
     {
         return NULL;
     }
@@ -387,6 +393,349 @@ static ASTNode *call_receiver(ASTNode *call, ASTNode *decl)
         return arg->unary.operand;
     }
     return arg;
+}
+
+// Whether `place` is reached from the variable `root`: `root`, `root.f`, `root[i]`, `(*root).f`.
+static int reached_from(ASTNode *place, const char *root)
+{
+    while (place)
+    {
+        switch (place->kind)
+        {
+        case NODE_EXPR_MEMBER:
+            place = place->member.target;
+            break;
+        case NODE_EXPR_INDEX:
+            place = place->index.array;
+            break;
+        case NODE_EXPR_UNARY:
+            if (place->unary.op != OP_DEREF)
+            {
+                return 0;
+            }
+            place = place->unary.operand;
+            break;
+        case NODE_EXPR_VAR:
+            return place->var_ref.name && strcmp(place->var_ref.name, root) == 0;
+        default:
+            return 0;
+        }
+    }
+    return 0;
+}
+
+// The variables of a method's body that hold what one of its parameters was given: the
+// parameter, and the locals it is copied to as it is (`let t = val;`, `t = val;`).
+typedef struct
+{
+    const char **names;
+    int count;
+} Holders;
+
+static int is_holder(const Holders *h, const char *name)
+{
+    for (int i = 0; name && i < h->count; i++)
+    {
+        if (strcmp(h->names[i], name) == 0)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Whether `expr` is a holder itself (`t` of `let u = t;`), not a value computed from one.
+static int is_holder_var(ASTNode *expr, const Holders *h)
+{
+    return expr && expr->kind == NODE_EXPR_VAR && is_holder(h, expr->var_ref.name);
+}
+
+// Adds to `h` the locals of `node` (with the statements after it) a holder is copied to. 1 when
+// one was added.
+static int add_copies(ASTNode *node, Holders *h, const char *self)
+{
+    int added = 0;
+    for (; node; node = node->next)
+    {
+        const char *to = NULL;
+        if (node->kind == NODE_VAR_DECL && is_holder_var(node->var_decl.init_expr, h))
+        {
+            to = node->var_decl.name;
+        }
+        else if (node->kind == NODE_EXPR_BINARY && node->binary.op == OP_ASSIGN &&
+                 node->binary.left && node->binary.left->kind == NODE_EXPR_VAR &&
+                 is_holder_var(node->binary.right, h))
+        {
+            to = node->binary.left->var_ref.name;
+        }
+        if (to && strcmp(to, self) != 0 && !is_holder(h, to))
+        {
+            h->names = xrealloc(h->names, sizeof(char *) * (size_t)(h->count + 1));
+            h->names[h->count++] = to;
+            added = 1;
+        }
+        ASTChildren children = ast_children(node);
+        for (int i = 0; i < children.count; i++)
+        {
+            added |= add_copies(*children.slots[i], h, self);
+        }
+    }
+    return added;
+}
+
+// The type of `place`, reached from `self` in the body of the method `decl`, which may not be
+// checked yet: its own type once checked, else read from `self`'s type and the fields.
+static Type *place_type(TypeChecker *tc, ASTNode *decl, ASTNode *place)
+{
+    if (!place || place->type_info)
+    {
+        return place ? place->type_info : NULL;
+    }
+    Type *holder = NULL;
+    switch (place->kind)
+    {
+    case NODE_EXPR_VAR:
+        return decl->func.arg_types ? decl->func.arg_types[0] : NULL;
+    case NODE_EXPR_MEMBER:
+    {
+        ASTNode *field = find_struct_field(tc->pctx, place_type(tc, decl, place->member.target),
+                                           place->member.field);
+        return field ? field->type_info : NULL;
+    }
+    case NODE_EXPR_INDEX:
+        holder = place_type(tc, decl, place->index.array);
+        break;
+    case NODE_EXPR_UNARY:
+        holder = place_type(tc, decl, place->unary.operand);
+        break;
+    default:
+        return NULL;
+    }
+    holder = get_inner_type(holder);
+    return holder && (holder->kind == TYPE_POINTER || holder->kind == TYPE_ARRAY) ? holder->inner
+                                                                                  : NULL;
+}
+
+static int keeps_in_receiver(TypeChecker *tc, ASTNode *decl, int index);
+
+// The function `call` calls, in the body of `decl`, which may not be checked yet.
+static ASTNode *called_function(TypeChecker *tc, ASTNode *decl, ASTNode *call)
+{
+    ASTNode *callee = call->call.callee;
+    FuncSig *sig = NULL;
+    if (callee && callee->kind == NODE_EXPR_VAR)
+    {
+        sig = find_func(tc->pctx, callee->var_ref.name);
+    }
+    else if (callee && callee->kind == NODE_EXPR_MEMBER)
+    {
+        sig = callee->member.method
+                  ? callee->member.method
+                  : find_method_sig(tc, place_type(tc, decl, callee->member.target),
+                                    callee->member.field, NULL);
+    }
+    return sig && sig->decl && sig->decl->kind == NODE_FUNCTION ? sig->decl : NULL;
+}
+
+// How many functions deep `carries` follows a value given to a function that returns it.
+#define CARRIES_MAX_DEPTH 8
+
+static int returns_param(TypeChecker *tc, ASTNode *decl, int index, int depth);
+
+// Whether the value of `expr`, in the body of `decl`, is what a holder holds: the holder itself,
+// or a literal that holds it (`S { f: val }`, `[val]`), or the result of a function that returns
+// what it is given (`Some(val)`). A value computed from a holder (`self.value == val`) is not.
+static int carries(TypeChecker *tc, ASTNode *decl, ASTNode *expr, const Holders *h, int depth)
+{
+    if (!expr)
+    {
+        return 0;
+    }
+    switch (expr->kind)
+    {
+    case NODE_EXPR_VAR:
+        return is_holder(h, expr->var_ref.name);
+    case NODE_IMPLICIT_CONVERSION:
+        return carries(tc, decl, expr->conversion.expr, h, depth);
+    case NODE_FIELD_INIT:
+        return carries(tc, decl, expr->var_decl.init_expr, h, depth);
+    case NODE_EXPR_STRUCT_INIT:
+    case NODE_EXPR_ARRAY_LITERAL:
+    case NODE_EXPR_TUPLE_LITERAL:
+    {
+        ASTNode *part = expr->kind == NODE_EXPR_STRUCT_INIT     ? expr->struct_init.fields
+                        : expr->kind == NODE_EXPR_ARRAY_LITERAL ? expr->array_literal.elements
+                                                                : expr->tuple_literal.elements;
+        for (; part; part = part->next)
+        {
+            if (carries(tc, decl, part, h, depth))
+            {
+                return 1;
+            }
+        }
+        return 0;
+    }
+    case NODE_EXPR_CALL:
+    {
+        ASTNode *called = depth < CARRIES_MAX_DEPTH ? called_function(tc, decl, expr) : NULL;
+        int i = expr->call.callee && expr->call.callee->kind == NODE_EXPR_MEMBER ? 1 : 0;
+        for (ASTNode *a = expr->call.args; called && a && i < called->func.count; a = a->next, i++)
+        {
+            if (carries(tc, decl, a, h, depth) && returns_param(tc, called, i, depth + 1))
+            {
+                return 1;
+            }
+        }
+        return 0;
+    }
+    default:
+        return 0;
+    }
+}
+
+// Adds to `h` the locals of `node` (with the statements after it) a holder is copied to.
+static void add_all_copies(ASTNode *body, Holders *h, const char *self)
+{
+    while (add_copies(body, h, self))
+    {
+    }
+}
+
+// Whether `node` (with the statements after it), in the body of `decl`, returns what a holder
+// holds.
+static int returns_held(TypeChecker *tc, ASTNode *decl, ASTNode *node, const Holders *h, int depth)
+{
+    for (; node; node = node->next)
+    {
+        if (node->kind == NODE_RETURN && carries(tc, decl, node->ret.value, h, depth))
+        {
+            return 1;
+        }
+        ASTChildren children = ast_children(node);
+        for (int i = 0; i < children.count; i++)
+        {
+            if (returns_held(tc, decl, *children.slots[i], h, depth))
+            {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+// Whether the function `decl` returns what its parameter `index` is given, in a value that holds
+// it (`fn Some(v: T) -> Option<T> { return Option<T> { val: v }; }`).
+static int returns_param(TypeChecker *tc, ASTNode *decl, int index, int depth)
+{
+    if (index < 0 || index >= decl->func.count || !decl->func.param_names ||
+        !decl->func.param_names[index])
+    {
+        return 0;
+    }
+    Holders h = {xmalloc(sizeof(char *)), 1};
+    h.names[0] = decl->func.param_names[index];
+    add_all_copies(decl->func.body, &h, "");
+    return returns_held(tc, decl, decl->func.body, &h, depth);
+}
+
+// Whether `call`, in the body of the method `decl`, gives what a holder holds to a method that
+// keeps it in a value reached from `self` (`self.push(val)`, `self.items.add(val)`).
+static int passes_to_keeper(TypeChecker *tc, ASTNode *decl, ASTNode *call, const Holders *h)
+{
+    ASTNode *called = called_function(tc, decl, call);
+    ASTNode *receiver = call_receiver(call, called);
+    if (!receiver || !reached_from(receiver, decl->func.param_names[0]))
+    {
+        return 0;
+    }
+    int i = call->call.callee->kind == NODE_EXPR_MEMBER ? 1 : 0;
+    for (ASTNode *a = call->call.args; a && i < called->func.count; a = a->next, i++)
+    {
+        if (i > 0 && carries(tc, decl, a, h, 0) && keeps_in_receiver(tc, called, i))
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Whether `node` (with the statements after it), in the body of the method `decl`, keeps what a
+// holder holds in a value reached from `self`: it is assigned there (as it is, or in a value that
+// holds it), or given to a method of such a value that keeps it.
+static int keeps_held(TypeChecker *tc, ASTNode *decl, ASTNode *node, const Holders *h)
+{
+    for (; node; node = node->next)
+    {
+        if (node->kind == NODE_EXPR_BINARY && node->binary.op == OP_ASSIGN &&
+            reached_from(node->binary.left, decl->func.param_names[0]) &&
+            carries(tc, decl, node->binary.right, h, 0))
+        {
+            return 1;
+        }
+        if (node->kind == NODE_EXPR_CALL && passes_to_keeper(tc, decl, node, h))
+        {
+            return 1;
+        }
+        ASTChildren children = ast_children(node);
+        for (int i = 0; i < children.count; i++)
+        {
+            if (keeps_held(tc, decl, *children.slots[i], h))
+            {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+// Whether the body of the method `decl` keeps what its parameter `param` is given in `self`.
+static int keeps_param(TypeChecker *tc, ASTNode *decl, const char *param)
+{
+    Holders h = {xmalloc(sizeof(char *)), 1};
+    h.names[0] = param;
+    add_all_copies(decl->func.body, &h, decl->func.param_names[0]);
+    return keeps_held(tc, decl, decl->func.body, &h);
+}
+
+// Whether the method `decl` keeps the value given to its parameter `index` in its receiver, as
+// its body says, read once per function. A function without a body keeps nothing, and neither
+// does a call back into a method whose body is being read.
+static int keeps_in_receiver(TypeChecker *tc, ASTNode *decl, int index)
+{
+    if (!has_self(decl) || index <= 0 || index >= decl->func.count)
+    {
+        return 0;
+    }
+    if (!decl->func.keeps_in_receiver)
+    {
+        if (decl->func.keeps_being_read)
+        {
+            return 0;
+        }
+        decl->func.keeps_being_read = 1;
+        char *keeps = xcalloc((size_t)decl->func.count, 1);
+        for (int i = 1; i < decl->func.count; i++)
+        {
+            keeps[i] =
+                decl->func.param_names[i] && keeps_param(tc, decl, decl->func.param_names[i]);
+        }
+        decl->func.keeps_in_receiver = keeps;
+        decl->func.keeps_being_read = 0;
+    }
+    return decl->func.keeps_in_receiver[index];
+}
+
+// Where the value a method is called on lives: where the receiver points when it is a pointer
+// (`c` of type `Cell*`), else where the receiver itself is stored (`c`, `(*c)`, `c.inner`,
+// `cs[0]`).
+static int receiver_storage_depth(TypeChecker *tc, ASTNode *receiver)
+{
+    Type *t = get_inner_type(receiver->type_info);
+    if (t && t->kind == TYPE_POINTER)
+    {
+        return receiver->type_info->lifetime_depth;
+    }
+    return tc_storage_depth(tc, receiver);
 }
 
 void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
@@ -804,18 +1153,38 @@ void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
             node->type_info->lifetime_depth = 0;
         }
 
-        // A generic given a value of type T may keep it in its receiver (`push(self, val: T)`)
-        // or in what it returns (`Some(v: T) -> Option<T>`): both point as deep as that value.
-        // Written `-> T`, it gives such a value back (`unwrap_or(self, def_val: T) -> T`): the
-        // result carries its depth, and the receiver is left as it was. A method written `-> T`
-        // that also keeps the value in its receiver is not seen to keep it.
+        // A generic given a value of type T may keep it in what it returns (`Some(v: T) ->
+        // Option<T>`) or give it back (`unwrap_or(self, def_val: T) -> T`): the result points as
+        // deep as that value. A method whose body keeps it in its receiver (`self.f = val`)
+        // stores it there, as `receiver.f = val` does: checked here, and one reported here is not
+        // reported again where the receiver is read back.
         int given = type_param_args_depth(node, sig->decl);
         if (given > 0)
         {
             ASTNode *receiver = call_receiver(node, sig->decl);
-            if (receiver && !sig->decl->func.ret_is_type_param)
+            int lives_at = receiver ? receiver_storage_depth(tc, receiver) : 0;
+            int kept = 0;
+            int stored = 1;
+            int i = node->call.callee && node->call.callee->kind == NODE_EXPR_MEMBER ? 1 : 0;
+            for (ASTNode *a = node->call.args; receiver && a && i < sig->decl->func.count;
+                 a = a->next, i++)
             {
-                tc_points_as_deep(tc, receiver, given);
+                if (sig->decl->func.arg_is_type_param[i] && a->type_info &&
+                    keeps_in_receiver(tc, sig->decl, i))
+                {
+                    if (a->type_info->lifetime_depth > kept)
+                    {
+                        kept = a->type_info->lifetime_depth;
+                    }
+                    if (!tc_check_stored_depth(tc, lives_at, a->type_info, a->token))
+                    {
+                        stored = 0;
+                    }
+                }
+            }
+            if (stored && kept > 0)
+            {
+                tc_points_as_deep(tc, receiver, kept);
             }
             if (given > node->type_info->lifetime_depth)
             {

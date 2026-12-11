@@ -338,6 +338,11 @@ struct ASTNode
             // as a type parameter (`-> T`, `val: T`), whatever type T takes. 0 and NULL else.
             int ret_is_type_param;
             char *arg_is_type_param;
+            // A method: whether its body keeps the value given to each parameter in `self`
+            // (`self.f = val`), as the typechecker reads it once (keeps_in_receiver). NULL until
+            // read; `keeps_being_read` while the body is read.
+            char *keeps_in_receiver;
+            int keeps_being_read;
 
             Attribute *attributes; // Custom attributes
 
