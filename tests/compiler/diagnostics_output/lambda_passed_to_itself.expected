@@ -6,14 +6,13 @@ warning: Unused parameter 'x' in lambda
    |             ^ here
    |
    = note: Consider prefixing with '_' if intentionally unused
-warning: Lambda parameter 'x' has no type
+error: Lambda parameter 'x' has no type
   --> tests/compiler/diagnostics_output/lambda_passed_to_itself.zc:6:13
    |
 6  |     let f = x => 0;
    |             ^ here
    |
-   = note: Write the type of each parameter, as in '(x: int) => x * 2', or give the lambda a function type, as in 'let f: fn(int) -> int = ...'
-   = note: this will be an error from 0.6
+   = help: Write the type of each parameter, as in '(x: int) => x * 2', or give the lambda a function type, as in 'let f: fn(int) -> int = ...'
 error: Use of moved value 'f'
   --> tests/compiler/diagnostics_output/lambda_passed_to_itself.zc:8:19
    |
@@ -36,6 +35,6 @@ error: Type mismatch: expected 'i32', but found 'fn(unknown) -> i32'
    |
    = help: Check if you need an explicit cast
    = help: Ensure the types match exactly (no implicit conversions for strict types)
-     error: semantic analysis found 2 errors
-       Check failed with 2 errors
+     error: semantic analysis found 3 errors
+       Check failed with 3 errors
 [exit 1]
