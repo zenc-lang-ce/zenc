@@ -313,6 +313,14 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         return;
     }
 
+    // What the parser could not tell (an operand of `x * 2` in a lambda whose parameter takes its
+    // type later) is not a type the context gave: the checker works it out.
+    if (node->type_info && node->type_info->kind == TYPE_UNKNOWN &&
+        node->kind >= NODE_EXPR_BINARY && node->kind <= NODE_EXPR_SLICE)
+    {
+        node->type_info = NULL;
+    }
+
     switch (node->kind)
     {
     case NODE_ROOT:

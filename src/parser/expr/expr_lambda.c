@@ -45,6 +45,7 @@ ASTNode *parse_arrow_lambda_single(ParserContext *ctx, Lexer *l, Token param,
         ASTNode *expr = parse_expression(ctx, l);
         ASTNode *ret = ast_create(NODE_RETURN);
         ret->ret.value = expr;
+        ret->token = expr->token; // What a diagnostic of the returned value points at.
         body_block = ast_create(NODE_BLOCK);
         body_block->block.statements = ret;
     }
@@ -152,6 +153,7 @@ ASTNode *parse_arrow_lambda_multi(ParserContext *ctx, Lexer *l, Token *params, T
         ASTNode *expr = parse_expression(ctx, l);
         ASTNode *ret = ast_create(NODE_RETURN);
         ret->ret.value = expr;
+        ret->token = expr->token; // What a diagnostic of the returned value points at.
         body_block = ast_create(NODE_BLOCK);
         body_block->block.statements = ret;
     }

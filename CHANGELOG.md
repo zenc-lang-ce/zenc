@@ -10,6 +10,7 @@ This new release brings breaking changes to the language:
 - Returning an array literal as a slice (`fn f() -> [float] { return [1.0, 2.0]; }`) is an error, as it already is for a local array: its elements live on the function's stack. Return a fixed-size array (`float[2]`) or a `Vec<T>`. Before, the literal was copied to the heap and never freed.
 - `Enum_Variant` and `Enum_Variant_Tag` (`Result_Ok`, `Result_Ok_Tag`) no longer stand for `Enum::Variant` and its tag: write `Result::Ok`.
 - A lambda parameter needs a type where nothing at the lambda gives it one: `let add = (x, y) => x + y;` is an error. Write the types (`(x: int, y: int) => x + y`) or give the lambda a function type (`let add: fn(int, int) -> int = (x, y) => x + y;`); a lambda passed as an argument or returned takes the type of the parameter or of the return. The type is no longer guessed from the body: `x => x * 2` made `x` an `i32`, and `doubler(2.5)` returned 4.
+- A lambda whose parameters take their types from its context (`let f: fn(int) -> string = x => x * 2;`, an argument, a `return`) has a body of known type: `zc check` reports a value that does not fit the return type. The body had no type, so any value was accepted.
 
 ## 0.5.3 (WIP)
 
