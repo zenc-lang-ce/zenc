@@ -33,12 +33,27 @@ raw {
     static void _z_net_ensure_init(void) {}
 #endif
 
+#ifndef _WIN32
+    // A write to a socket whose peer has closed raises SIGPIPE, which ends the
+    // program. Where send() has no MSG_NOSIGNAL (macOS), the socket is told
+    // not to raise it.
+    static ssize_t _z_net_nosigpipe(ssize_t fd) {
+#if !defined(MSG_NOSIGNAL) && defined(SO_NOSIGPIPE)
+        if (fd >= 0) {
+            int opt = 1;
+            setsockopt((int)fd, SOL_SOCKET, SO_NOSIGPIPE, &opt, sizeof(opt));
+        }
+#endif
+        return fd;
+    }
+#endif
+
     static ssize_t _z_socket(int domain, int type, int proto) {
 #ifdef _WIN32
         _z_net_ensure_init();
         return (ssize_t)socket(domain, type, proto);
 #else
-        return socket(domain, type, proto);
+        return _z_net_nosigpipe(socket(domain, type, proto));
 #endif
     }
 
@@ -115,7 +130,7 @@ raw {
 #ifdef _WIN32
         return (ssize_t)accept((SOCKET)fd, NULL, NULL);
 #else
-        return accept((int)fd, NULL, NULL);
+        return _z_net_nosigpipe(accept((int)fd, NULL, NULL));
 #endif
     }
 
@@ -123,7 +138,15 @@ raw {
 #ifdef _WIN32
         return send((SOCKET)fd, buf, (int)n, 0);
 #else
-        return write((int)fd, (const void*)buf, n);
+        ssize_t r;
+        do {
+#ifdef MSG_NOSIGNAL
+            r = send((int)fd, (const void*)buf, n, MSG_NOSIGNAL);
+#else
+            r = write((int)fd, (const void*)buf, n);
+#endif
+        } while (r < 0 && errno == EINTR);
+        return r;
 #endif
     }
 

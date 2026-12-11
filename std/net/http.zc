@@ -209,7 +209,7 @@ impl Server {
                              response_str.append_c("\r\n"); // End of Headers section
                              response_str.append(&res.body);
                              
-                             client.write((u8*)response_str.c_str(), response_str.length());
+                             client.write_all((u8*)response_str.c_str(), response_str.length());
                          }
                          _free_strings(&fl_parts);
                      }
@@ -283,7 +283,11 @@ fn fetch(url: String) -> Response {
     req_line.append(&u.host);
     req_line.append_c("\r\nConnection: close\r\n\r\n");
     
-    stream.write((u8*)req_line.c_str(), req_line.length());
+    let w = stream.write_all((u8*)req_line.c_str(), req_line.length());
+    if (w.is_err()) {
+        stream.close();
+        return Response::new(0);
+    }
     
     // Read Response
     let buf: char[4096];
