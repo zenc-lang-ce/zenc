@@ -1356,6 +1356,13 @@ int parse_and_convert_args(ParserContext *ctx, Lexer *l, ASTNode ***default_valu
                            Type ***arg_types, char ***param_names, Token **param_tokens,
                            int *is_varargs, char ***ctype_overrides);
 Type *parse_type_formal(ParserContext *ctx, Lexer *l);
+
+/**
+ * @brief Reads the type at `look`, a copy of the lexer, as a lookahead asking whether a type is
+ *        there: nothing is reported or recorded (ctx->is_speculative). Returns NULL when there is
+ *        none; `look` is left after what was read, for the caller to see what follows the type.
+ */
+Type *probe_type(ParserContext *ctx, Lexer *look);
 Type *type_from_string_helper(ParserContext *ctx, const char *c);
 Type *type_from_name(ParserContext *ctx, const char *name);
 Type *alias_type(TypeAlias *alias_node);

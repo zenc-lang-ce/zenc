@@ -297,3 +297,12 @@ Type *parse_type_formal(ParserContext *ctx, Lexer *l)
     RECURSION_EXIT(ctx);
     return t;
 }
+
+Type *probe_type(ParserContext *ctx, Lexer *look)
+{
+    int saved = ctx->is_speculative;
+    ctx->is_speculative = 1;
+    Type *t = parse_type_formal(ctx, look);
+    ctx->is_speculative = saved;
+    return t;
+}

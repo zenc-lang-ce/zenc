@@ -229,6 +229,11 @@ Type *compat_slice_from_name(ParserContext *ctx, const char *name, Token token)
 
 void register_tuple(ParserContext *ctx, Type *tuple)
 {
+    // A lookahead records nothing: in `c ? a : (n)`, `(n)` is no tuple of a type `n`.
+    if (ctx->is_speculative)
+    {
+        return;
+    }
     char *struct_name = type_mangle_spelling(tuple);
     for (TupleType *c = ctx->used_tuples; c; c = c->next)
     {
