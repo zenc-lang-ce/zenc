@@ -106,6 +106,30 @@ static void check_patterns(TypeChecker *tc, ASTNode *match, int depth)
     }
 }
 
+FuncSig *find_method_sig(TypeChecker *tc, Type *receiver, const char *name, const char **owner_out)
+{
+    if (!receiver)
+    {
+        return NULL;
+    }
+    const char *base = type_impl_name(receiver->kind == TYPE_POINTER ? receiver->inner : receiver);
+    const char *owner = NULL;
+    char *method = NULL;
+    if (!base || !find_method_call_target(tc->pctx, base, name, &owner, &method))
+    {
+        return NULL;
+    }
+    char *mangled = mangle_method_symbol(owner, NULL, method);
+    FuncSig *sig = find_func(tc->pctx, mangled);
+    zfree(mangled);
+    zfree(method);
+    if (owner_out)
+    {
+        *owner_out = owner;
+    }
+    return sig;
+}
+
 // The method `member` names, by the rule codegen calls it by (find_method_call_target): the
 // type's own, one of a trait it implements, or one of a struct it mixes in. The member keeps it
 // (member.method). Its type becomes the method's when `replaces_field` (a call of `value.name`
@@ -114,19 +138,8 @@ static void check_patterns(TypeChecker *tc, ASTNode *match, int depth)
 void resolve_member_method(TypeChecker *tc, ASTNode *member, int replaces_field)
 {
     Type *receiver = member->member.target ? member->member.target->type_info : NULL;
-    if (!receiver)
-    {
-        return;
-    }
-    const char *base = type_impl_name(receiver->kind == TYPE_POINTER ? receiver->inner : receiver);
     const char *owner = NULL;
-    char *method = NULL;
-    if (!base || !find_method_call_target(tc->pctx, base, member->member.field, &owner, &method))
-    {
-        return;
-    }
-    char *mangled = mangle_method_symbol(owner, NULL, method);
-    FuncSig *sig = find_func(tc->pctx, mangled);
+    FuncSig *sig = find_method_sig(tc, receiver, member->member.field, &owner);
     if (sig)
     {
         member->member.method = sig;
@@ -136,8 +149,6 @@ void resolve_member_method(TypeChecker *tc, ASTNode *member, int replaces_field)
             member->type_info = sig->ret_type;
         }
     }
-    zfree(mangled);
-    zfree(method);
 }
 
 // Type of the `index`-th of `count` bindings of a match case, read from the
