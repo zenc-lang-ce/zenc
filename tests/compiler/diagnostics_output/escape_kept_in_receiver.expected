@@ -1,84 +1,124 @@
    Compiling tests/compiler/diagnostics_output/escape_kept_in_receiver.zc...
 error: Escape analysis error: pointer assigned to a location that outlives it
-  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:28:11
+  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:47:11
    |
-28 |     c.set(&x);
+47 |     c.set(&x);
    |           ^ here
    |
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
 error: Escape analysis error: pointer assigned to a location that outlives it
-  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:34:14
+  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:53:14
    |
-34 |     (*c).set(&x);
+53 |     (*c).set(&x);
    |              ^ here
    |
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
 error: Escape analysis error: pointer assigned to a location that outlives it
-  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:40:17
+  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:59:17
    |
-40 |     (*cell).set(&z);
+59 |     (*cell).set(&z);
    |                 ^ here
    |
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
 error: Escape analysis error: pointer assigned to a location that outlives it
-  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:46:15
+  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:65:15
    |
-46 |     (**c).set(&x);
+65 |     (**c).set(&x);
    |               ^ here
    |
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
 error: Escape analysis error: pointer assigned to a location that outlives it
-  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:51:28
+  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:70:28
    |
-51 |     Cell<int*>::set(&(*c), &x);
+70 |     Cell<int*>::set(&(*c), &x);
    |                            ^ here
    |
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
 error: Escape analysis error: pointer assigned to a location that outlives it
-  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:56:17
+  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:75:17
    |
-56 |     o.inner.set(&x);
+75 |     o.inner.set(&x);
    |                 ^ here
    |
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
 error: Escape analysis error: pointer assigned to a location that outlives it
-  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:57:20
+  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:76:20
    |
-57 |     (*o).inner.set(&x);
+76 |     (*o).inner.set(&x);
    |                    ^ here
    |
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
 error: Escape analysis error: pointer assigned to a location that outlives it
-  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:62:15
+  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:81:15
    |
-62 |     cs[0].set(&x);
+81 |     cs[0].set(&x);
    |               ^ here
    |
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
 error: Escape analysis error: pointer assigned to a location that outlives it
-  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:67:15
+  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:86:15
    |
-67 |     (*v).push(&x);
+86 |     (*v).push(&x);
    |               ^ here
    |
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
 error: Escape analysis error: pointer assigned to a location that outlives it
-  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:74:15
+  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:93:15
    |
-74 |         c.set(&y);
+93 |         c.set(&y);
    |               ^ here
    |
    = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
    = help: Consider copying the value instead of taking a reference.
-     error: semantic analysis found 10 errors
-       Check failed with 10 errors
+error: Escape analysis error: pointer assigned to a location that outlives it
+  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:99:15
+   |
+99 |     c.replace(&x);
+   |               ^ here
+   |
+   = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
+   = help: Consider copying the value instead of taking a reference.
+error: Escape analysis error: pointer assigned to a location that outlives it
+  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:100:11
+   |
+100|     w.put(&x);
+   |           ^ here
+   |
+   = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
+   = help: Consider copying the value instead of taking a reference.
+error: Escape analysis error: pointer assigned to a location that outlives it
+  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:101:10
+   |
+101|     v << &x;
+   |          ^ here
+   |
+   = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
+   = help: Consider copying the value instead of taking a reference.
+error: Escape analysis error: pointer assigned to a location that outlives it
+  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:102:17
+   |
+102|     v.insert(0, &x);
+   |                 ^ here
+   |
+   = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
+   = help: Consider copying the value instead of taking a reference.
+error: Escape analysis error: pointer assigned to a location that outlives it
+  --> tests/compiler/diagnostics_output/escape_kept_in_receiver.zc:103:18
+   |
+103|     m.put("key", &x);
+   |                  ^ here
+   |
+   = help: The source pointer belongs to a child scope and will become invalid when that scope ends.
+   = help: Consider copying the value instead of taking a reference.
+     error: semantic analysis found 15 errors
+       Check failed with 15 errors
 [exit 1]

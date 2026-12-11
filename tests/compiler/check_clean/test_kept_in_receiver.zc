@@ -2,7 +2,9 @@
 // A method that keeps what it is given in its receiver is checked as an assignment to it: what
 // lives at least as long as the receiver may be kept there, whatever the receiver is written as.
 // A value read through `*p` of a local holding a global pointer is not a pointer to that local.
+// A method whose body only reads what it is given (`contains`, `remove`) keeps nothing.
 import "std/vec.zc"
+import "std/set.zc"
 
 struct Cell<T> {
     value: T;
@@ -15,6 +17,26 @@ impl<T> Cell<T> {
 
     fn set(self, v: T) {
         self.value = v;
+    }
+
+    fn same(self, v: T) -> bool {
+        return self.value == v;
+    }
+}
+
+struct Wrapper<T> {
+    inner: Cell<T>;
+}
+
+impl<T> Wrapper<T> {
+    fn has(self, v: T) -> bool {
+        let w = v;
+        return self.inner.same(w);
+    }
+
+    fn count(self, v: T) -> usize {
+        let h = hash_compute(&v, sizeof(T));
+        return h;
     }
 }
 
@@ -67,6 +89,35 @@ fn local_in_same_scope() -> int {
     return n;
 }
 
+fn only_read(v: Vec<int*>*, s: Set<int*>*, c: Cell<int*>*, w: Wrapper<int*>*) -> bool {
+    let x = 20;
+    let a = v.contains(&x);
+    let b = s.contains(&x) || s.remove(&x);
+    let d = c.same(&x) || w.has(&x);
+    return a || b || d || w.count(&x) == 0;
+}
+
+fn read_then_return(v: Vec<int*>*) -> int* {
+    let x = 21;
+    if v.contains(&x) {
+        return NULL;
+    }
+    return v.get(0);
+}
+
+fn read_from_inner_block() -> bool {
+    let a = 22;
+    let v = Vec<int*>::new();
+    v.push(&a);
+    let found = false;
+    {
+        let y = 22;
+        found = v.contains(&y);
+    }
+    v.free();
+    return found;
+}
+
 test "values kept in receivers" {
     let x = 1;
     let cell = Cell<int*>{ value: &x };
@@ -83,4 +134,5 @@ test "values kept in receivers" {
     assert(*read_through_local_pointer() == 42, "read through *p");
     assert(copy_local_struct().value == 6, "local struct");
     assert(local_in_same_scope() == 10, "vec in the same scope");
+    assert(!read_from_inner_block(), "contains does not keep");
 }

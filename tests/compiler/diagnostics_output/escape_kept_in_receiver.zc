@@ -1,9 +1,11 @@
 // ARGS: check
 // A method that keeps what it is given in its receiver stores it there, as an assignment to a
 // field of the receiver does: a pointer to a local must not be kept in a receiver that outlives
-// it, whatever the receiver is written as and whether or not it is read back. The valid cases at
-// the end must not be reported.
+// it, whatever the receiver is written as and whether or not it is read back. A method keeps a
+// value when its body stores it in `self`, also through a local copy or another method that keeps
+// it. The valid cases at the end must not be reported.
 import "std/vec.zc"
+import "std/map.zc"
 
 struct Cell<T> {
     value: T;
@@ -16,6 +18,23 @@ impl<T> Cell<T> {
 
     fn set(self, v: T) {
         self.value = v;
+    }
+
+    fn replace(self, v: T) -> T {
+        let old = self.value;
+        let copy = v;
+        self.value = copy;
+        return old;
+    }
+}
+
+struct Wrapper<T> {
+    inner: Cell<T>;
+}
+
+impl<T> Wrapper<T> {
+    fn put(self, v: T) {
+        self.inner.set(v);
     }
 }
 
@@ -73,6 +92,15 @@ fn local_from_inner_scope() {
         let y = 18;
         c.set(&y);
     }
+}
+
+fn kept_by_the_body(c: Cell<int*>*, w: Wrapper<int*>*, v: Vec<int*>*, m: Map<int*>*) {
+    let x = 20;
+    c.replace(&x);
+    w.put(&x);
+    v << &x;
+    v.insert(0, &x);
+    m.put("key", &x);
 }
 
 fn valid_cases(c: Cell<int*>*, arg: int*) -> int {
