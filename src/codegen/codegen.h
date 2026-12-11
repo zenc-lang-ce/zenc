@@ -227,6 +227,17 @@ void emit_initializer(ParserContext *ctx, ASTNode *value);
 // The same for a member of a brace list (a struct's field, a tuple's or an array's element),
 // whose value is moved out of where it was if it needs dropping.
 void emit_member(ParserContext *ctx, ASTNode *value);
+/** @brief Whether C can initialize an array with `value` as written: a string literal, or an array
+ * literal whose own arrays are literals too. It cannot with an array that is in a variable. */
+int is_array_initializer(ASTNode *value);
+/** @brief Whether storing `value` in a place of type `target` copies an array, that C has no
+ * initializer for (emit_array_value gives what to copy). */
+int copies_array(Type *target, ASTNode *value);
+/** @brief The array `value` as an operand of `memcpy`: if its elements need dropping, marks the
+ * variable or the field it is in as moved out. */
+void emit_array_value(ParserContext *ctx, ASTNode *value);
+/** @brief A tuple of type `type` with the values of the list `elements`. */
+void emit_tuple(ParserContext *ctx, Type *type, ASTNode *elements);
 void emit_mangled_name(ParserContext *ctx, const char *base, const char *method);
 int is_enum_type(ParserContext *ctx, Type *t);
 
