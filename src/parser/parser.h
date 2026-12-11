@@ -657,6 +657,7 @@ struct ParserContext
     // Type Validation
     struct TypeUsage *pending_type_validations; ///< List of types to validate after parsing.
     int is_speculative;     ///< Flag to suppress side effects during speculative parsing.
+    int in_ternary_then;    ///< The expression being parsed ends at a ternary's `:`.
     int silent_warnings;    ///< Suppress warnings (e.g., during codegen interpolation).
     char *last_doc_comment; ///< Last seen doc-comment (for association).
 
@@ -1212,6 +1213,12 @@ ASTNode *parse_block(ParserContext *ctx, Lexer *l);
 /** A block that is the value of an expression: its last string literal is the value. */
 ASTNode *parse_value_block(ParserContext *ctx, Lexer *l);
 ASTNode *parse_expression(ParserContext *ctx, Lexer *l);
+
+/**
+ * @brief Parses the then branch of a ternary: an expression that ends at the ternary's `:`
+ *        (ctx->in_ternary_then, which an expression inside brackets of its own does not see).
+ */
+ASTNode *parse_ternary_then(ParserContext *ctx, Lexer *l);
 /**
  * An expression the compiler computes while parsing (an array size, the value of an enum
  * variant, a C macro): it may name a variant without its enum (`[int; Big]`).
