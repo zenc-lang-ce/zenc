@@ -1,0 +1,8 @@
+   Compiling tests/compiler/diagnostics_output/struct_literal_missing_comma.zc...
+error: Expected ',' or '}' after a value of the 'Point' literal
+  --> tests/compiler/diagnostics_output/struct_literal_missing_comma.zc:10:24
+   |
+10 |     let p = Point{x: 1 y: 2};
+   |                        ^ here
+   |
+[exit 1]

@@ -198,7 +198,7 @@ ASTNode *parse_struct(ParserContext *ctx, Lexer *l, int is_union, int is_opaque,
         {
             Token g = lexer_next(l);
             check_identifier(g);
-            gps = realloc(gps, sizeof(char *) * (size_t)(gp_count + 1));
+            gps = xrealloc(gps, sizeof(char *) * (size_t)(gp_count + 1));
             gps[gp_count++] = token_strdup(g);
             register_generic(ctx, g);
 

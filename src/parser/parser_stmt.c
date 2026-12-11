@@ -267,36 +267,14 @@ ASTNode *parse_statement(ParserContext *ctx, Lexer *l)
             }
             lexer_next(l);
 
-            const char *start = l->src + l->pos;
-            int depth = 1;
-            while (depth > 0)
+            char *content = parse_raw_block_body(ctx, l);
+            if (!content)
             {
-                Token t = lexer_next(l);
-                if (t.kind == TOK_EOF)
-                {
-                    zpanic_at(t, "Unexpected EOF in raw block");
-                    return NULL;
-                }
-                if (t.kind == TOK_LBRACE)
-                {
-                    depth++;
-                }
-                if (t.kind == TOK_RBRACE)
-                {
-                    depth--;
-                }
+                return NULL;
             }
-            const char *end = l->src + l->pos - 1;
-            size_t len = (size_t)(end - start);
-
-            char *content = xmalloc(len + 1);
-            memcpy(content, start, (size_t)(len));
-            content[len] = 0;
-
             ASTNode *raw_s = ast_create(NODE_RAW_STMT);
             raw_s->token = tk;
-            raw_s->raw_stmt.content = normalize_raw_content(content);
-            zfree(content);
+            raw_s->raw_stmt.content = content;
             return raw_s;
         }
 
@@ -374,7 +352,7 @@ ASTNode *parse_statement(ParserContext *ctx, Lexer *l)
             return parse_match(ctx, l);
         }
 
-        // Break with optional label: break; or break 'outer;
+        // Break with optional label: break; or break outer;
         if (strncmp(tk.start, "break", 5) == 0 && tk.len == 5)
         {
             Token break_token = lexer_next(l);
@@ -394,22 +372,15 @@ ASTNode *parse_statement(ParserContext *ctx, Lexer *l)
             ASTNode *n = ast_create(NODE_BREAK);
             n->token = break_token;
             n->break_stmt.target_label = NULL;
-            // Check for 'label or label
-            if (lexer_peek(l).kind == TOK_CHAR || lexer_peek(l).kind == TOK_IDENT)
+            if (lexer_peek(l).kind == TOK_IDENT)
             {
-                Token label_tok = lexer_next(l);
-                if (label_tok.kind == TOK_CHAR)
-                {
-                    // Extract label name (strip quotes)
-                    char *label = xmalloc(label_tok.len);
-                    strncpy(label, label_tok.start + 1, label_tok.len - 2);
-                    label[label_tok.len - 2] = 0;
-                    n->break_stmt.target_label = label;
-                }
-                else
-                {
-                    n->break_stmt.target_label = token_strdup(label_tok);
-                }
+                n->break_stmt.target_label = token_strdup(lexer_next(l));
+            }
+            else if (lexer_peek(l).kind == TOK_CHAR)
+            {
+                // `'outer` read as the character literal `'o`, then `uter`: a label is a name.
+                zpanic_at(lexer_peek(l), "A label is a name, without a quote: 'break outer;'");
+                return NULL;
             }
             if (lexer_peek(l).kind == TOK_SEMICOLON)
             {
@@ -437,20 +408,15 @@ ASTNode *parse_statement(ParserContext *ctx, Lexer *l)
             ASTNode *n = ast_create(NODE_CONTINUE);
             n->token = continue_token;
             n->continue_stmt.target_label = NULL;
-            if (lexer_peek(l).kind == TOK_CHAR || lexer_peek(l).kind == TOK_IDENT)
+            if (lexer_peek(l).kind == TOK_IDENT)
             {
-                Token label_tok = lexer_next(l);
-                if (label_tok.kind == TOK_CHAR)
-                {
-                    char *label = xmalloc(label_tok.len);
-                    strncpy(label, label_tok.start + 1, label_tok.len - 2);
-                    label[label_tok.len - 2] = 0;
-                    n->continue_stmt.target_label = label;
-                }
-                else
-                {
-                    n->continue_stmt.target_label = token_strdup(label_tok);
-                }
+                n->continue_stmt.target_label = token_strdup(lexer_next(l));
+            }
+            else if (lexer_peek(l).kind == TOK_CHAR)
+            {
+                // `'outer` read as the character literal `'o`, then `uter`: a label is a name.
+                zpanic_at(lexer_peek(l), "A label is a name, without a quote: 'continue outer;'");
+                return NULL;
             }
             if (lexer_peek(l).kind == TOK_SEMICOLON)
             {
@@ -933,12 +899,27 @@ static ASTNode *parse_block_impl(ParserContext *ctx, Lexer *l, int is_value)
     return b;
 }
 
+// A block in a block takes stack frames for each level: the levels are bounded. They have a count
+// of their own, so the blocks around an expression do not use up the 64 levels of expressions.
+static ASTNode *parse_nested_block(ParserContext *ctx, Lexer *l, int is_value)
+{
+    if (++ctx->block_depth > MAX_BLOCK_DEPTH)
+    {
+        zpanic_at(lexer_peek(l), "Blocks nested too deep (max %d)", MAX_BLOCK_DEPTH);
+        ctx->block_depth--;
+        return NULL;
+    }
+    ASTNode *block = parse_block_impl(ctx, l, is_value);
+    ctx->block_depth--;
+    return block;
+}
+
 ASTNode *parse_block(ParserContext *ctx, Lexer *l)
 {
-    return parse_block_impl(ctx, l, 0);
+    return parse_nested_block(ctx, l, 0);
 }
 
 ASTNode *parse_value_block(ParserContext *ctx, Lexer *l)
 {
-    return parse_block_impl(ctx, l, 1);
+    return parse_nested_block(ctx, l, 1);
 }

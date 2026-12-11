@@ -32,6 +32,18 @@ impl TcpStream {
         if (n < 0) return Result<usize>::Err("Write failed");
         return Result<usize>::Ok((usize)n);
     }
+
+    fn write_all(self, buf: u8*, len: usize) -> Result<usize> {
+        let total_written: usize = 0;
+        while (total_written < len) {
+            let res = self.write(buf + total_written, len - total_written);
+            if (res.is_err()) return res;
+            let n = res.unwrap();
+            if (n == 0) return Result<usize>::Err("Write failed");
+            total_written = total_written + n;
+        }
+        return Result<usize>::Ok(total_written);
+    }
     
     fn close(self) {
         if (self.handle > 0) {

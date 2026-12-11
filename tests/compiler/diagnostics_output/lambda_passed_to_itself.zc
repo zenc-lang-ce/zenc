@@ -1,0 +1,9 @@
+// ARGS: check
+// A lambda whose parameter has no type, passed to itself: backward inference made the parameter's
+// type the lambda's own type, which then held itself, and printing it (the type mismatch below)
+// never ended (the compiler crashed). The parameter stays of unknown type.
+fn main() {
+    let f = x => 0;
+    let _r = f(f);
+    let _s: int = f;
+}

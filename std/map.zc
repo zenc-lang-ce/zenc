@@ -148,7 +148,15 @@ impl Map<V> {
             return;
         }
 
-        self.keys[idx] = strdup(key);
+        // With alloc_n, as remove and free release it with dealloc (strdup took it from malloc,
+        // which dealloc does not release under --misra).
+        let key_len = strlen(key);
+        let key_copy = alloc_n<char>(key_len + 1);
+        if (key_copy == NULL) {
+            panic("Map::put: out of memory");
+        }
+        memcpy(key_copy, key, key_len + 1);
+        self.keys[idx] = key_copy;
         self.vals[idx] = val;
         self.occupied[idx] = true;
         self.len = self.len + 1;

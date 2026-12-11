@@ -1,0 +1,56 @@
+   Compiling tests/compiler/diagnostics_output/integer_constant_range_wide.zc...
+warning: Integer constant -5 does not fit in 'u64' (64-bit)
+  --> tests/compiler/diagnostics_output/integer_constant_range_wide.zc:7:9
+   |
+7  |     let _a: u64 = -5;
+   |         ^ here
+   |
+warning: Integer constant 100000000 does not fit in 'i24' (24-bit)
+  --> tests/compiler/diagnostics_output/integer_constant_range_wide.zc:8:9
+   |
+8  |     let _b: i24 = 100000000;
+   |         ^ here
+   |
+warning: Integer constant -1 does not fit in 'u24' (24-bit)
+  --> tests/compiler/diagnostics_output/integer_constant_range_wide.zc:9:9
+   |
+9  |     let _c: u24 = -1;
+   |         ^ here
+   |
+warning: Integer constant 18446744073709551615 does not fit in 'i64' (64-bit)
+  --> tests/compiler/diagnostics_output/integer_constant_range_wide.zc:10:9
+   |
+10 |     let _d: i64 = 0xFFFFFFFFFFFFFFFF;
+   |         ^ here
+   |
+warning: Integer constant 9223372036854775808 does not fit in 'i64' (64-bit)
+  --> tests/compiler/diagnostics_output/integer_constant_range_wide.zc:11:9
+   |
+11 |     let _e: i64 = BIG;
+   |         ^ here
+   |
+warning: Integer constant 9223372036854775808 does not fit in 'u63' (63-bit)
+  --> tests/compiler/diagnostics_output/integer_constant_range_wide.zc:18:9
+   |
+18 |     let _f: u63 = 0x8000000000000000;
+   |         ^ here
+   |
+warning: Integer constant 9223372036854775808 does not fit in 'u63' (63-bit)
+  --> tests/compiler/diagnostics_output/integer_constant_range_wide.zc:19:9
+   |
+19 |     let _g: u63 = BIG;
+   |         ^ here
+   |
+warning: Integer constant -1 does not fit in 'u63' (63-bit)
+  --> tests/compiler/diagnostics_output/integer_constant_range_wide.zc:20:9
+   |
+20 |     let _h: u63 = -1;
+   |         ^ here
+   |
+warning: Integer constant 4611686018427387904 does not fit in 'i63' (63-bit)
+  --> tests/compiler/diagnostics_output/integer_constant_range_wide.zc:22:9
+   |
+22 |     let _i: i63 = 0x4000000000000000;
+   |         ^ here
+   |
+[exit 0]

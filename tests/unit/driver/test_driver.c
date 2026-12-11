@@ -63,3 +63,42 @@ UTEST(driver_compile, fails_on_an_error_found_while_generating_code)
     FILE *c_file = fopen(out, "r");
     ASSERT_TRUE(c_file == NULL);
 }
+
+// The descriptor the next file opened gets: the lowest free one, so a file that a compilation
+// leaves open shows up as a higher number.
+static int next_file_descriptor(const char *path)
+{
+    FILE *probe = fopen(path, "r");
+    if (!probe)
+    {
+        return -1;
+    }
+    int fd = fileno(probe);
+    fclose(probe);
+    return fd;
+}
+
+UTEST(driver_compile, closes_its_temporary_file)
+{
+    char path[] = "/tmp/zc_unit_driver_temp_file.zc";
+    char out[] = "/tmp/zc_unit_driver_temp_file.c";
+    FILE *f = fopen(path, "w");
+    ASSERT_TRUE(f != NULL);
+    fputs("fn main() -> int {\n    return 0;\n}\n", f);
+    fclose(f);
+
+    ZenCompiler compiler = {0};
+    compiler.config.input_file = path;
+    compiler.config.output_file = out;
+    compiler.config.mode_transpile = 1;
+    compiler.config.quiet = 1;
+    int before = next_file_descriptor(path);
+    ASSERT_NE(-1, before);
+    ASSERT_EQ(0, driver_compile(&compiler));
+    ASSERT_EQ(before, next_file_descriptor(path));
+
+    // Also when the compilation fails.
+    compiler.config.input_file = "no/such/file.zc";
+    ASSERT_EQ(1, driver_compile(&compiler));
+    ASSERT_EQ(before, next_file_descriptor(path));
+}

@@ -1,0 +1,19 @@
+// ARGS: check
+// Only a place can be assigned, also with `+=`: a `def` (read as its value), a literal, a call's
+// result or an operation has none. `zc check` accepted them, and the C compiler rejected them.
+def LIMIT = 10;
+
+fn twice(x: int) -> int {
+    return x * 2;
+}
+
+fn main() {
+    def step = 1;
+    step += 2;
+    LIMIT = 20;
+    1 = 2;
+    twice(1) = 3;
+    let a = 1;
+    (a + 1) = 4;
+    a += 1;
+}

@@ -41,18 +41,15 @@
 #endif
 
 // Path helpers
+// Whether `p`, a path that is not NULL, is absolute.
 static inline int z_is_abs_path(const char *p)
 {
-    if (!p)
-    {
-        return 0;
-    }
     if (p[0] == '/')
     {
         return 1;
     }
 #if ZC_OS_WINDOWS
-    if (p[0] == '\\' || (isalpha(p[0]) && p[1] == ':'))
+    if (p[0] == '\\' || (isalpha((unsigned char)p[0]) && p[1] == ':'))
     {
         return 1;
     }
@@ -157,6 +154,20 @@ ZEN_CONST
 const char *z_get_temp_dir(void);
 
 /**
+ * @brief Create a new directory, readable only by the user, under the temporary directory, with
+ *        a name that starts with `prefix` and cannot be guessed (mkdtemp on POSIX).
+ * @param out Receives the path of the directory.
+ * @return 0 on success, -1 otherwise.
+ */
+int z_make_private_temp_dir(const char *prefix, char *out, size_t size);
+
+/**
+ * @brief Remove an empty directory.
+ * @return 0 on success, -1 otherwise.
+ */
+int z_remove_directory(const char *path);
+
+/**
  * @brief Get current process ID.
  */
 int z_get_pid(void);
@@ -246,6 +257,17 @@ int z_path_has_extension(const char *path, const char *ext);
  * @return Exit code of the process.
  */
 int z_run_command(char *const argv[]);
+
+/** @brief The number of processors online (at least 1). */
+int z_cpu_count(void);
+
+/**
+ * @brief Runs the `count` commands `argvs` (each NULL-terminated, no shell), up to `jobs` at a
+ *        time (one after another on Windows), and waits for all of them.
+ * @param failed Set, for each command, to 1 when it did not exit with 0 (may be NULL).
+ * @return 0 when every command exited with 0; otherwise 1.
+ */
+int z_run_commands(char *const *const argvs[], int count, int jobs, int *failed);
 
 /**
  * @brief Run a command securely and capture its stdout.

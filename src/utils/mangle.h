@@ -57,5 +57,10 @@ char *mangle_generic_name(const char *base, char **args, int count);
  * @brief The C name of the vtable of a trait for a struct: `Struct__Trait__VTable`.
  */
 char *mangle_vtable_symbol(const char *struct_name, const char *trait_name);
+/**
+ * @brief The C name of a lambda: `owner__lambda_N`, the C name of the function, test or global
+ *        that holds it and its place among the lambdas there. Without merging underscores.
+ */
+char *mangle_lambda_symbol(const char *owner_c_name, int number);
 
 #endif // UTILS_MANGLE_H

@@ -68,7 +68,7 @@ for /f "usebackq delims=" %%i in ("src-sources.txt") do (
         %CC% %CFLAGS% -c %%i -o obj\%%~ni.o
         if errorlevel 1 (
             echo Build failed!
-            exit /b 1
+            goto :fail
         )
         set "SRC=%%i"
         set GROUP=base
@@ -85,7 +85,7 @@ for /f "usebackq delims=" %%i in ("src-sources.txt") do (
 %CC% %CFLAGS% @obj/base.rsp @obj/common.rsp @obj/driver.rsp -o zc.exe %LIBS%
 if errorlevel 1 (
     echo Build failed!
-    exit /b 1
+    goto :fail
 )
 echo Build success! zc.exe created.
 
@@ -97,12 +97,12 @@ for %%t in ("zc-lsp lsp main_lsp zen" "zc-format zen main_format none" "zc-repl 
         %CC% %CFLAGS% -c src/tools/%%c.c -o obj\%%c.o
         if errorlevel 1 (
             echo Build failed for %%a.
-            exit /b 1
+            goto :fail
         )
         %CC% %CFLAGS% @obj/base.rsp @obj/common.rsp @obj/%%b.rsp @obj/%%d.rsp obj/%%c.o -o %%a.exe %LIBS%
         if errorlevel 1 (
             echo Build failed for %%a.
-            exit /b 1
+            goto :fail
         )
         echo Build success: %%a.exe created.
     )
@@ -120,8 +120,14 @@ for %%f in (plugins\*.zc) do (
     .\zc.exe build %%f -shared -o %%~dpnf.dll
     if errorlevel 1 (
         echo Plugin build failed for %%f
-        exit /b 1
+        goto :fail
     )
 )
 
+rem A failed command jumps to :fail. `endlocal` restores the environment and `exit /b` gives
+rem build.bat's caller the failure status.
 :end
+endlocal & exit /b 0
+
+:fail
+endlocal & exit /b 1

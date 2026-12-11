@@ -246,8 +246,17 @@ void emit_preamble(ParserContext *ctx)
              "#define __zenc_expect(cond, ...) if (!(cond)) { fprintf(stderr, \"  %s:%d: "
              "Expectation failed: \", __FILE__, __LINE__); fprintf(stderr, __VA_ARGS__); "
              "fprintf(stderr, \"\\n\"); _zc_test_failures++; }\n");
-        EMIT(ctx, "static __attribute__((unused)) int _zc_test_failures = 0;\n");
-        EMIT(ctx, "static __attribute__((unused)) int _zc_in_test = 0;\n");
+        if (cg_is_split(ctx))
+        {
+            // One count for every unit: an assert fails in a function of any module. The unit of
+            // the program defines them (codegen_c_program).
+            EMIT(ctx, "extern int _zc_test_failures;\nextern int _zc_in_test;\n");
+        }
+        else
+        {
+            EMIT(ctx, "static __attribute__((unused)) int _zc_test_failures = 0;\n");
+            EMIT(ctx, "static __attribute__((unused)) int _zc_in_test = 0;\n");
+        }
 
         // C++ compatible readln helper
         if (ctx->config->use_cpp)

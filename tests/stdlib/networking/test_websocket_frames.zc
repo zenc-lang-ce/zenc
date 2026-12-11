@@ -1,0 +1,425 @@
+// test_websocket_frames: WebSocket::recv reads every frame to its end, answers pings and closes, joins fragments, answers a frame or message it cannot accept with a close and its status code, and ends the connection on every error
+import "std/net/websocket.zc"
+import "std/thread.zc"
+
+fn accept_ws(port: int) -> WebSocket {
+    let l = TcpListener::bind("127.0.0.1", port).unwrap();
+    let stream = l.accept().unwrap();
+    let req: char[1024];
+    stream.read(&req[0], 1024);
+    return WebSocket::handshake(stream, String::new("dGhlIHNhbXBsZSBub25jZQ==")).unwrap();
+}
+
+fn connect_ws(port: int) -> TcpStream {
+    sleep_ms(100);
+    let c = TcpStream::connect("127.0.0.1", port).unwrap();
+    let req = "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    c.write((u8*)req, strlen(req));
+    let buf: char[1024];
+    c.read(&buf[0], 1024);
+    return c;
+}
+
+fn write_all(c: TcpStream*, data: u8*, len: usize) {
+    let done: usize = 0;
+    while (done < len) {
+        done = done + c.write(data + done, len - done).unwrap();
+    }
+}
+
+// Sends one masked frame, as a client does. `b0` holds FIN and the opcode.
+fn send_frame(c: TcpStream*, b0: u8, payload: char*, len: usize) {
+    let mask: u8[4] = [0x37, 0xfa, 0x21, 0x3d];
+    let frame = alloc_n<u8>(14 + len);
+    let pos: usize = 0;
+    frame[0] = b0;
+    if (len <= 125) {
+        frame[1] = (u8)(0x80 | len);
+        pos = 2;
+    } else if (len <= 65535) {
+        frame[1] = 0x80 | 126;
+        frame[2] = (u8)(len >> 8);
+        frame[3] = (u8)(len & 0xFF);
+        pos = 4;
+    } else {
+        frame[1] = 0x80 | 127;
+        let len64 = (u64)len;
+        for (let i = 0; i < 8; i = i + 1) {
+            frame[2 + i] = (u8)((len64 >> ((7 - i) * 8)) & 0xFF);
+        }
+        pos = 10;
+    }
+    for (let i = 0; i < 4; i = i + 1) {
+        frame[pos + i] = mask[i];
+    }
+    pos = pos + 4;
+    for (let i: usize = 0; i < len; i = i + 1) {
+        frame[pos + i] = (u8)payload[i] ^ mask[i % 4];
+    }
+    write_all(c, frame, pos + len);
+    dealloc<u8>(frame);
+}
+
+// Reads one short unmasked frame sent by the server; returns its first byte.
+fn read_reply(c: TcpStream*, payload: char*, len: usize*) -> u8 {
+    let head: u8[2];
+    c.read_exact((char*)&head[0], 2).unwrap();
+    *len = (usize)(head[1] & 0x7F);
+    c.read_exact(payload, *len).unwrap();
+    payload[*len] = 0;
+    return head[0];
+}
+
+fn recv_is(ws: WebSocket*, text: char*) -> bool {
+    let r = ws.recv();
+    if (r.is_err()) {
+        return false;
+    }
+    let m = r.unwrap();
+    return m.eq_str(text);
+}
+
+fn recv_err_is(ws: WebSocket*, err: char*) -> bool {
+    let r = ws.recv();
+    return r.is_err() && strcmp(r.err, err) == 0;
+}
+
+// Whether the server's next frame is a close with the status code `code`.
+fn reply_is_close(c: TcpStream*, code: int) -> bool {
+    let reply: char[128];
+    let len: usize = 0;
+    let op = read_reply(c, &reply[0], &len);
+    return op == 0x88 && len == 2 && (((int)(u8)reply[0] << 8) | (int)(u8)reply[1]) == code;
+}
+
+test "a ping is answered with a pong, and the next message is read" {
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9201);
+        assert(recv_is(&ws, "hi"), "recv after a ping should return the next message");
+    }).unwrap();
+    let c = connect_ws(9201);
+    send_frame(&c, 0x89, "abcd", 4);
+    send_frame(&c, 0x81, "hi", 2);
+    let reply: char[128];
+    let len: usize = 0;
+    assert(read_reply(&c, &reply[0], &len) == 0x8A, "the answer to a ping should be a pong");
+    assert(len == 4 && strcmp(&reply[0], "abcd") == 0, "the pong should carry the payload of the ping");
+    t.join();
+    c.close();
+}
+
+test "a pong is skipped, and a binary message is answered with a close 1003" {
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9202);
+        assert(recv_err_is(&ws, "Not text"), "a binary message should give Not text");
+        assert(recv_err_is(&ws, "Closed"), "recv after a binary message should give Closed");
+    }).unwrap();
+    let c = connect_ws(9202);
+    send_frame(&c, 0x8A, "xyz", 3);
+    send_frame(&c, 0x02, "ab", 2);
+    assert(reply_is_close(&c, 1003), "a binary message should be answered with close 1003");
+    t.join();
+    c.close();
+}
+
+test "a fragmented message is joined, with a ping between its fragments" {
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9203);
+        assert(recv_is(&ws, "hello"), "the fragments should be joined");
+        assert(recv_is(&ws, "next"), "recv should then return the next message");
+    }).unwrap();
+    let c = connect_ws(9203);
+    send_frame(&c, 0x01, "he", 2);
+    send_frame(&c, 0x89, "", 0);
+    send_frame(&c, 0x00, "l", 1);
+    send_frame(&c, 0x80, "lo", 2);
+    send_frame(&c, 0x81, "next", 4);
+    let reply: char[128];
+    let len: usize = 0;
+    assert(read_reply(&c, &reply[0], &len) == 0x8A && len == 0, "an empty ping should get an empty pong");
+    t.join();
+    c.close();
+}
+
+test "frames with a 16-bit and a 64-bit length are read" {
+    let n: usize = 70000;
+    let big = alloc_n<char>(n + 1);
+    for (let i: usize = 0; i < n; i = i + 1) {
+        big[i] = 'a' + (char)(i % 26);
+    }
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9204);
+        let r1 = ws.recv();
+        assert(r1.is_ok(), "a 300-byte message should be read");
+        let m1 = r1.unwrap();
+        assert(m1.length() == 300, "the 300-byte message should be whole");
+        let r2 = ws.recv();
+        assert(r2.is_ok(), "a 70000-byte message should be read");
+        let m2 = r2.unwrap();
+        assert(m2.length() == 70000 && m2.vec.get(69999) == 'a' + (char)(69999 % 26), "the 70000-byte message should be whole");
+        assert(recv_is(&ws, "hi"), "recv should then return the next message");
+    }).unwrap();
+    let c = connect_ws(9204);
+    send_frame(&c, 0x81, big, 300);
+    send_frame(&c, 0x81, big, n);
+    send_frame(&c, 0x81, "hi", 2);
+    t.join();
+    c.close();
+    dealloc<char>(big);
+}
+
+test "a frame larger than 16 MiB is answered with a close 1009, without reading its payload" {
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9205);
+        assert(recv_err_is(&ws, "Frame too large"), "a frame over 16 MiB should be rejected");
+        assert(recv_err_is(&ws, "Closed"), "recv after a frame over 16 MiB should give Closed");
+    }).unwrap();
+    let c = connect_ws(9205);
+    // Only the header of a text frame of 4 GiB: the server must not wait for the payload.
+    let head: u8[14] = [0x81, 0xFF, 0, 0, 0, 1, 0, 0, 0, 0, 0x37, 0xfa, 0x21, 0x3d];
+    write_all(&c, &head[0], 14);
+    assert(reply_is_close(&c, 1009), "a frame over 16 MiB should be answered with close 1009");
+    t.join();
+    c.close();
+}
+
+test "a close is answered with a close that carries its status code" {
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9206);
+        assert(recv_err_is(&ws, "Closed"), "recv of a close should give Closed");
+    }).unwrap();
+    let c = connect_ws(9206);
+    let close: char[5] = [0x03, 0xE8, 'b', 'y', 'e'];
+    send_frame(&c, 0x88, &close[0], 5);
+    let reply: char[128];
+    let len: usize = 0;
+    assert(read_reply(&c, &reply[0], &len) == 0x88, "the answer to a close should be a close");
+    assert(len == 2 && (u8)reply[0] == 0x03 && (u8)reply[1] == 0xE8, "the close should carry the status code 1000");
+    t.join();
+    c.close();
+}
+
+test "a message larger than 16 MiB in fragments under 16 MiB is rejected" {
+    let n: usize = 9437184;
+    let big = alloc_n<char>(n);
+    for (let i: usize = 0; i < n; i = i + 1) {
+        big[i] = 'a';
+    }
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9207);
+        assert(recv_err_is(&ws, "Message too large"), "a message over 16 MiB should be rejected");
+        assert(recv_err_is(&ws, "Closed"), "recv after a message over 16 MiB should give Closed");
+    }).unwrap();
+    let c = connect_ws(9207);
+    // The second fragment passes 16 MiB and has no FIN: the rest of the message is not read.
+    send_frame(&c, 0x01, big, n);
+    send_frame(&c, 0x00, big, n);
+    assert(reply_is_close(&c, 1009), "a message over 16 MiB should be answered with close 1009");
+    t.join();
+    c.close();
+    dealloc<char>(big);
+}
+
+// Sends `count` frames with the first bytes in `b0s` and the same payload; the
+// last one breaks the protocol. `recv` should give `err` and answer with a
+// close with the status code 1002.
+fn fails_with_1002(port: int, err: char*, b0s: u8*, count: usize, payload: char*, len: usize) -> bool {
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(port);
+        assert(recv_err_is(&ws, err), "a frame that breaks the protocol should give its error");
+    }).unwrap();
+    let c = connect_ws(port);
+    for (let i: usize = 0; i < count; i = i + 1) {
+        send_frame(&c, b0s[i], payload, len);
+    }
+    let ok = reply_is_close(&c, 1002);
+    t.join();
+    c.close();
+    return ok;
+}
+
+fn protocol_error(port: int, b0: u8, payload: char*, len: usize) -> bool {
+    return fails_with_1002(port, "Protocol error", &b0, 1, payload, len);
+}
+
+test "a control frame longer than 125 bytes is a protocol error" {
+    let big: char[126];
+    for (let i = 0; i < 126; i = i + 1) {
+        big[i] = 'x';
+    }
+    assert(protocol_error(9208, 0x89, &big[0], 126), "a ping of 126 bytes should be answered with close 1002");
+    assert(protocol_error(9209, 0x8A, &big[0], 126), "a pong of 126 bytes should be answered with close 1002");
+    assert(protocol_error(9210, 0x88, &big[0], 126), "a close of 126 bytes should be answered with close 1002");
+}
+
+test "a control frame without FIN is a protocol error" {
+    assert(protocol_error(9211, 0x09, "ab", 2), "a ping without FIN should be answered with close 1002");
+}
+
+test "a close with a 1-byte payload is a protocol error" {
+    let one: char[1] = [0x03];
+    assert(protocol_error(9212, 0x88, &one[0], 1), "a close of 1 byte should be answered with close 1002");
+}
+
+test "a ping of 125 bytes is answered" {
+    let big: char[126];
+    for (let i = 0; i < 125; i = i + 1) {
+        big[i] = 'y';
+    }
+    big[125] = 0;
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9213);
+        assert(recv_is(&ws, "hi"), "recv after a ping of 125 bytes should return the next message");
+    }).unwrap();
+    let c = connect_ws(9213);
+    send_frame(&c, 0x89, &big[0], 125);
+    send_frame(&c, 0x81, "hi", 2);
+    let reply: char[128];
+    let len: usize = 0;
+    assert(read_reply(&c, &reply[0], &len) == 0x8A && len == 125, "a ping of 125 bytes should get a pong of 125 bytes");
+    t.join();
+    c.close();
+}
+
+test "a continuation without a message is a protocol error" {
+    let b0s: u8[1] = [0x80];
+    assert(fails_with_1002(9214, "Continuation without a message", &b0s[0], 1, "hi", 2), "a continuation without a message should be answered with close 1002");
+    let mid: u8[1] = [0x00];
+    assert(fails_with_1002(9215, "Continuation without a message", &mid[0], 1, "x", 1), "a continuation without FIN and without a message should be answered with close 1002");
+}
+
+test "a new message before the end of the last one is a protocol error" {
+    let b0s: u8[2] = [0x01, 0x81];
+    assert(fails_with_1002(9216, "New message before the end of the last one", &b0s[0], 2, "ab", 2), "a text frame inside a text message should be answered with close 1002");
+    let bin: u8[2] = [0x01, 0x82];
+    assert(fails_with_1002(9217, "New message before the end of the last one", &bin[0], 2, "ab", 2), "a binary frame inside a text message should be answered with close 1002");
+}
+
+test "a reserved opcode is a protocol error" {
+    let data: u8[1] = [0x83];
+    assert(fails_with_1002(9218, "Unknown opcode", &data[0], 1, "ab", 2), "the reserved opcode 0x3 should be answered with close 1002");
+    let data7: u8[1] = [0x87];
+    assert(fails_with_1002(9219, "Unknown opcode", &data7[0], 1, "", 0), "the reserved opcode 0x7 should be answered with close 1002");
+    let ctl: u8[1] = [0x8B];
+    assert(fails_with_1002(9220, "Unknown opcode", &ctl[0], 1, "ab", 2), "the reserved control opcode 0xB should be answered with close 1002");
+    let ctlf: u8[1] = [0x8F];
+    assert(fails_with_1002(9221, "Unknown opcode", &ctlf[0], 1, "", 0), "the reserved control opcode 0xF should be answered with close 1002");
+}
+
+// Sends one frame; `recv` should give `err` and answer with a close with the
+// status code `code`.
+fn fails_with_close(port: int, err: char*, b0: u8, payload: char*, len: usize, code: int) -> bool {
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(port);
+        assert(recv_err_is(&ws, err), "the frame should give its error");
+    }).unwrap();
+    let c = connect_ws(port);
+    send_frame(&c, b0, payload, len);
+    let ok = reply_is_close(&c, code);
+    t.join();
+    c.close();
+    return ok;
+}
+
+test "a text message that is not UTF-8 is answered with a close 1007" {
+    let bad: u8[2] = [0xC3, 0x28];
+    assert(fails_with_close(9222, "Invalid UTF-8", 0x81, (char*)&bad[0], 2, 1007), "C3 28 should be answered with close 1007");
+    let cut: u8[1] = [0xE2];
+    assert(fails_with_close(9223, "Invalid UTF-8", 0x81, (char*)&cut[0], 1, 1007), "a code point cut short at the end should be answered with close 1007");
+}
+
+test "a code point split between two fragments is read" {
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9224);
+        assert(recv_is(&ws, "caf\xC3\xA9"), "the two halves of a code point should be joined");
+    }).unwrap();
+    let c = connect_ws(9224);
+    let first: u8[4] = ['c', 'a', 'f', 0xC3];
+    let second: u8[1] = [0xA9];
+    send_frame(&c, 0x01, (char*)&first[0], 4);
+    send_frame(&c, 0x80, (char*)&second[0], 1);
+    t.join();
+    c.close();
+}
+
+test "a close with a status code that is not allowed is answered with a close 1002" {
+    let c999: u8[2] = [0x03, 0xE7];
+    assert(fails_with_close(9225, "Invalid close code", 0x88, (char*)&c999[0], 2, 1002), "a close 999 should be answered with close 1002");
+    let c1005: u8[2] = [0x03, 0xED];
+    assert(fails_with_close(9226, "Invalid close code", 0x88, (char*)&c1005[0], 2, 1002), "a close 1005 should be answered with close 1002");
+    let c2999: u8[2] = [0x0B, 0xB7];
+    assert(fails_with_close(9227, "Invalid close code", 0x88, (char*)&c2999[0], 2, 1002), "a close 2999 should be answered with close 1002");
+}
+
+test "a close with a code for applications is answered with the same code" {
+    let c3000: u8[2] = [0x0B, 0xB8];
+    assert(fails_with_close(9228, "Closed", 0x88, (char*)&c3000[0], 2, 3000), "a close 3000 should be answered with close 3000");
+}
+
+test "a close whose reason is not UTF-8 is answered with a close 1007" {
+    let reason: u8[3] = [0x03, 0xE8, 0xFF];
+    assert(fails_with_close(9229, "Invalid UTF-8", 0x88, (char*)&reason[0], 3, 1007), "a reason with the byte FF should be answered with close 1007");
+}
+
+// After an error, `recv` and `send` touch the stream no more: the frame the
+// client sent next is still unread.
+fn next_frame_unread(ws: WebSocket*) -> bool {
+    let head: u8[2];
+    ws.stream.read_exact((char*)&head[0], 2).unwrap();
+    let rest: char[130];
+    ws.stream.read_exact(&rest[0], 4 + (usize)(head[1] & 0x7F)).unwrap();
+    return head[0] == 0x81;
+}
+
+test "after a protocol error, recv and send return Closed" {
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9230);
+        assert(recv_err_is(&ws, "Unknown opcode"), "a reserved opcode should give Unknown opcode");
+        assert(recv_err_is(&ws, "Closed"), "recv after a protocol error should give Closed");
+        assert(ws.send(String::new("late")).is_err(), "send after a protocol error should fail");
+        assert(next_frame_unread(&ws), "recv after a protocol error should not read the next frame");
+    }).unwrap();
+    let c = connect_ws(9230);
+    send_frame(&c, 0x83, "x", 1);
+    send_frame(&c, 0x81, "after error", 11);
+    assert(reply_is_close(&c, 1002), "a reserved opcode should be answered with close 1002");
+    t.join();
+    c.close();
+}
+
+test "after a close, recv and send return Closed" {
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9231);
+        assert(recv_err_is(&ws, "Closed"), "a close should give Closed");
+        assert(recv_err_is(&ws, "Closed"), "recv after a close should give Closed");
+        assert(ws.send(String::new("late")).is_err(), "send after a close should fail");
+        assert(next_frame_unread(&ws), "recv after a close should not read the next frame");
+    }).unwrap();
+    let c = connect_ws(9231);
+    let code: u8[2] = [0x03, 0xE8];
+    send_frame(&c, 0x88, (char*)&code[0], 2);
+    send_frame(&c, 0x81, "after close", 11);
+    assert(reply_is_close(&c, 1000), "a close 1000 should be answered with close 1000");
+    t.join();
+    c.close();
+}
+
+test "a frame with a reserved bit set is a protocol error" {
+    assert(protocol_error(9232, 0xC1, "hi", 2), "a text frame with RSV1 should be answered with close 1002");
+    assert(protocol_error(9233, 0xA1, "hi", 2), "a text frame with RSV2 should be answered with close 1002");
+    assert(protocol_error(9234, 0x91, "hi", 2), "a text frame with RSV3 should be answered with close 1002");
+    assert(protocol_error(9235, 0xC9, "", 0), "a ping with RSV1 should be answered with close 1002");
+}
+
+test "a frame that is not masked is a protocol error" {
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9236);
+        assert(recv_err_is(&ws, "Protocol error"), "a frame that is not masked should give Protocol error");
+    }).unwrap();
+    let c = connect_ws(9236);
+    let frame: u8[4] = [0x81, 0x02, 'h', 'i'];
+    write_all(&c, &frame[0], 4);
+    assert(reply_is_close(&c, 1002), "a frame that is not masked should be answered with close 1002");
+    t.join();
+    c.close();
+}

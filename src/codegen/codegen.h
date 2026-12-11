@@ -157,6 +157,11 @@ void emit_auto_declaration(ParserContext *ctx, ASTNode *expr, const char *declar
  */
 void emit_variant_constructor_params(ParserContext *ctx, Type *tuple);
 /**
+ * @brief Writes one parameter of a variant's constructor. An array is written as the pointer to
+ *        its element that C makes of it, which needs no definition of the element's type.
+ */
+void emit_variant_constructor_param(ParserContext *ctx, Type *t, const char *name);
+/**
  * @brief Writes the start of the declaration of a function, `declarator` (its name, or `(*name)`
  *        for a function pointer), returning `ret`, up to the `(` of its parameters. Returns what
  *        the return type writes after their `)`: "" but for one that returns a function pointer,
@@ -172,6 +177,11 @@ void emit_func_signature(ParserContext *ctx, ASTNode *func, const char *name_ove
  *        Otherwise NULL.
  */
 const char *omissible_function_name(ParserContext *ctx, ASTNode *func, const char *name_override);
+/**
+ * @brief The name of `func` in C: its link_name, or function_c_name (name_override instead, when
+ *        given) made safe for C.
+ */
+const char *func_c_name(ParserContext *ctx, ASTNode *func, const char *name_override);
 /**
  * @brief Mark the start and the end of the prototype of `func` in the C file being written,
  *        when a whole program may leave the function out; remove_unused_prototypes reads them.
@@ -211,6 +221,12 @@ int emit_move_invalidation(ParserContext *ctx, ASTNode *node);
  * variable's drop flag, or zeroes the field. Returns 0 when it emitted nothing. */
 int emit_moved_out(ParserContext *ctx, ASTNode *node);
 void codegen_expression_with_move(ParserContext *ctx, ASTNode *node);
+// A value where C initializes an object with it, after the `=` of a declaration: an array literal
+// is a brace list there, and an expression anywhere else (handle_expr_array_literal).
+void emit_initializer(ParserContext *ctx, ASTNode *value);
+// The same for a member of a brace list (a struct's field, a tuple's or an array's element),
+// whose value is moved out of where it was if it needs dropping.
+void emit_member(ParserContext *ctx, ASTNode *value);
 void emit_mangled_name(ParserContext *ctx, const char *base, const char *method);
 int is_enum_type(ParserContext *ctx, Type *t);
 
@@ -229,6 +245,103 @@ void emit_trait_defs(ParserContext *ctx, ASTNode *node, VisitedModules **visited
 void emit_trait_wrappers(ParserContext *ctx, ASTNode *node, VisitedModules **visited);
 void emit_enum_protos(ParserContext *ctx, ASTNode *node);
 void emit_globals(ParserContext *ctx, ASTNode *node, VisitedModules **visited);
+// The C split into units (--split-c; codegen_units.c). Without it, these do nothing and the
+// unit names are not used.
+/** @brief A unit of a split C, `<split dir>/<name>.c`; ctx->cg.split_units lists them. */
+typedef struct CodegenUnit
+{
+    char *name;
+    FILE *file; ///< NULL once codegen has finished (cg_end_split), and for a clean unit.
+    int clean;  ///< Not written again (--incremental): its cached C serves.
+    /// The headers it includes, by name (`<split dir>/<name>.h`): zc-types, then the prototypes
+    /// of the modules it may call and of the instances.
+    char **includes;
+    int include_count;
+    char *text; ///< What codegen wrote, once it has finished; NULL for a clean unit.
+    size_t length;
+    struct CodegenUnit *next;
+} CodegenUnit;
+
+/** @brief A header of prototypes of a split C: one per module and per instance unit. */
+typedef struct CodegenHeader
+{
+    char *name;
+    FILE *file; ///< NULL once codegen has finished.
+    char *text; ///< What codegen wrote, once it has finished.
+    size_t length;
+    struct CodegenHeader *next;
+} CodegenHeader;
+
+/** @brief Whether the C is split into units (--split-c). */
+int cg_is_split(ParserContext *ctx);
+/**
+ * @brief Before a function defined in the header so every unit has it (an enum's constructors,
+ *        a trait's dispatch, an @inline function): `static inline ` when the C is split.
+ */
+const char *header_definition_prefix(ParserContext *ctx);
+/** @brief At the start of the program: the file the emitter writes to is the header. */
+void cg_begin_split(ParserContext *ctx);
+/** @brief What is written from now on goes to the header of types (zc-types.h). */
+void cg_use_header(ParserContext *ctx);
+/**
+ * @brief What is written from now on goes to the header of prototypes of the unit `unit`
+ *        (`<unit>.h`): the prototypes, `extern` globals and vtables that other units call.
+ */
+void cg_use_prototypes(ParserContext *ctx, const char *unit);
+/**
+ * @brief Whether the module of the unit `unit` has an impl for a type of another module: it acts
+ *        where nothing imports it, so every unit includes its prototypes.
+ */
+int cg_has_foreign_impl(ParserContext *ctx, const char *unit);
+/** @brief What is written from now on goes to the unit `unit` (`<split dir>/<unit>.c`). */
+void cg_use_unit(ParserContext *ctx, const char *unit);
+/**
+ * @brief At the end of the program: closes the units (ctx->cg.split_units keeps their names) and
+ *        writes to the header again.
+ */
+void cg_end_split(ParserContext *ctx);
+/**
+ * @brief Whether the unit `unit` is clean (--incremental): its cached C serves, and codegen does
+ *        not write it again.
+ */
+int cg_unit_is_clean(ParserContext *ctx, const char *unit);
+/** @brief Whether the unit of `node` (declaration_unit) is clean. */
+int cg_declaration_is_clean(ParserContext *ctx, ASTNode *node);
+/**
+ * @brief Writes every unit and header of prototypes codegen made in memory to the split
+ *        directory (--split-c; --incremental writes only those that changed).
+ */
+void cg_save_split_files(ParserContext *ctx);
+/** @brief The unit of the module in `file`: its module_tag. */
+const char *module_unit(ParserContext *ctx, const char *file);
+/** @brief The unit of the file the program starts in. */
+const char *program_unit(ParserContext *ctx);
+/** @brief The name of the instance unit number `index` (`zc-inst-<index>`). */
+const char *instance_unit_name(int index);
+/** @brief The unit of the generic instance named `instance_c_name` (one of a few, by its name). */
+const char *instance_unit(const char *instance_c_name);
+/**
+ * @brief The unit a function, impl, struct or enum goes to: its instance's, if it is one, or its
+ *        module's.
+ */
+const char *declaration_unit(ParserContext *ctx, ASTNode *node);
+
+/**
+ * @brief Gives every lambda its owner and its number (lambda_c_name), and every test of `nodes`
+ *        its number in its file (test_c_name), before any of them is written. The owner of a lambda
+ * is the function (instances and methods included), test or global whose code holds it.
+ */
+void name_lambdas(ParserContext *ctx, ASTNode *nodes);
+/**
+ * @brief The C name of `lambda`: `owner__lambda_N` (mangle_lambda_symbol). Its closure context
+ *        and its drop function add `_Ctx` and `_drop`.
+ */
+char *lambda_c_name(ParserContext *ctx, ASTNode *lambda);
+/**
+ * @brief The C name of the test `test`: `_z_test__<module>_N`, the module_tag of its file and
+ *        its place among the tests of that file (name_lambdas).
+ */
+char *test_c_name(ParserContext *ctx, ASTNode *test);
 void emit_lambda_defs(ParserContext *ctx);
 void emit_protos(ParserContext *ctx, ASTNode *node, VisitedModules **visited);
 void emit_impl_vtables(ParserContext *ctx);

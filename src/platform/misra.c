@@ -235,7 +235,9 @@ void misra_check_shift_amount(ParserContext *ctx, long long amount, int width, T
 
 void misra_check_pointer_conversion(ParserContext *ctx, Type *target, Type *source, Token token)
 {
-    if (!ctx->config->misra_mode)
+    // A value can be without a type: the result of a C function the program knows only from an
+    // included header. Then there is nothing to compare.
+    if (!ctx->config->misra_mode || !target || !source)
     {
         return;
     }
@@ -1090,7 +1092,7 @@ void misra_check_preprocessor_expression_parser(struct ParserContext *ctx, Token
     const char *p = expression;
     while (*p)
     {
-        while (*p && !isalpha(*p) && *p != '_')
+        while (*p && !isalpha((unsigned char)*p) && *p != '_')
         {
             p++;
         }
@@ -1100,7 +1102,7 @@ void misra_check_preprocessor_expression_parser(struct ParserContext *ctx, Token
         }
 
         const char *start = p;
-        while (isalnum(*p) || *p == '_')
+        while (isalnum((unsigned char)*p) || *p == '_')
         {
             p++;
         }
@@ -1117,11 +1119,11 @@ void misra_check_preprocessor_expression_parser(struct ParserContext *ctx, Token
         // Skip 'defined' operator
         if (strcmp(name, "defined") == 0)
         {
-            while (*p && !isalnum(*p) && *p != '_')
+            while (*p && !isalnum((unsigned char)*p) && *p != '_')
             {
                 p++;
             }
-            while (*p && (isalnum(*p) || *p == '_'))
+            while (*p && (isalnum((unsigned char)*p) || *p == '_'))
             {
                 p++;
             }
@@ -1259,9 +1261,8 @@ void misra_check_reserved_identifier(struct ParserContext *ctx, const char *name
 }
 
 void misra_check_unsigned_wrap(struct ParserContext *ctx, OperatorKind op, long long left,
-                               long long right, long long res, struct Type *type, Token token)
+                               long long right, struct Type *type, Token token)
 {
-    (void)res;
     if (!ctx->config->misra_mode || !type)
     {
         return;

@@ -1,0 +1,28 @@
+// compiler/check_clean: `zc check` must accept this file with no errors.
+// An array literal where a fixed-size array of another integer type, or a pointer to one, is
+// expected takes that type: as an argument, in a `let`, as a struct's field.
+struct Packet {
+    bytes: [u8; 3];
+}
+
+fn sum_bytes(a: [u8; 3]) -> int {
+    return (int)a[0] + (int)a[1] + (int)a[2];
+}
+
+fn widest(a: [i64; 2]) -> i64 {
+    return a[0] > a[1] ? a[0] : a[1];
+}
+
+fn second_byte(p: u8*) -> int {
+    return (int)p[1];
+}
+
+test "an array literal takes the array type expected" {
+    assert(sum_bytes([1, 2, 3]) == 6, "sum_bytes([1, 2, 3]) should add three u8");
+    assert(widest([5, 9]) == 9, "widest([5, 9]) should compare two i64");
+    let local: [u8; 3] = [4, 5, 6];
+    assert(sum_bytes(local) == 15, "a [u8; 3] local should hold its literal's elements");
+    assert(second_byte([1, 2]) == 2, "second_byte([1, 2]) should read the second u8");
+    let p = Packet{bytes: [7, 8, 9]};
+    assert(sum_bytes(p.bytes) == 24, "a [u8; 3] field should hold its literal's elements");
+}

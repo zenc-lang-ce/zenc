@@ -1,0 +1,2 @@
+// A file with a global named as the one of the test that imports it without an alias.
+let shared_count: int = 5;

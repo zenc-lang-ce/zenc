@@ -21,9 +21,15 @@ typedef enum
 
 // The value of `left op right` on 64-bit integers, as C computes it but without its undefined
 // behaviour: `+`, `-`, `*` and `<<` wrap around, and the cases C leaves undefined are reported
-// instead. Comparisons and `&&`/`||` give 0 or 1. Constant folding and the comptime interpreter
-// share it.
-FoldResult fold_int_binary(OperatorKind op, long long left, long long right, long long *out);
+// instead. Comparisons and `&&`/`||` give 0 or 1. With `is_unsigned` the operands are the bits of
+// unsigned 64-bit values (a u64 of 2^63 or more is a negative long long): `>>`, `/`, `%` and the
+// comparisons work on them as unsigned. Constant folding and the comptime interpreter share it.
+FoldResult fold_int_binary(OperatorKind op, long long left, long long right, int is_unsigned,
+                           long long *out);
+
+// Whether `value`, the folded value of the constant expression `node`, negative as a long long,
+// is a value of 2^63 or more (`0xFFFFFFFFFFFFFFFF`) rather than a negative one (`-5`).
+int const_int_is_huge(ASTNode *node, long long value);
 // The value of `op operand` on a 64-bit integer: `-` (wrapping), `+`, `~` and `!`.
 FoldResult fold_int_unary(OperatorKind op, long long operand, long long *out);
 

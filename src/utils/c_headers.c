@@ -955,6 +955,118 @@ static int declaration_start(const Statement *statement, const CToken *tokens, i
     return start;
 }
 
+// Words that leave a top-level statement without a definition of external linkage.
+static const char *const NOT_EXTERNAL_WORDS[] = {"typedef",        "extern",        "static",
+                                                 "inline",         "__inline",      "__inline__",
+                                                 "_Static_assert", "static_assert", NULL};
+
+// Notes in `header` the first function or variable a top-level statement defines with external
+// linkage: a function body, or a variable that is neither `extern` nor `static`. Two
+// translation units that include such code define the name twice.
+static void note_external_definition(CHeaderFile *header, const Statement *statement,
+                                     const CToken *tokens, int count)
+{
+    if (header->external_definition || count == 0)
+    {
+        return;
+    }
+    for (int i = 0; i < count; i++)
+    {
+        if (tokens[i].brace_depth == 0 && tokens[i].paren_depth == 0 &&
+            token_in(statement, &tokens[i], NOT_EXTERNAL_WORDS))
+        {
+            return;
+        }
+    }
+
+    int name = -1;
+    int body = find_top_level(tokens, count, 0, '{');
+    int open = find_top_level(tokens, count, 0, '(');
+    int assign = find_top_level(tokens, count, 0, '=');
+    if (open >= 0 && (body < 0 || open < body) && (assign < 0 || open < assign))
+    {
+        int pointer = function_pointer_name(statement, tokens, count, open);
+        if (pointer >= 0)
+        {
+            name = pointer; // void (*callback)(int);
+        }
+        else if (body > open && tokens[count - 1].kind == '}')
+        {
+            // int add(int a, int b) { ... }: the name is the one before the first `(` that is
+            // not a reserved attribute macro.
+            for (int i = open; i < body && name < 0; i++)
+            {
+                if (tokens[i].kind == '(' && tokens[i].brace_depth == 0 &&
+                    tokens[i].paren_depth == 0 && i > 0 &&
+                    is_name_token(statement, &tokens[i - 1]) &&
+                    !c_headers_is_reserved_identifier(statement->chars + tokens[i - 1].start))
+                {
+                    name = i - 1;
+                }
+            }
+        }
+    }
+    else
+    {
+        // A variable: the first declarator after the type. A struct, union or enum is a type
+        // alone unless a name follows its body or its tag.
+        int from = 0;
+        while (from < count && tokens[from].kind == 'w' &&
+               (token_is(statement, &tokens[from], "const") ||
+                token_is(statement, &tokens[from], "volatile")))
+        {
+            from++;
+        }
+        if (from < count && (token_is(statement, &tokens[from], "struct") ||
+                             token_is(statement, &tokens[from], "union") ||
+                             token_is(statement, &tokens[from], "enum")))
+        {
+            if (body >= 0)
+            {
+                from = find_top_level(tokens, count, body + 1, '}');
+                from = from < 0 ? count : from + 1;
+            }
+            else
+            {
+                from += 2;
+            }
+        }
+        int last_name = -1;
+        int words = 0;
+        for (int i = from; i < count; i++)
+        {
+            if (tokens[i].brace_depth != 0 || tokens[i].paren_depth != 0)
+            {
+                continue;
+            }
+            if (tokens[i].kind == '=' || tokens[i].kind == '[' || tokens[i].kind == ';' ||
+                tokens[i].kind == ',' || tokens[i].kind == ':')
+            {
+                break;
+            }
+            words += tokens[i].kind == 'w';
+            if (is_name_token(statement, &tokens[i]))
+            {
+                last_name = i;
+            }
+        }
+        // `x;` alone is not a definition (a macro, most likely); after a struct body or tag, the
+        // type is already written.
+        int has_type = from > 0 || words > 1;
+        if (last_name >= 0 && has_type)
+        {
+            name = last_name;
+        }
+    }
+    if (name < 0)
+    {
+        return;
+    }
+    header->external_definition =
+        c_headers_copy_text(statement->chars + tokens[name].start, (size_t)tokens[name].length);
+    header->external_definition_line = line_of(header, statement->offsets[tokens[name].start]);
+}
+
 static void process_statement(CHeaderFile *header, const Statement *statement)
 {
     if (statement->length == 0)
@@ -967,6 +1079,7 @@ static void process_statement(CHeaderFile *header, const Statement *statement)
         return;
     }
     int all_count = tokenize(statement, tokens);
+    note_external_definition(header, statement, tokens, all_count);
     int first_token = declaration_start(statement, tokens, all_count);
     const CToken *declaration = tokens + first_token;
     int count = all_count - first_token;
@@ -1317,6 +1430,8 @@ static void clear_header(CHeaderFile *header)
     libc_free(header->includes);
     libc_free(header->text);
     libc_free(header->line_offsets);
+    libc_free(header->external_definition);
+    header->external_definition = NULL;
     header->symbols = NULL;
     header->includes = NULL;
     header->text = NULL;
@@ -1353,6 +1468,31 @@ int c_headers_file_stamp(const char *path, long long *modified, long long *size)
 }
 
 // The scanned header at `path`, scanned again when it has changed on disk.
+// Finds where each line of `header->text` starts, then scans its declarations.
+static void index_and_scan(CHeaderFile *header)
+{
+    int lines = 1;
+    for (const char *p = header->text; *p; p++)
+    {
+        lines += *p == '\n';
+    }
+    header->line_offsets = libc_malloc((size_t)lines * sizeof(int));
+    if (!header->line_offsets)
+    {
+        return;
+    }
+    header->line_offsets[0] = 0;
+    header->line_count = 1;
+    for (int i = 0; header->text[i] && header->line_count < lines; i++)
+    {
+        if (header->text[i] == '\n')
+        {
+            header->line_offsets[header->line_count++] = i + 1;
+        }
+    }
+    scan_header(header);
+}
+
 CHeaderFile *c_headers_get(const char *path)
 {
     long long modified = 0;
@@ -1390,31 +1530,30 @@ CHeaderFile *c_headers_get(const char *path)
     header->size = size;
 
     header->text = c_headers_read_file(path);
-    if (!header->text)
+    if (header->text)
     {
-        return header;
+        index_and_scan(header);
     }
-    int lines = 1;
-    for (const char *p = header->text; *p; p++)
-    {
-        lines += *p == '\n';
-    }
-    header->line_offsets = libc_malloc((size_t)lines * sizeof(int));
-    if (!header->line_offsets)
-    {
-        return header;
-    }
-    header->line_offsets[0] = 0;
-    header->line_count = 1;
-    for (int i = 0; header->text[i] && header->line_count < lines; i++)
-    {
-        if (header->text[i] == '\n')
-        {
-            header->line_offsets[header->line_count++] = i + 1;
-        }
-    }
-    scan_header(header);
     return header;
+}
+
+int c_headers_external_definition(const char *text, char *name, size_t name_size, int *line)
+{
+    CHeaderFile code = {0};
+    code.text = c_headers_copy_text(text, strlen(text));
+    if (!code.text)
+    {
+        return 0;
+    }
+    index_and_scan(&code);
+    int found = code.external_definition != NULL;
+    if (found)
+    {
+        snprintf(name, name_size, "%s", code.external_definition);
+        *line = code.external_definition_line;
+    }
+    clear_header(&code);
+    return found;
 }
 
 // Declarations of `name` in `header`; forward declarations only when nothing else exists.

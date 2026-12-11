@@ -165,6 +165,22 @@ Bindings bindings_new(char **params, int param_count, Type **args, int count)
     return b;
 }
 
+// The index in `b` of the type parameter `t` is (`T`), or -1.
+static int type_param_index(const Type *t, const Bindings *b)
+{
+    if (t && (t->kind == TYPE_STRUCT || t->kind == TYPE_GENERIC) && t->name && t->count == 0 && b)
+    {
+        for (int i = 0; i < b->count; i++)
+        {
+            if (strcmp(t->name, b->params[i]) == 0)
+            {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
 Type *replace_type_formal(ParserContext *ctx, Type *t, const Bindings *b, const char *os,
                           const char *ns)
 {
@@ -173,15 +189,10 @@ Type *replace_type_formal(ParserContext *ctx, Type *t, const Bindings *b, const 
         return NULL;
     }
 
-    if ((t->kind == TYPE_STRUCT || t->kind == TYPE_GENERIC) && t->name && t->count == 0 && b)
+    int param = type_param_index(t, b);
+    if (param >= 0)
     {
-        for (int i = 0; i < b->count; i++)
-        {
-            if (strcmp(t->name, b->params[i]) == 0)
-            {
-                return type_clone(b->args[i]);
-            }
-        }
+        return type_clone(b->args[param]);
     }
 
     Type *n = type_clone(t);
@@ -251,23 +262,10 @@ static MatchPattern *copy_patterns_replacing(ParserContext *ctx, MatchPattern *p
     return head;
 }
 
-ASTNode *copy_ast_replacing(ParserContext *ctx, ASTNode *n, const Bindings *b, const char *os,
-                            const char *ns)
+// The children of `new_node`, a copy of `n`, copied with the bindings replaced.
+static void copy_children_replacing(ParserContext *ctx, ASTNode *new_node, ASTNode *n,
+                                    const Bindings *b, const char *os, const char *ns)
 {
-    if (!n)
-    {
-        return NULL;
-    }
-    ASTNode *new_node = ast_create(n->kind);
-    ASTNode *old_next =
-        new_node->next; // Preserve next if ast_create did something (it doesn't currently)
-    *new_node = *n;
-    new_node->next = old_next; // Restore next before recursion
-
-    new_node->type_info = replace_type_formal(ctx, n->type_info, b, os, ns);
-
-    new_node->next = copy_ast_replacing(ctx, n->next, b, os, ns);
-
     switch (n->kind)
     {
     case NODE_FUNCTION:
@@ -277,18 +275,25 @@ ASTNode *copy_ast_replacing(ParserContext *ctx, ASTNode *n, const Bindings *b, c
         if (n->func.count > 0 && n->func.arg_types)
         {
             new_node->func.arg_types = xmalloc(sizeof(Type *) * (size_t)(n->func.count));
+            new_node->func.arg_is_type_param = xcalloc((size_t)n->func.count, 1);
             for (int i = 0; i < n->func.count; i++)
             {
                 new_node->func.arg_types[i] =
                     replace_type_formal(ctx, n->func.arg_types[i], b, os, ns);
+                new_node->func.arg_is_type_param[i] =
+                    (n->func.arg_is_type_param && n->func.arg_is_type_param[i]) ||
+                    type_param_index(n->func.arg_types[i], b) >= 0;
             }
         }
         else
         {
             new_node->func.arg_types = NULL;
+            new_node->func.arg_is_type_param = NULL;
         }
 
         new_node->func.ret_type_info = replace_type_formal(ctx, n->func.ret_type_info, b, os, ns);
+        new_node->func.ret_is_type_param =
+            n->func.ret_is_type_param || type_param_index(n->func.ret_type_info, b) >= 0;
 
         // Deep copy default values AST if present
         if (n->func.default_values && n->func.count > 0)
@@ -513,8 +518,8 @@ ASTNode *copy_ast_replacing(ParserContext *ctx, ASTNode *n, const Bindings *b, c
         }
         break;
     case NODE_LAMBDA:
-        // Use a new lambda ID for each instantiation to ensure unique C function names
-        new_node->lambda.lambda_id = ctx->lambda_counter++;
+        // Codegen names the copy after the instance function that holds it (name_lambdas).
+        new_node->lambda.owner = NULL;
         new_node->lambda.count = n->lambda.count;
         if (n->lambda.count > 0)
         {
@@ -691,7 +696,44 @@ ASTNode *copy_ast_replacing(ParserContext *ctx, ASTNode *n, const Bindings *b, c
     default:
         break;
     }
-    return new_node;
+}
+
+ASTNode *copy_ast_replacing(ParserContext *ctx, ASTNode *n, const Bindings *b, const char *os,
+                            const char *ns)
+{
+    if (!n)
+    {
+        return NULL;
+    }
+    // A list of siblings is copied in a loop: one call for each took a stack frame per statement
+    // of a body. In the order the calls went: each node with its type first, then the children,
+    // from the last node back.
+    size_t count = 0;
+    for (ASTNode *s = n; s; s = s->next)
+    {
+        count++;
+    }
+    ASTNode **sources = xmalloc(count * sizeof(ASTNode *));
+    ASTNode **copies = xmalloc(count * sizeof(ASTNode *));
+    size_t i = 0;
+    for (ASTNode *s = n; s; s = s->next, i++)
+    {
+        ASTNode *copy = ast_create(s->kind);
+        *copy = *s;
+        copy->next = NULL;
+        copy->type_info = replace_type_formal(ctx, s->type_info, b, os, ns);
+        if (i > 0)
+        {
+            copies[i - 1]->next = copy;
+        }
+        sources[i] = s;
+        copies[i] = copy;
+    }
+    for (size_t k = count; k-- > 0;)
+    {
+        copy_children_replacing(ctx, copies[k], sources[k], b, os, ns);
+    }
+    return copies[0];
 }
 
 ASTNode *copy_default_value(ParserContext *ctx, FuncSig *sig, int index, Token call)

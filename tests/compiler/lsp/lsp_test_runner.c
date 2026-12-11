@@ -30,7 +30,7 @@ static ZC_NORETURN void fail(const char *msg)
     exit(1);
 }
 
-static void start_lsp_server()
+static void start_lsp_server(void)
 {
     if (pipe(pipe_in) < 0 || pipe(pipe_out) < 0)
     {
@@ -85,7 +85,7 @@ static void send_request(const char *json)
 char global_buf[MAX_BUFFER];
 int global_len = 0;
 
-static char *read_message()
+static char *read_message(void)
 {
     while (1)
     {
@@ -192,7 +192,7 @@ static char *wait_for_response(int id)
     return NULL;
 }
 
-static void test_initialize()
+static void test_initialize(void)
 {
     printf("Running test_initialize...\n");
     send_request("{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": "
@@ -235,7 +235,7 @@ static void test_initialize()
     free(resp);
 }
 
-static void test_hover()
+static void test_hover(void)
 {
     printf("Running test_hover...\n");
     int fd = open("/tmp/test_lsp.zc", O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -990,6 +990,85 @@ static void test_unclosed_include_keeps_server_alive(void)
     printf("PASS: test_unclosed_include_keeps_server_alive\n");
 }
 
+static void test_position_off_the_line_keeps_server_alive(void)
+{
+    printf("Running test_position_off_the_line_keeps_server_alive...\n");
+    // A hover read the word at the column of the request without looking at the length of the
+    // line: a column far past its end, or below zero, read outside the text and the server died.
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"textDocument/didOpen\", \"params\": "
+                 "{\"textDocument\": {\"uri\": \"file:///tmp/test_position_off_line.zc\", "
+                 "\"languageId\": \"zenc\", \"version\": 1, \"text\": "
+                 "\"fn main() {\\n    let x = 1;\\n}\\n\"}}}");
+    usleep(100000);
+
+    const char *requests[] = {"textDocument/hover", "textDocument/hover",
+                              "textDocument/signatureHelp", "textDocument/signatureHelp"};
+    const int columns[] = {1073741824, -1073741824, 1073741824, -1073741824};
+    for (int i = 0; i < 4; i++)
+    {
+        char request[512];
+        snprintf(request, sizeof(request),
+                 "{\"jsonrpc\": \"2.0\", \"id\": %d, \"method\": \"%s\", \"params\": "
+                 "{\"textDocument\": {\"uri\": \"file:///tmp/test_position_off_line.zc\"}, "
+                 "\"position\": {\"line\": 1, \"character\": %d}}}",
+                 611 + i, requests[i], columns[i]);
+        send_request(request);
+        char *resp = wait_for_response(611 + i);
+        if (!resp)
+        {
+            printf("%s at character %d\n", requests[i], columns[i]);
+            fail("The server must answer a position off the line");
+        }
+        free(resp);
+    }
+    printf("PASS: test_position_off_the_line_keeps_server_alive\n");
+}
+
+static void test_unfinished_import_keeps_server_alive(void)
+{
+    printf("Running test_unfinished_import_keeps_server_alive...\n");
+    // `import { Vector as` at the end of the text, as it is while it is being typed: the error
+    // path freed the aliases of every name read, but the one being read has none yet, and the
+    // list was read past its end (the server died).
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"textDocument/didOpen\", \"params\": "
+                 "{\"textDocument\": {\"uri\": \"file:///tmp/test_unfinished_import.zc\", "
+                 "\"languageId\": \"zenc\", \"version\": 1, \"text\": "
+                 "\"import { Vector as\"}}}");
+    usleep(100000);
+    send_request(
+        "{\"jsonrpc\": \"2.0\", \"id\": 621, \"method\": \"textDocument/documentSymbol\", "
+        "\"params\": {\"textDocument\": {\"uri\": \"file:///tmp/test_unfinished_import.zc\"}}}");
+    char *resp = wait_for_response(621);
+    if (!resp)
+    {
+        fail("The server must still answer after a document with an unfinished import");
+    }
+    free(resp);
+    printf("PASS: test_unfinished_import_keeps_server_alive\n");
+}
+
+static void test_unclosed_vector_literal_keeps_server_alive(void)
+{
+    printf("Running test_unclosed_vector_literal_keeps_server_alive...\n");
+    // `V4{1.0, 2.0` at the end of the text, with `V4` a `@vector` struct: the loop over its
+    // values waited for a `}` and did not stop at the end of the file (the server hung).
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"textDocument/didOpen\", \"params\": "
+                 "{\"textDocument\": {\"uri\": \"file:///tmp/test_unclosed_vector.zc\", "
+                 "\"languageId\": \"zenc\", \"version\": 1, \"text\": "
+                 "\"@vector(4)\\nstruct V4 { v: float; }\\ndef G = V4{1.0, 2.0\"}}}");
+    usleep(100000);
+    send_request(
+        "{\"jsonrpc\": \"2.0\", \"id\": 631, \"method\": \"textDocument/documentSymbol\", "
+        "\"params\": {\"textDocument\": {\"uri\": \"file:///tmp/test_unclosed_vector.zc\"}}}");
+    char *resp = wait_for_response(631);
+    if (!resp)
+    {
+        fail("The server must still answer after a document with an unclosed vector literal");
+    }
+    free(resp);
+    printf("PASS: test_unclosed_vector_literal_keeps_server_alive\n");
+}
+
 static void test_generic_impls_keep_server_alive(void)
 {
     printf("Running test_generic_impls_keep_server_alive...\n");
@@ -1012,7 +1091,7 @@ static void test_generic_impls_keep_server_alive(void)
     printf("PASS: test_generic_impls_keep_server_alive\n");
 }
 
-static void test_definition_partial_code()
+static void test_definition_partial_code(void)
 {
     printf("Running test_definition_partial_code...\n");
     // Incomplete call: "foo(" without closing paren or args.
@@ -1046,7 +1125,7 @@ static void test_definition_partial_code()
     free(resp);
 }
 
-static void test_references_partial_code()
+static void test_references_partial_code(void)
 {
     printf("Running test_references_partial_code...\n");
     // Same partial code as above — references on incomplete call
@@ -1065,7 +1144,7 @@ static void test_references_partial_code()
     free(resp);
 }
 
-static void test_request_unopened_file()
+static void test_request_unopened_file(void)
 {
     printf("Running test_request_unopened_file...\n");
     // Hover on a URI that was never didOpen'd — tests null-pointer guards. The answer is null.
@@ -1181,7 +1260,7 @@ static void test_every_request_answered(void)
     printf("PASS: test_every_request_answered\n");
 }
 
-static void test_empty_source()
+static void test_empty_source(void)
 {
     printf("Running test_empty_source...\n");
     int fd = open("/tmp/test_empty.zc", O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -1230,7 +1309,7 @@ static void test_empty_source()
     }
 }
 
-static void test_did_change()
+static void test_did_change(void)
 {
     printf("Running test_did_change...\n");
     // Open a file, then send didChange with modified content
@@ -1307,6 +1386,29 @@ static char *wait_for_diagnostics(const char *file_name)
     return NULL;
 }
 
+static void test_match_arm_without_arrow(void)
+{
+    printf("Running test_match_arm_without_arrow...\n");
+    // An arm without its `=>` is reported, and the match goes on with the next arm: the second
+    // arm without `=>` is reported too. The recovery came after a `return` and never ran: the
+    // parse went on inside the arm, and gave "Variable '2' requires a type or initializer".
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"textDocument/didOpen\", \"params\": "
+                 "{\"textDocument\": {\"uri\": \"file:///tmp/test_match_arrow.zc\", "
+                 "\"languageId\": \"zenc\", \"version\": 1, \"text\": "
+                 "\"fn a(x: int) -> int {\\n    return match x {\\n        1 2,\\n        2 => 5,\\n"
+                 "        3 4,\\n        _ => 3\\n    };\\n}\\n\"}}}");
+    char *diagnostics = wait_for_diagnostics("/test_match_arrow.zc");
+    const char *first = diagnostics ? strstr(diagnostics, "Expected => after match pattern") : NULL;
+    if (!first || !strstr(first + 1, "Expected => after match pattern") ||
+        strstr(diagnostics, "requires a type or initializer"))
+    {
+        printf("%s\n", diagnostics ? diagnostics : "(no diagnostics)");
+        fail("Each match arm without '=>' must be reported, and nothing else");
+    }
+    free(diagnostics);
+    printf("PASS: test_match_arm_without_arrow\n");
+}
+
 static void test_type_errors_keep_recursion_depth(void)
 {
     printf("Running test_type_errors_keep_recursion_depth...\n");
@@ -1346,7 +1448,7 @@ static void test_type_errors_keep_recursion_depth(void)
     printf("PASS: test_type_errors_keep_recursion_depth\n");
 }
 
-static void test_completion_prefix()
+static void test_completion_prefix(void)
 {
     printf("Running test_completion_prefix...\n");
     int fd = open("/tmp/test_prefix.zc", O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -1581,13 +1683,13 @@ static void test_variant_constructor_from_other_file(void)
 }
 
 // The name of the first symbol of /tmp/test_close.zc, as the server knows it.
-static char *first_close_symbol(int id)
+static char *first_symbol(int id, const char *path)
 {
-    char json[256];
+    char json[512];
     snprintf(json, sizeof(json),
              "{\"jsonrpc\": \"2.0\", \"id\": %d, \"method\": \"textDocument/documentSymbol\", "
-             "\"params\": {\"textDocument\": {\"uri\": \"file:///tmp/test_close.zc\"}}}",
-             id);
+             "\"params\": {\"textDocument\": {\"uri\": \"file://%s\"}}}",
+             id, path);
     send_request(json);
     char *response = wait_for_response(id);
     cJSON *parsed = response ? cJSON_Parse(response) : NULL;
@@ -1623,7 +1725,7 @@ static void test_did_close(void)
                  "{\"textDocument\": {\"uri\": \"file:///tmp/test_close.zc\", \"languageId\": "
                  "\"zenc\", \"version\": 1, \"text\": \"fn memory_version() {}\\nfn broken() { "
                  "let x: int = ; }\\n\"}}}");
-    char *symbol = first_close_symbol(950);
+    char *symbol = first_symbol(950, "/tmp/test_close.zc");
     if (strcmp(symbol, "memory_version") != 0)
     {
         printf("Open document: first symbol %s\n", symbol);
@@ -1655,7 +1757,7 @@ static void test_did_close(void)
     }
 
     // ...and the server goes back to the file on disk.
-    symbol = first_close_symbol(951);
+    symbol = first_symbol(951, "/tmp/test_close.zc");
     if (strcmp(symbol, "disk_version") != 0)
     {
         printf("Closed document: first symbol %s\n", symbol);
@@ -2766,6 +2868,29 @@ static void test_importers_follow_an_edit(void)
                  "{\"textDocument\": {\"uri\": \"file://" C_TEST_DIR "/stale_console.zc\"}}}");
     usleep(100000);
     expect_definition(1605, "speed after closing unsaved", imports_through, 2, 14, NULL, 0);
+
+    // Changed on disk while closed (another program, a branch checked out): the client reports
+    // it, and the documents that import the file see the new text.
+    write_file(declares, "struct Console { n: int; speed: int; }\n"
+                         "impl Console {\n"
+                         "    fn create() -> Console { return Console { n: 0, speed: 0 }; }\n"
+                         "}\n");
+    // An open document stays the client's text, whatever its file on disk says.
+    write_file(imports, "fn disk_run() {}\n");
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"workspace/didChangeWatchedFiles\", "
+                 "\"params\": {\"changes\": [{\"uri\": \"file://" C_TEST_DIR
+                 "/stale_console.zc\", \"type\": 2}, {\"uri\": \"file://" C_TEST_DIR
+                 "/stale_run.zc\", \"type\": 2}]}}");
+    usleep(100000);
+    expect_definition(1606, "speed once changed on disk", imports_through, 2, 14,
+                      "/stale_console.zc", 0);
+    char *symbol = first_symbol(1607, imports);
+    if (strcmp(symbol, "stale_run") != 0)
+    {
+        printf("Open document changed on disk: first symbol %s\n", symbol);
+        fail("An open document must stay the client's text when its file changes on disk");
+    }
+    free(symbol);
     printf("PASS: test_importers_follow_an_edit\n");
 }
 
@@ -3049,6 +3174,51 @@ static void test_imported_trait_after_read_request(void)
     }
     free(diagnostics);
     printf("PASS: test_imported_trait_after_read_request\n");
+}
+
+static void test_generic_instance_diagnostics_after_an_edit(void)
+{
+    printf("Running test_generic_instance_diagnostics_after_an_edit...\n");
+    // The error is in the body of a generic instance, not in the file's own declarations.
+    // instantiate_function() reuses the copy the first parse made, so the next parse adds no
+    // instance above the mark: the check must also typecheck the instances whose body is this
+    // file, or the diagnostic disappears after one keystroke.
+    mkdir(C_TEST_DIR, 0755);
+    const char *path = C_TEST_DIR "/generic_instance.zc";
+    const char *text = "fn id<T>(x: T) -> T {\n"           // Line 0
+                       "    return x + missing_symbol;\n"  // Line 1
+                       "}\n"                               // Line 2
+                       "\n"                                // Line 3
+                       "fn use_it() -> int {\n"            // Line 4
+                       "    return id<int>(1);\n"          // Line 5
+                       "}\n";                              // Line 6
+    open_document(path, text);
+    char *diagnostics = wait_for_diagnostics("/generic_instance.zc");
+    if (!diagnostics || !strstr(diagnostics, "Undefined variable 'missing_symbol'"))
+    {
+        printf("Diagnostics after opening: %s\n", diagnostics ? diagnostics : "(none)");
+        fail("A type error inside a generic instance must be reported");
+    }
+    free(diagnostics);
+
+    const char *edited = "fn id<T>(x: T) -> T {\n"
+                         "    return x + missing_symbol;\n"
+                         "}\n"
+                         "\n"
+                         "fn use_it() -> int {\n"
+                         "    return id<int>(1);\n"
+                         "}\n"
+                         "\n"
+                         "// edited\n";
+    change_document(path, 2, edited);
+    diagnostics = wait_for_diagnostics("/generic_instance.zc");
+    if (!diagnostics || !strstr(diagnostics, "Undefined variable 'missing_symbol'"))
+    {
+        printf("Diagnostics after the edit: %s\n", diagnostics ? diagnostics : "(none)");
+        fail("A type error inside a generic instance must stay after an edit");
+    }
+    free(diagnostics);
+    printf("PASS: test_generic_instance_diagnostics_after_an_edit\n");
 }
 
 static void test_member_hover(void)
@@ -3586,6 +3756,79 @@ static void test_index_gitignore(void)
     printf("PASS: test_index_gitignore\n");
 }
 
+static void on_slow_gitignore(int signal_number)
+{
+    (void)signal_number;
+    const char message[] = "TEST FAIL: a .gitignore pattern with many '*' hung the workspace scan\n";
+    write(STDERR_FILENO, message, sizeof(message) - 1);
+    _exit(1);
+}
+
+// A pattern with many `*` is matched in linear time: tried again at every `*`, the name of 60
+// `a` below took exponential time, and the scan never ended.
+static void test_index_gitignore_many_stars(void)
+{
+    printf("Running test_index_gitignore_many_stars...\n");
+    mkdir("/tmp/zc_lsp_glob", 0755);
+    write_index_fixture("/tmp/zc_lsp_glob/.gitignore", "*a*a*a*a*a*a*a*a*a*a*a*a*b.zc\n");
+    char long_name[128];
+    snprintf(long_name, sizeof(long_name), "/tmp/zc_lsp_glob/%s.zc",
+             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    write_index_fixture(long_name, "fn long_name_fn() {}\n");
+    write_index_fixture("/tmp/zc_lsp_glob/aaaaaaaaaaaab.zc", "fn ignored_fn() {}\n");
+
+    signal(SIGALRM, on_slow_gitignore);
+    alarm(10);
+    global_len = 0;
+    global_buf[0] = 0;
+    start_lsp_server();
+    send_request("{\"jsonrpc\": \"2.0\", \"id\": 1100, \"method\": \"initialize\", \"params\": "
+                 "{\"rootUri\": \"file:///tmp/zc_lsp_glob\"}}");
+    free(wait_for_response(1100));
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"initialized\", \"params\": {}}");
+    expect_indexed(1101, "/tmp/zc_lsp_glob", long_name + strlen("/tmp/zc_lsp_glob/"),
+                   "long_name_fn");
+    expect_indexed(1102, "/tmp/zc_lsp_glob", "aaaaaaaaaaaab.zc", NULL);
+    alarm(0);
+
+    send_request(
+        "{\"jsonrpc\": \"2.0\", \"id\": 1103, \"method\": \"shutdown\", \"params\": null}");
+    free(wait_for_response(1103));
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"exit\", \"params\": {}}");
+    waitpid(child_pid, NULL, 0);
+    printf("PASS: test_index_gitignore_many_stars\n");
+}
+
+static void on_server_kept_reading(int signal_number)
+{
+    (void)signal_number;
+    const char message[] = "TEST FAIL: the server read a body shorter than its Content-Length\n";
+    write(STDERR_FILENO, message, sizeof(message) - 1);
+    _exit(1);
+}
+
+// A Content-Length past the limit stops the server, also one that does not fit in an int: cut to
+// an int, 4294967306 was 10, so the server read the next 10 bytes as the message and the rest
+// of the stream as headers.
+static void test_content_length_past_int(void)
+{
+    printf("Running test_content_length_past_int...\n");
+    global_len = 0;
+    global_buf[0] = 0;
+    start_lsp_server();
+    const char message[] = "Content-Length: 4294967306\r\n\r\n0123456789";
+    if (write(pipe_in[1], message, sizeof(message) - 1) != (ssize_t)(sizeof(message) - 1))
+    {
+        fail("Could not write to the server");
+    }
+    signal(SIGALRM, on_server_kept_reading);
+    alarm(10);
+    waitpid(child_pid, NULL, 0);
+    alarm(0);
+    close(pipe_in[1]);
+    printf("PASS: test_content_length_past_int\n");
+}
+
 static void test_workspace_module_alias(void)
 {
     printf("Running test_workspace_module_alias...\n");
@@ -3724,7 +3967,299 @@ static void test_index_progress(void)
     printf("PASS: test_index_progress\n");
 }
 
-static void test_shutdown()
+static void on_missing_watcher(int signal_number)
+{
+    (void)signal_number;
+    const char message[] = "TEST FAIL: no file watchers registered on initialized\n";
+    write(STDERR_FILENO, message, sizeof(message) - 1);
+    _exit(1);
+}
+
+// Tells the server that `path`, under `root`, was created (1), changed (2) or deleted (3) on disk.
+static void file_changed_on_disk(const char *root, const char *path, int type)
+{
+    char json[PATH_MAX + 256];
+    snprintf(json, sizeof(json),
+             "{\"jsonrpc\": \"2.0\", \"method\": \"workspace/didChangeWatchedFiles\", \"params\": "
+             "{\"changes\": [{\"uri\": \"file://%s/%s\", \"type\": %d}]}}",
+             root, path, type);
+    send_request(json);
+}
+
+// Asks for the workspace symbols named `query` and reads up to the response. Every message the
+// server sent before it comes from what it was sent before: the last diagnostics published for
+// `file_name` among them go to *diagnostics (NULL if none; the caller frees them), and the
+// response is returned.
+static char *symbols_after(int id, const char *query, const char *file_name, char **diagnostics)
+{
+    char json[256];
+    snprintf(json, sizeof(json),
+             "{\"jsonrpc\": \"2.0\", \"id\": %d, \"method\": \"workspace/symbol\", \"params\": "
+             "{\"query\": \"%s\"}}",
+             id, query);
+    send_request(json);
+    char id_text[32];
+    snprintf(id_text, sizeof(id_text), "\"id\":%d", id);
+    *diagnostics = NULL;
+    for (int i = 0; i < 500; i++)
+    {
+        char *message = read_message();
+        if (!message)
+        {
+            break;
+        }
+        if (strstr(message, id_text) && !strstr(message, "publishDiagnostics"))
+        {
+            return message;
+        }
+        if (strstr(message, "publishDiagnostics") && strstr(message, file_name))
+        {
+            free(*diagnostics);
+            *diagnostics = message;
+            continue;
+        }
+        free(message);
+    }
+    fail("No response to workspace/symbol");
+}
+
+static void test_files_on_disk(void)
+{
+    printf("Running test_files_on_disk...\n");
+    // The files are compared by the path the client gives, and /tmp is a link on macOS: the
+    // workspace is given by its real path.
+    mkdir("/tmp/zc_lsp_disk", 0755);
+    mkdir("/tmp/zc_lsp_disk/build", 0755);
+    char root[PATH_MAX];
+    if (!realpath("/tmp/zc_lsp_disk", root))
+    {
+        fail("realpath of the workspace failed");
+    }
+    char path[PATH_MAX + 64];
+    unlink("/tmp/zc_lsp_disk/later.zc");
+    unlink("/tmp/zc_lsp_disk/build/generated.zc");
+    write_index_fixture("/tmp/zc_lsp_disk/.gitignore", "build/\n");
+    write_index_fixture("/tmp/zc_lsp_disk/shape.zc", "struct Shape { n: int; }\n"
+                                                     "fn shape_first() -> int { return 1; }\n");
+
+    // A server of its own, for a client that registers file watchers: on `initialized` it asks
+    // for the changes on disk of the Zen C files.
+    global_len = 0;
+    global_buf[0] = 0;
+    start_lsp_server();
+    char json[PATH_MAX + 256];
+    snprintf(json, sizeof(json),
+             "{\"jsonrpc\": \"2.0\", \"id\": 1110, \"method\": \"initialize\", \"params\": "
+             "{\"rootUri\": \"file://%s\", \"capabilities\": {\"workspace\": "
+             "{\"didChangeWatchedFiles\": {\"dynamicRegistration\": true}}}}}",
+             root);
+    send_request(json);
+    free(wait_for_response(1110));
+    signal(SIGALRM, on_missing_watcher);
+    alarm(10);
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"initialized\", \"params\": {}}");
+    int registered = 0;
+    while (!registered)
+    {
+        char *message = read_message();
+        if (!message)
+        {
+            break;
+        }
+        registered = strstr(message, "\"client/registerCapability\"") &&
+                     strstr(message, "\"workspace/didChangeWatchedFiles\"") &&
+                     strstr(message, "\"globPattern\":\"**/*.zc\"") &&
+                     strstr(message, "\"globPattern\":\"**/*\",\"kind\":4");
+        free(message);
+    }
+    alarm(0);
+    if (!registered)
+    {
+        fail("A client that registers file watchers must be asked to watch the Zen C files");
+    }
+
+    snprintf(path, sizeof(path), "%s/shape_user.zc", root);
+    open_document(path, "import \"./shape.zc\";\n"
+                        "fn use_shape(s: Shape) -> int { return s.n; }\n");
+    char *diagnostics = NULL;
+    char *symbols = symbols_after(1111, "shape_first", "shape_user.zc", &diagnostics);
+    if (!diagnostics || strstr(diagnostics, "Could not find module") ||
+        !strstr(symbols, "shape.zc"))
+    {
+        printf("Diagnostics: %s\nSymbols: %s\n", diagnostics ? diagnostics : "none", symbols);
+        fail("The imported file must be found, and its symbols listed");
+    }
+    free(diagnostics);
+    free(symbols);
+
+    // Deleted: the documents that import it say so at once, and its symbols are gone.
+    unlink("/tmp/zc_lsp_disk/shape.zc");
+    file_changed_on_disk(root, "shape.zc", 3);
+    symbols = symbols_after(1112, "shape_first", "shape_user.zc", &diagnostics);
+    if (!diagnostics || !strstr(diagnostics, "Could not find module") ||
+        strstr(symbols, "shape.zc"))
+    {
+        printf("Diagnostics: %s\nSymbols: %s\n", diagnostics ? diagnostics : "none", symbols);
+        fail("A file deleted on disk must leave the project and its importers");
+    }
+    free(diagnostics);
+    free(symbols);
+
+    // Created again with other contents (a branch checked out and back): the new ones.
+    write_index_fixture("/tmp/zc_lsp_disk/shape.zc", "struct Shape { n: int; }\n"
+                                                     "fn shape_second() -> int { return 2; }\n");
+    file_changed_on_disk(root, "shape.zc", 1);
+    symbols = symbols_after(1113, "shape_", "shape_user.zc", &diagnostics);
+    if (!diagnostics || strstr(diagnostics, "Could not find module") ||
+        !strstr(symbols, "shape_second") || strstr(symbols, "shape_first"))
+    {
+        printf("Diagnostics: %s\nSymbols: %s\n", diagnostics ? diagnostics : "none", symbols);
+        fail("A file created again on disk must come back with its new contents");
+    }
+    free(diagnostics);
+    free(symbols);
+
+    // Imported before it exists, then created: the import finds it.
+    snprintf(path, sizeof(path), "%s/later_user.zc", root);
+    open_document(path, "import \"./later.zc\";\n"
+                        "fn use_later() -> int { return later_value(); }\n");
+    symbols = symbols_after(1114, "later_value", "later_user.zc", &diagnostics);
+    if (!diagnostics || !strstr(diagnostics, "Could not find module"))
+    {
+        printf("Diagnostics: %s\n", diagnostics ? diagnostics : "none");
+        fail("An import of a file that does not exist yet must fail");
+    }
+    free(diagnostics);
+    free(symbols);
+    write_index_fixture("/tmp/zc_lsp_disk/later.zc", "fn later_value() -> int { return 3; }\n");
+    file_changed_on_disk(root, "later.zc", 1);
+    symbols = symbols_after(1115, "later_value", "later_user.zc", &diagnostics);
+    if (!diagnostics || strstr(diagnostics, "Could not find module") ||
+        !strstr(symbols, "later.zc"))
+    {
+        printf("Diagnostics: %s\nSymbols: %s\n", diagnostics ? diagnostics : "none", symbols);
+        fail("A file created on disk must be found by the import that waited for it");
+    }
+    free(diagnostics);
+    free(symbols);
+
+    // Created where the workspace scan does not look: not part of the workspace.
+    write_index_fixture("/tmp/zc_lsp_disk/build/generated.zc", "fn generated_only() {}\n");
+    file_changed_on_disk(root, "build/generated.zc", 1);
+    symbols = symbols_after(1116, "generated_only", "later_user.zc", &diagnostics);
+    if (strstr(symbols, "generated.zc"))
+    {
+        printf("Symbols: %s\n", symbols);
+        fail("A file created in a directory the .gitignore skips must stay out of the workspace");
+    }
+    free(diagnostics);
+    free(symbols);
+
+    // Deleted with its directory (a branch without it checked out): the documents that imported
+    // it say so, though no path on disk leads to it any more.
+    mkdir("/tmp/zc_lsp_disk/geo", 0755);
+    write_index_fixture("/tmp/zc_lsp_disk/geo/point.zc", "fn point_x() -> int { return 1; }\n");
+    file_changed_on_disk(root, "geo/point.zc", 1);
+    snprintf(path, sizeof(path), "%s/geo_user.zc", root);
+    open_document(path, "import \"./geo/point.zc\";\n"
+                        "fn use_point() -> int { return point_x(); }\n");
+    symbols = symbols_after(1118, "point_x", "geo_user.zc", &diagnostics);
+    if (!diagnostics || strstr(diagnostics, "Could not find module"))
+    {
+        printf("Diagnostics: %s\n", diagnostics ? diagnostics : "none");
+        fail("A file created in a new directory must be found by its import");
+    }
+    free(diagnostics);
+    free(symbols);
+    unlink("/tmp/zc_lsp_disk/geo/point.zc");
+    rmdir("/tmp/zc_lsp_disk/geo");
+    file_changed_on_disk(root, "geo/point.zc", 3);
+    symbols = symbols_after(1119, "point_x", "geo_user.zc", &diagnostics);
+    if (!diagnostics || !strstr(diagnostics, "Could not find module") ||
+        strstr(symbols, "point.zc"))
+    {
+        printf("Diagnostics: %s\nSymbols: %s\n", diagnostics ? diagnostics : "none", symbols);
+        fail("A file deleted with its directory must leave the project and its importers");
+    }
+    free(diagnostics);
+    free(symbols);
+
+    // The same, reported as the directory alone, as an editor reports a directory deleted.
+    mkdir("/tmp/zc_lsp_disk/geo", 0755);
+    write_index_fixture("/tmp/zc_lsp_disk/geo/point.zc", "fn point_x() -> int { return 1; }\n");
+    file_changed_on_disk(root, "geo/point.zc", 1);
+    symbols = symbols_after(1120, "point_x", "geo_user.zc", &diagnostics);
+    if (!diagnostics || strstr(diagnostics, "Could not find module"))
+    {
+        printf("Diagnostics: %s\n", diagnostics ? diagnostics : "none");
+        fail("A file created again in a new directory must be found by its import");
+    }
+    free(diagnostics);
+    free(symbols);
+    unlink("/tmp/zc_lsp_disk/geo/point.zc");
+    rmdir("/tmp/zc_lsp_disk/geo");
+    file_changed_on_disk(root, "geo", 3);
+    symbols = symbols_after(1121, "point_x", "geo_user.zc", &diagnostics);
+    if (!diagnostics || !strstr(diagnostics, "Could not find module") ||
+        strstr(symbols, "point.zc"))
+    {
+        printf("Diagnostics: %s\nSymbols: %s\n", diagnostics ? diagnostics : "none", symbols);
+        fail("A directory deleted must take its files out of the project and their importers");
+    }
+    free(diagnostics);
+    free(symbols);
+
+    send_request(
+        "{\"jsonrpc\": \"2.0\", \"id\": 1117, \"method\": \"shutdown\", \"params\": null}");
+    free(wait_for_response(1117));
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"exit\", \"params\": {}}");
+    waitpid(child_pid, NULL, 0);
+    printf("PASS: test_files_on_disk\n");
+}
+
+static void test_generic_instance_diagnostics_after_indexing(void)
+{
+    printf("Running test_generic_instance_diagnostics_after_indexing...\n");
+    // Indexing parses the file and creates the instance without checking it. Opening the
+    // document afterwards re-parses it, reuses the instance (no new one above the mark) and must
+    // still report the error in its body.
+    const char *workspace = "/tmp/zc_lsp_generic_index";
+    mkdir(workspace, 0755);
+    const char *path = "/tmp/zc_lsp_generic_index/f.zc";
+    const char *text = "fn id<T>(x: T) -> T {\n"
+                       "    return x + missing_symbol;\n"
+                       "}\n"
+                       "\n"
+                       "fn use_it() -> int {\n"
+                       "    return id<int>(1);\n"
+                       "}\n";
+    write_file(path, text);
+
+    start_lsp_server();
+    send_request("{\"jsonrpc\": \"2.0\", \"id\": 1200, \"method\": \"initialize\", \"params\": "
+                 "{\"rootUri\": \"file:///tmp/zc_lsp_generic_index\"}}");
+    free(wait_for_response(1200));
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"initialized\", \"params\": {}}");
+    open_document(path, text);
+
+    char *diagnostics = wait_for_diagnostics("/f.zc");
+    if (!diagnostics || !strstr(diagnostics, "Undefined variable 'missing_symbol'"))
+    {
+        printf("Diagnostics after indexing and opening: %s\n",
+               diagnostics ? diagnostics : "(none)");
+        fail("A type error inside a generic instance must be reported after indexing");
+    }
+    free(diagnostics);
+
+    send_request(
+        "{\"jsonrpc\": \"2.0\", \"id\": 1201, \"method\": \"shutdown\", \"params\": null}");
+    free(wait_for_response(1201));
+    send_request("{\"jsonrpc\": \"2.0\", \"method\": \"exit\", \"params\": {}}");
+    waitpid(child_pid, NULL, 0);
+    printf("PASS: test_generic_instance_diagnostics_after_indexing\n");
+}
+
+static void test_shutdown(void)
 {
     printf("Running test_shutdown...\n");
     send_request("{\"jsonrpc\": \"2.0\", \"id\": 3, \"method\": \"shutdown\", \"params\": {}}");
@@ -3740,7 +4275,7 @@ static void test_shutdown()
     }
 }
 
-static void test_completion()
+static void test_completion(void)
 {
     printf("Running test_completion...\n");
     int fd = open("/tmp/test_compl.zc", O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -3793,7 +4328,7 @@ static void test_completion()
     free(resp);
 }
 
-static void test_struct_completion()
+static void test_struct_completion(void)
 {
     printf("Running test_struct_completion...\n");
     int fd = open("/tmp/test_struct.zc", O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -3840,7 +4375,7 @@ static void test_struct_completion()
     free(resp);
 }
 
-static void test_diagnostics()
+static void test_diagnostics(void)
 {
     printf("Running test_diagnostics...\n");
     // Create a file with a syntax error
@@ -3971,7 +4506,7 @@ static void test_diagnostic_hints(void)
     exit(1);
 }
 
-static void test_semantic_tokens()
+static void test_semantic_tokens(void)
 {
     printf("Running test_semantic_tokens...\n");
     int fd = open("/tmp/test_semantic.zc", O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -4190,7 +4725,7 @@ static void test_semantic_tokens_skip_text(void)
     printf("PASS: test_semantic_tokens_skip_text\n");
 }
 
-static void test_definition()
+static void test_definition(void)
 {
     printf("Running test_definition...\n");
     int fd = open("/tmp/test_def.zc", O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -4237,7 +4772,7 @@ static void test_definition()
     free(resp);
 }
 
-static void test_references()
+static void test_references(void)
 {
     printf("Running test_references...\n");
     // Reuse test_def.zc
@@ -4270,7 +4805,7 @@ static void test_references()
     free(resp);
 }
 
-static void test_rename()
+static void test_rename(void)
 {
     printf("Running test_rename...\n");
     // Reuse test_def.zc
@@ -4300,7 +4835,7 @@ static void test_rename()
     free(resp);
 }
 
-static void test_outline()
+static void test_outline(void)
 {
     printf("Running test_outline...\n");
     int fd = open("/tmp/test_outline.zc", O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -4350,7 +4885,7 @@ static void test_outline()
     free(resp);
 }
 
-static void test_formatting()
+static void test_formatting(void)
 {
     printf("Running test_formatting...\n");
     int fd = open("/tmp/test_format.zc", O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -4386,7 +4921,7 @@ static void test_formatting()
     free(resp);
 }
 
-static void test_signature_help()
+static void test_signature_help(void)
 {
     printf("Running test_signature_help...\n");
     send_request("{\"jsonrpc\": \"2.0\", \"id\": 96, \"method\": \"textDocument/signatureHelp\", "
@@ -4626,7 +5161,193 @@ static void test_std_import_in_other_project(void)
     printf("PASS: test_std_import_in_other_project\n");
 }
 
-int main()
+// The start character of the range of `location` (a Location, a TextEdit or a diagnostic), or -1.
+static int range_start_character(const cJSON *location)
+{
+    const cJSON *start =
+        location ? cJSON_GetObjectItem(cJSON_GetObjectItem(location, "range"), "start") : NULL;
+    const cJSON *character = start ? cJSON_GetObjectItem(start, "character") : NULL;
+    return cJSON_IsNumber(character) ? character->valueint : -1;
+}
+
+// The start characters of the ranges of `items` on `line`, in ascending order: "24" or "24,32".
+static void range_characters_on_line(const cJSON *items, int line, char *out, size_t size)
+{
+    int found[16];
+    int count = 0;
+    const cJSON *item = NULL;
+    cJSON_ArrayForEach(item, items)
+    {
+        const cJSON *start = cJSON_GetObjectItem(cJSON_GetObjectItem(item, "range"), "start");
+        const cJSON *at = start ? cJSON_GetObjectItem(start, "line") : NULL;
+        if (cJSON_IsNumber(at) && at->valueint == line && count < 16)
+        {
+            found[count++] = range_start_character(item);
+        }
+    }
+    qsort(found, (size_t)count, sizeof(int), compare_ints);
+    size_t used = 0;
+    out[0] = '\0';
+    for (int i = 0; i < count && used < size; i++)
+    {
+        used += (size_t)snprintf(out + used, size - used, i ? ",%d" : "%d", found[i]);
+    }
+}
+
+static void test_positions_in_utf16(void)
+{
+    printf("Running test_positions_in_utf16...\n");
+    // The protocol counts a column in UTF-16 code units, the server in bytes. Before each name
+    // below, a line has `é` (2 bytes, 1 unit), `😀` (4 bytes, 2 units) and `日` (3 bytes, 1
+    // unit): 9 bytes that are 4 units, so every column after them is 5 less than its byte.
+    write_c_header_fixtures();
+    write_file(C_TEST_DIR "/include/wide.h", "/* é😀日 */ int wide_c(void);\n");
+    const char *other = C_TEST_DIR "/wide_other.zc";
+    open_document(other, "def WIDE = \"é😀日\"; fn wide_other() -> int { return 2; }\n");
+    const char *path = C_TEST_DIR "/wide.zc";
+    const char *source = "//> include: " C_TEST_DIR "/include\n"                     // Line 0
+                         "import \"./wide_other.zc\";\n"                             // Line 1
+                         "import \"wide.h\" as wc;\n"                                // Line 2
+                         "fn wide_target() -> int { return 1; }\n"                   // Line 3
+                         "fn main() {\n"                                             // Line 4
+                         "    let s = \"é😀日\"; let seen = wide_target();\n"        // Line 5
+                         "    let t = \"é😀日\"; let later = seen + wide_other();\n" // Line 6
+                         "    let u = \"é😀日\"; let c = wc::wide_c() + 1;\n"        // Line 7
+                         "    let v = \"é\"; let w = seen;\n"                        // Line 8
+                         "}\n";
+    open_document(path, source);
+    usleep(100000);
+
+    // A position the client sends: `wide_target` of line 5 is at unit 31 (byte 36).
+    expect_definition(1900, "a name after wide characters", path, 5, 31, "/wide.zc", 3);
+    expect_hover(1901, "a name after wide characters", path, 5, 31, "wide_target");
+    // Unit 43 is the `)` after it, where nothing is declared; byte 43 is in the name.
+    expect_definition(1902, "a column past the name in units", path, 5, 43, NULL, 0);
+
+    // A position the server sends, in another file: `wide_other` is at unit 22 (byte 27) there.
+    cJSON *response = position_request(1903, "textDocument/definition", path, 6, 39);
+    cJSON *result = cJSON_GetObjectItem(response, "result");
+    cJSON *location = cJSON_IsArray(result) ? cJSON_GetArrayItem(result, 0) : result;
+    if (range_start_character(location) != 22)
+    {
+        printf("Definition in another file: %s\n", cJSON_PrintUnformatted(response));
+        fail("A definition's column is counted in the text of the file it is in");
+    }
+    cJSON_Delete(response);
+
+    // In a C header, which the project does not hold: `wide_c` is at unit 15 (byte 20) there.
+    response = position_request(1904, "textDocument/definition", path, 7, 32);
+    result = cJSON_GetObjectItem(response, "result");
+    location = cJSON_IsArray(result) ? cJSON_GetArrayItem(result, 0) : result;
+    cJSON *target = location ? cJSON_GetObjectItem(location, "targetSelectionRange") : NULL;
+    cJSON *target_start = target ? cJSON_GetObjectItem(target, "start") : NULL;
+    int header_character = target_start ? cJSON_GetObjectItem(target_start, "character")->valueint
+                                        : range_start_character(location);
+    if (header_character != 15)
+    {
+        printf("Definition in a C header: %s\n", cJSON_PrintUnformatted(response));
+        fail("A definition's column in a C header is counted in the header's text");
+    }
+    cJSON_Delete(response);
+
+    // References and rename: `seen` is declared at unit 24 of line 5 and read at unit 32 of
+    // line 6 (bytes 29 and 37), and after a 2-byte character on line 8 (unit 25, byte 26).
+    char uri[512];
+    snprintf(uri, sizeof(uri), "file://%s", path);
+    const char *methods[] = {"references", "rename"};
+    for (int i = 0; i < 2; i++)
+    {
+        char request[1024];
+        snprintf(request, sizeof(request),
+                 "{\"jsonrpc\": \"2.0\", \"id\": %d, \"method\": \"textDocument/%s\", "
+                 "\"params\": {\"textDocument\": {\"uri\": \"%s\"}, "
+                 "\"position\": {\"line\": 6, \"character\": 32}, "
+                 "\"context\": {\"includeDeclaration\": true}, \"newName\": \"renamed\"}}",
+                 1905 + i, methods[i], uri);
+        send_request(request);
+        char *text = wait_for_response(1905 + i);
+        cJSON *json = text ? cJSON_Parse(text) : NULL;
+        const cJSON *ranges = json ? cJSON_GetObjectItem(json, "result") : NULL;
+        if (i == 1)
+        {
+            ranges =
+                ranges ? cJSON_GetObjectItem(cJSON_GetObjectItem(ranges, "changes"), uri) : NULL;
+        }
+        char on5[64], on6[64], on8[64];
+        range_characters_on_line(ranges, 5, on5, sizeof(on5));
+        range_characters_on_line(ranges, 6, on6, sizeof(on6));
+        range_characters_on_line(ranges, 8, on8, sizeof(on8));
+        if (strcmp(on5, "24") != 0 || strcmp(on6, "32") != 0 || strcmp(on8, "25") != 0)
+        {
+            printf("%s: at \"%s\", \"%s\" and \"%s\": %s\n", methods[i], on5, on6, on8,
+                   text ? text : "(no response)");
+            fail("The ranges of references and of a rename are in UTF-16 code units");
+        }
+        cJSON_Delete(json);
+        free(text);
+    }
+
+    // Semantic tokens: the second `let` of line 5 is at unit 20 (byte 25). Type 3 is keyword.
+    char request[1024];
+    snprintf(
+        request, sizeof(request),
+        "{\"jsonrpc\": \"2.0\", \"id\": 1907, \"method\": \"textDocument/semanticTokens/full\", "
+        "\"params\": {\"textDocument\": {\"uri\": \"%s\"}}}",
+        uri);
+    send_request(request);
+    char *tokens = wait_for_response(1907);
+    cJSON *tokens_json = tokens ? cJSON_Parse(tokens) : NULL;
+    cJSON *data = cJSON_GetObjectItem(cJSON_GetObjectItem(tokens_json, "result"), "data");
+    if (!has_token_at(data, 5, 4, 3) || !has_token_at(data, 5, 20, 3) ||
+        has_token_at(data, 5, 25, 3))
+    {
+        printf("Semantic tokens: %s\n", tokens ? tokens : "(no response)");
+        fail("A semantic token's column is in UTF-16 code units");
+    }
+    cJSON_Delete(tokens_json);
+    free(tokens);
+
+    // A diagnostic: `later` of line 6, which nothing reads, is at unit 24 (byte 29). The
+    // document is sent again to have its diagnostics published again; they arrive before the
+    // response to the request sent after it.
+    change_document(path, 2, source);
+    snprintf(request, sizeof(request),
+             "{\"jsonrpc\": \"2.0\", \"id\": 1908, \"method\": \"textDocument/documentSymbol\", "
+             "\"params\": {\"textDocument\": {\"uri\": \"%s\"}}}",
+             uri);
+    send_request(request);
+    int reported = -1;
+    for (int i = 0; i < 50; i++)
+    {
+        char *message = read_message();
+        if (!message || strstr(message, "\"id\":1908"))
+        {
+            free(message);
+            break;
+        }
+        cJSON *json = strstr(message, "wide.zc") ? cJSON_Parse(message) : NULL;
+        const cJSON *diagnostic = NULL;
+        cJSON_ArrayForEach(diagnostic,
+                           cJSON_GetObjectItem(cJSON_GetObjectItem(json, "params"), "diagnostics"))
+        {
+            const cJSON *text = cJSON_GetObjectItem(diagnostic, "message");
+            if (cJSON_IsString(text) && strstr(text->valuestring, "'later'"))
+            {
+                reported = range_start_character(diagnostic);
+            }
+        }
+        cJSON_Delete(json);
+        free(message);
+    }
+    if (reported != 24)
+    {
+        printf("The diagnostic for `later` is at character %d\n", reported);
+        fail("A diagnostic's column is in UTF-16 code units");
+    }
+    printf("PASS: test_positions_in_utf16\n");
+}
+
+int main(void)
 {
     // Don't die with a cryptic 141 (SIGPIPE) if the LSP server crashes and
     // closes its pipe; send_request will report a clear failure instead.
@@ -4641,9 +5362,13 @@ int main()
     // Early: once the arena outgrows the project, an edit rebuilds it and registers every trait
     // again, which would hide the trait the read-only request forgot.
     test_imported_trait_after_read_request();
+    test_generic_instance_diagnostics_after_an_edit();
     test_hover();
     test_hover_signature();
     test_unclosed_include_keeps_server_alive();
+    test_position_off_the_line_keeps_server_alive();
+    test_unfinished_import_keeps_server_alive();
+    test_unclosed_vector_literal_keeps_server_alive();
     test_fstring_interpolation_lookup();
     test_hover_parameters();
     test_method_reference();
@@ -4682,6 +5407,7 @@ int main()
     test_empty_source();
     test_did_change();
     test_type_errors_keep_recursion_depth();
+    test_match_arm_without_arrow();
     test_completion_prefix();
     test_unknown_method();
     test_string_id();
@@ -4719,12 +5445,17 @@ int main()
     test_type_from_imported_file();
     test_importers_follow_an_edit();
     test_c_struct_field_completion();
+    test_positions_in_utf16();
     test_shutdown();
     send_request("{\"jsonrpc\": \"2.0\", \"method\": \"exit\", \"params\": {}}");
     waitpid(child_pid, NULL, 0);
     test_index_gitignore();
+    test_index_gitignore_many_stars();
+    test_content_length_past_int();
     test_workspace_module_alias();
     test_index_progress();
+    test_files_on_disk();
+    test_generic_instance_diagnostics_after_indexing();
     test_project_config();
     test_index_exclude();
     test_std_import_in_other_project();

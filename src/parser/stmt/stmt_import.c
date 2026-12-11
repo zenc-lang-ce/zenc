@@ -15,6 +15,7 @@
 #include "zprep_plugin.h"
 #include "analysis/move_check.h"
 #include "utils/c_headers.h"
+#include "utils/depfile.h"
 
 // Registers what a C header included with `include "x.h"` declares, so the program can use
 // it: its functions and variables, its struct and union tags (`struct tag` in C), the names
@@ -33,7 +34,14 @@ static void scan_c_header_contents(ParserContext *ctx, const char *path, int dep
     {
         return;
     }
+    depfile_note(ctx->config, resolved);
 
+    if (header->external_definition && !ctx->c_external_definition)
+    {
+        ctx->c_external_definition = xstrdup(header->external_definition);
+        ctx->c_external_definition_file = xstrdup(path);
+        ctx->c_external_definition_line = header->external_definition_line + 1;
+    }
     register_c_header_types(ctx, header);
     for (int i = 0; i < header->symbol_count; i++)
     {
@@ -52,7 +60,7 @@ static void scan_c_header_contents(ParserContext *ctx, const char *path, int dep
             char *line = xmalloc((size_t)(to - from + 1));
             memcpy(line, header->text + from, (size_t)(to - from));
             line[to - from] = 0;
-            try_parse_macro_const(ctx, line);
+            try_parse_macro_const(ctx, line, 0);
         }
     }
 
@@ -102,7 +110,7 @@ static void scan_c_header_contents(ParserContext *ctx, const char *path, int dep
     }
 }
 
-ASTNode *parse_include(ParserContext *ctx, Lexer *l)
+ASTNode *parse_include(ParserContext *ctx, Lexer *l, int is_skipped)
 {
     lexer_next(l);
     Token t = lexer_next(l);
@@ -140,14 +148,21 @@ ASTNode *parse_include(ParserContext *ctx, Lexer *l)
             buf[used] = 0;
         }
         path = xstrdup(buf);
-
-        ctx->has_external_includes = 1;
-        string_list_add(&ctx->c_system_includes, path);
     }
     else
     {
-        is_system = 0;
         path = token_get_string_content(t);
+    }
+    if (is_skipped)
+    {
+        zfree(path);
+        return NULL;
+    }
+
+    if (is_system)
+    {
+        ctx->has_external_includes = 1;
+        string_list_add(&ctx->c_system_includes, path);
     }
 
     ASTNode *n = ast_create(NODE_INCLUDE);
@@ -157,12 +172,29 @@ ASTNode *parse_include(ParserContext *ctx, Lexer *l)
     if (!is_system && path)
     {
         scan_c_header_contents(ctx, path, 0);
+        // The generated C is one file somewhere else, where C would not look for the header
+        // beside the file that writes it: the C includes the header found as zc read it (next
+        // to that file first), by its path, as `import "x.h"` does.
+        char *resolved = z_resolve_path(path, ctx->current_filename, ctx->config);
+        if (resolved)
+        {
+            n->include.path = resolved;
+        }
     }
 
     return n;
 }
 
-ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
+// Registers `import "path" as *` of the module `module_base` for the file being parsed, once the
+// module's declarations are read: by an earlier import, or by this one.
+static void register_wildcard_import(ParserContext *ctx, char *module_base, const char *path)
+{
+    collect_wildcard_import(ctx, module_base, path);
+    zmap_put(&ctx->imports.wildcard_imports, module_base, module_base);
+    record_file_wildcard_import(ctx, module_base, path);
+}
+
+ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export, int is_skipped)
 {
     lexer_next(l);
 
@@ -188,10 +220,13 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
             if (last_slash)
             {
                 *last_slash = 0;
-                char resolved_path[MAX_PATH_LEN];
-                snprintf(resolved_path, sizeof(resolved_path), "%s/%s", current_dir, plugin_name);
+                // On the heap: parse_import is on the stack once for every level of nested
+                // imports, so a path buffer here would cost each level 4 KB.
+                size_t len = strlen(current_dir) + strlen(plugin_name) + 2;
+                char *resolved_path = xmalloc(len);
+                snprintf(resolved_path, len, "%s/%s", current_dir, plugin_name);
                 zfree(plugin_name);
-                plugin_name = xstrdup(resolved_path);
+                plugin_name = resolved_path;
             }
             zfree(current_dir);
         }
@@ -211,7 +246,10 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
         }
 
 #if ZC_HAS_PLUGINS
-        register_plugin(ctx, plugin_name, alias);
+        if (!is_skipped)
+        {
+            register_plugin(ctx, plugin_name, alias);
+        }
 #endif
 
         if (lexer_peek(l).kind == TOK_SEMICOLON)
@@ -251,14 +289,6 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
             if (sym_tok.kind != TOK_IDENT)
             {
                 zpanic_at(sym_tok, "Expected identifier in selective import");
-                for (size_t _c = 0; _c < symbols.length; _c++)
-                {
-                    zfree(symbols.data[_c]);
-                    if (aliases.data[_c])
-                    {
-                        zfree(aliases.data[_c]);
-                    }
-                }
                 zvec_free_Str(&symbols);
                 zvec_free_Str(&aliases);
                 return NULL;
@@ -278,14 +308,6 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
                 if (alias_tok.kind != TOK_IDENT)
                 {
                     zpanic_at(alias_tok, "Expected identifier after 'as'");
-                    for (size_t _c = 0; _c < symbols.length; _c++)
-                    {
-                        zfree(symbols.data[_c]);
-                        if (aliases.data[_c])
-                        {
-                            zfree(aliases.data[_c]);
-                        }
-                    }
                     zvec_free_Str(&symbols);
                     zvec_free_Str(&aliases);
                     return NULL;
@@ -310,14 +332,6 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
         {
             zpanic_at(from_tok, "Expected 'from' after selective import list, got type=%d",
                       (int)from_tok.kind);
-            for (size_t _c = 0; _c < symbols.length; _c++)
-            {
-                zfree(symbols.data[_c]);
-                if (aliases.data[_c])
-                {
-                    zfree(aliases.data[_c]);
-                }
-            }
             zvec_free_Str(&symbols);
             zvec_free_Str(&aliases);
             return NULL;
@@ -329,13 +343,20 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
     {
         zpanic_at(t, "Expected string (filename) after 'from' in selective import, got type %d",
                   (int)t.kind);
-        for (size_t _c = 0; _c < symbols.length; _c++)
+        zvec_free_Str(&symbols);
+        zvec_free_Str(&aliases);
+        return NULL;
+    }
+    if (is_skipped)
+    {
+        // Its @cfg does not hold: the file is not looked for (it may not exist on this
+        // platform), and nothing of the statement is registered. What is left is its `as name`.
+        Token as_tok = lexer_peek(l);
+        if (!is_selective && as_tok.kind == TOK_IDENT && as_tok.len == 2 &&
+            strncmp(as_tok.start, "as", 2) == 0)
         {
-            zfree(symbols.data[_c]);
-            if (aliases.data[_c])
-            {
-                zfree(aliases.data[_c]);
-            }
+            lexer_next(l);
+            lexer_next(l);
         }
         zvec_free_Str(&symbols);
         zvec_free_Str(&aliases);
@@ -353,14 +374,6 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
         else
         {
             zpanic_at(t, "Could not find module: %s", fn);
-            for (size_t _c = 0; _c < symbols.length; _c++)
-            {
-                zfree(symbols.data[_c]);
-                if (aliases.data[_c])
-                {
-                    zfree(aliases.data[_c]);
-                }
-            }
             zvec_free_Str(&symbols);
             zvec_free_Str(&aliases);
             zfree(fn);
@@ -376,15 +389,36 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
         dummy->block.statements = NULL;
         return dummy;
     }
+    // The file the program starts in keeps the name the command gave it.
+    fn = xstrdup(known_file_name(ctx, fn));
     record_file_dependency(ctx, ctx->current_filename, fn);
 
-    if (is_file_imported(ctx, fn))
+    // The names imported one by one, whether the file is read now or was read by an earlier
+    // import.
+    char *module_base_name = NULL;
+    if (is_selective)
+    {
+        module_base_name = module_prefix_for(ctx, fn);
+        for (size_t i = 0; i < symbols.length; i++)
+        {
+            register_selective_import(ctx, symbols.data[i], aliases.data[i], module_base_name, fn);
+            record_file_selective_import(ctx, symbols.data[i], aliases.data[i], module_base_name,
+                                         fn);
+        }
+    }
+
+    // A file that is being read (it imports, directly or through others, the file that imports
+    // it back) is not read again either: its declarations are registered once every file is
+    // read, and nothing here needs them before.
+    if (is_file_imported(ctx, fn) || zmap_get(&ctx->imports.currently_parsing, fn))
     {
         // The file is not read again (a std module may already have brought in the same C
-        // header, the language server parses every file of the workspace), but `as name` still
-        // belongs to this import and is registered. Its declarations keep the names of the
-        // first import: `name::member` finds the module's own declaration by the name the file
-        // writes (qualified_type_name), whatever its C name is; a C header's keep their C names.
+        // header, the language server parses every file of the workspace), but what this import
+        // names still belongs to it and is registered: `as name`, the names imported one by
+        // one (above), `as *`. Its declarations keep the names of the first import:
+        // `name::member` and a name imported one by one find the module's own declaration by the
+        // name the file writes (qualified_type_name, imported_c_name), whatever its C name is; a
+        // C header's keep their C names.
         if (!is_selective)
         {
             Token next_tok = lexer_peek(l);
@@ -411,14 +445,10 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
                     }
                     record_file_import(ctx, alias, fn, m);
                 }
-            }
-        }
-        for (size_t _c = 0; _c < symbols.length; _c++)
-        {
-            zfree(symbols.data[_c]);
-            if (aliases.data[_c])
-            {
-                zfree(aliases.data[_c]);
+                else if (alias_tok.len == 1 && *alias_tok.start == '*' && !is_header)
+                {
+                    register_wildcard_import(ctx, module_prefix_for(ctx, fn), fn);
+                }
             }
         }
         zvec_free_Str(&symbols);
@@ -427,35 +457,18 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
         return NULL;
     }
 
-    if (zmap_get(&ctx->imports.currently_parsing, fn))
+    // Every level of nested imports puts the parser and the type checker on the stack again:
+    // past MAX_IMPORT_DEPTH, an error here rather than a stack overflow. (The files being read
+    // include the root, which no import brought in.)
+    if (zmap_size(&ctx->imports.currently_parsing) > MAX_IMPORT_DEPTH)
     {
-        zpanic_at(t, "Circular import detected: '%s'", fn);
-        for (size_t _c = 0; _c < symbols.length; _c++)
-        {
-            zfree(symbols.data[_c]);
-            if (aliases.data[_c])
-            {
-                zfree(aliases.data[_c]);
-            }
-        }
+        zpanic_at(t, "Imports are nested more than %d levels deep: '%s'", MAX_IMPORT_DEPTH, fn);
         zvec_free_Str(&symbols);
         zvec_free_Str(&aliases);
         zfree(fn);
         return NULL;
     }
     zmap_put(&ctx->imports.currently_parsing, fn, fn);
-
-    char *module_base_name = NULL;
-    if (is_selective)
-    {
-        module_base_name = module_prefix_for(ctx, fn);
-        for (size_t i = 0; i < symbols.length; i++)
-        {
-            register_selective_import(ctx, symbols.data[i], aliases.data[i], module_base_name, fn);
-            record_file_selective_import(ctx, symbols.data[i], aliases.data[i], module_base_name,
-                                         fn);
-        }
-    }
 
     char *alias = NULL;
     int is_wildcard = 0;
@@ -523,20 +536,16 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
         ASTNode *n = ast_create(NODE_INCLUDE);
         n->include.path = xstrdup(fn);
         n->include.is_system = 0;
-        for (size_t _c = 0; _c < symbols.length; _c++)
-        {
-            zfree(symbols.data[_c]);
-            if (aliases.data[_c])
-            {
-                zfree(aliases.data[_c]);
-            }
-        }
         zvec_free_Str(&symbols);
         zvec_free_Str(&aliases);
         return n;
     }
 
     char *src = load_file(fn, ctx->current_filename, ctx->config);
+    if (src)
+    {
+        record_parsed_source(ctx, fn, src);
+    }
     if (!src)
     {
         if (!src)
@@ -544,14 +553,6 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
             if (ctx->config->mode_lsp)
             {
                 zwarn_at(t, "LSP: Import not found: %s", fn);
-                for (size_t _c = 0; _c < symbols.length; _c++)
-                {
-                    zfree(symbols.data[_c]);
-                    if (aliases.data[_c])
-                    {
-                        zfree(aliases.data[_c]);
-                    }
-                }
                 zvec_free_Str(&symbols);
                 zvec_free_Str(&aliases);
                 ASTNode *dummy = ast_create(NODE_BLOCK);
@@ -564,7 +565,7 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
     }
 
     // The module's `//> link:`, `include:`... go to the build, as those of the file it compiles.
-    scan_build_directives(ctx, src);
+    scan_file_build_directives(ctx, src, fn);
 
     Lexer i;
     // The imported file's own path: tokens carry it into diagnostics and #line.
@@ -623,16 +624,10 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export)
     zmap_remove(&ctx->imports.currently_parsing, fn);
     mark_file_imported(ctx, fn);
 
-    if (is_wildcard && temp_module_prefix)
-    {
-        re_export_wildcard_symbols(ctx, temp_module_prefix, fn);
-        zmap_put(&ctx->imports.wildcard_imports, temp_module_prefix, temp_module_prefix);
-    }
-
     ctx->current_filename = (char *)saved_fn;
     if (is_wildcard && temp_module_prefix)
     {
-        record_file_wildcard_import(ctx, temp_module_prefix, fn);
+        register_wildcard_import(ctx, temp_module_prefix, fn);
     }
 
     ctx->imports.current_module_prefix = prev_module_prefix;

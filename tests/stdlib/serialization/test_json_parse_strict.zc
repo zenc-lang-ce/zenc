@@ -1,0 +1,124 @@
+// test_json_parse_strict: JsonValue::parse accepts only the escapes, string characters and number forms of JSON, and stringify writes control characters as \u escapes
+import "std/io.zc"
+import "std/json.zc"
+import "std/mem.zc"
+
+fn parses(json: char*) -> bool {
+    let r = JsonValue::parse(json);
+    if (r.is_err()) {
+        return false;
+    }
+    let v = r.unwrap();
+    v.free();
+    dealloc<JsonValue>(v);
+    return true;
+}
+
+// Whether a JSON text parses to the number `expected`.
+fn parses_to_number(json: char*, expected: f64) -> bool {
+    let r = JsonValue::parse(json);
+    if (r.is_err()) {
+        return false;
+    }
+    let v = r.unwrap();
+    let n = v.as_float();
+    let ok = n.is_some() && n.unwrap() == expected;
+    v.free();
+    dealloc<JsonValue>(v);
+    return ok;
+}
+
+// Whether a JSON text parses to the string `expected`.
+fn parses_to_string(json: char*, expected: char*) -> bool {
+    let r = JsonValue::parse(json);
+    if (r.is_err()) {
+        return false;
+    }
+    let v = r.unwrap();
+    let s = v.as_string();
+    let ok = s.is_some() && strcmp(s.unwrap(), expected) == 0;
+    v.free();
+    dealloc<JsonValue>(v);
+    return ok;
+}
+
+test "parse rejects an escape that JSON does not have" {
+    assert(!parses("\"\\x\""), "\\x should be a parse error");
+    assert(!parses("\"a\\qb\""), "\\q should be a parse error");
+    assert(!parses("\"\\0\""), "\\0 should be a parse error");
+    assert(!parses("\"\\U0041\""), "\\U with an upper-case U should be a parse error");
+    assert(!parses("\"\\'\""), "\\' should be a parse error");
+    assert(!parses("{\"k\\e\": 1}"), "\\e in a key should be a parse error");
+    assert(!parses("[\"ok\", \"\\v\"]"), "\\v in an array should be a parse error");
+}
+
+test "parse reads every escape that JSON has" {
+    assert(parses_to_string("\"\\\" \\\\ \\/ \\b \\f \\n \\r \\t\"", "\" \\ / \b \f \n \r \t"), "the eight escapes should read as their characters");
+    assert(parses_to_string("\"\\u0041\"", "A"), "\\u0041 should read as A");
+}
+
+test "parse rejects a control character written as it is in a string" {
+    assert(!parses("\"a\tb\""), "a raw tab should be a parse error");
+    assert(!parses("\"a\nb\""), "a raw newline should be a parse error");
+    assert(!parses("\"a\rb\""), "a raw carriage return should be a parse error");
+    assert(!parses("\"a\x01z\""), "a raw U+0001 should be a parse error");
+    assert(!parses("\"a\x1Fz\""), "a raw U+001F should be a parse error");
+    assert(!parses("{\"a\tb\": 1}"), "a raw tab in a key should be a parse error");
+}
+
+test "parse keeps the characters from U+0020 up in a string" {
+    assert(parses_to_string("\"a b\"", "a b"), "a space should be kept");
+    assert(parses_to_string("\"a\x7Fz\"", "a\x7Fz"), "U+007F should be kept");
+    assert(parses_to_string("\"caf\xC3\xA9\"", "caf\xC3\xA9"), "UTF-8 bytes should be kept");
+}
+
+test "parse rejects a number with a leading zero" {
+    assert(!parses("01"), "01 should be a parse error");
+    assert(!parses("-01"), "-01 should be a parse error");
+    assert(!parses("00"), "00 should be a parse error");
+    assert(!parses("[007]"), "007 in an array should be a parse error");
+}
+
+test "parse rejects a fraction or an exponent without digits" {
+    assert(!parses("1."), "1. should be a parse error");
+    assert(!parses("1.e5"), "1.e5 should be a parse error");
+    assert(!parses("1e"), "1e should be a parse error");
+    assert(!parses("1e+"), "1e+ should be a parse error");
+    assert(!parses("2E-"), "2E- should be a parse error");
+    assert(!parses("-"), "- should be a parse error");
+    assert(!parses("-.5"), "-.5 should be a parse error");
+}
+
+test "parse rejects number forms that C has and JSON does not" {
+    assert(!parses("0x10"), "0x10 should be a parse error");
+    assert(!parses("-0x10"), "-0x10 should be a parse error");
+    assert(!parses("0x1p3"), "0x1p3 should be a parse error");
+    assert(!parses("-inf"), "-inf should be a parse error");
+    assert(!parses("-infinity"), "-infinity should be a parse error");
+    assert(!parses("-nan"), "-nan should be a parse error");
+    assert(!parses("{\"n\": 0x1F}"), "0x1F in an object should be a parse error");
+}
+
+test "parse reads every number form that JSON has" {
+    assert(parses_to_number("0", 0.0), "0 should read as 0");
+    assert(parses_to_number("-0", 0.0), "-0 should read as 0");
+    assert(parses_to_number("10", 10.0), "10 should read as 10");
+    assert(parses_to_number("0.5", 0.5), "0.5 should read as 0.5");
+    assert(parses_to_number("-1.5e3", -1500.0), "-1.5e3 should read as -1500");
+    assert(parses_to_number("1E+2", 100.0), "1E+2 should read as 100");
+    assert(parses_to_number("25e-2", 0.25), "25e-2 should read as 0.25");
+    assert(parses_to_number("0e0", 0.0), "0e0 should read as 0");
+}
+
+test "stringify writes a control character as a \\u escape that parse reads back" {
+    let v = JsonValue::string("a\x01z\x1Fy");
+    let buf = String::new("");
+    v.stringify(&buf);
+    assert(buf.eq_str("\"a\\u0001z\\u001fy\""), "U+0001 and U+001F should be written as \\u0001 and \\u001f");
+    assert(parses_to_string(buf.c_str(), "a\x01z\x1Fy"), "the string should read back the same");
+
+    let utf8 = JsonValue::string("caf\xC3\xA9 \x7Fz");
+    let out = String::new("");
+    utf8.stringify(&out);
+    assert(out.eq_str("\"caf\xC3\xA9 \x7Fz\""), "UTF-8 bytes and U+007F should be written as they are");
+}

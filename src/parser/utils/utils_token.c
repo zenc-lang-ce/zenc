@@ -8,6 +8,8 @@
 #include "ast/primitives.h"
 #include "lexer/keywords.h"
 #include <ctype.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include "analysis/const_fold.h"
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +33,20 @@ Token z_parse_expect(Lexer *l, ZenTokenType type, const char *msg)
         return (Token){type, t.start, 0, t.line, t.col, t.file};
     }
     return t;
+}
+
+void type_parse_error(ParserContext *ctx, Token t, const char *fmt, ...)
+{
+    if (ctx->is_speculative)
+    {
+        return;
+    }
+    char msg[MAX_ERROR_MSG_LEN];
+    va_list a;
+    va_start(a, fmt);
+    vsnprintf(msg, sizeof(msg), fmt, a);
+    va_end(a);
+    zpanic_at(t, "%s", msg);
 }
 
 int is_primitive_type_name(const char *name)
@@ -76,6 +92,10 @@ char *ast_to_string_recursive(ASTNode *node, int depth)
         else if (node->literal.kind == LITERAL_BOOL)
         {
             snprintf(buf, buf_size, "%s", node->literal.int_val ? "true" : "false");
+        }
+        else if (node->literal.kind == LITERAL_NULL)
+        {
+            snprintf(buf, buf_size, "null");
         }
         else if (node->literal.kind == LITERAL_STRING)
         {

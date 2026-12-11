@@ -16,7 +16,7 @@
 // after each read-only request: what it keeps comes from the libc heap, not from the arena.
 static void *cache_calloc(size_t count, size_t size)
 {
-    void *p = libc_malloc(count * size);
+    void *p = size && count > SIZE_MAX / size ? NULL : libc_malloc(count * size);
     if (!p)
     {
         zfatal("c_header_cache: out of memory");

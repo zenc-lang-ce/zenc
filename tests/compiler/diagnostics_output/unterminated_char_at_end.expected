@@ -1,0 +1,14 @@
+   Compiling tests/compiler/diagnostics_output/unterminated_char_at_end.zc...
+error: unterminated character literal
+  --> tests/compiler/diagnostics_output/unterminated_char_at_end.zc:4:14
+   |
+4  |     let _c = '
+   |              ^ here
+   |
+error: Unclosed '{': the file ends before its '}'
+  --> tests/compiler/diagnostics_output/unterminated_char_at_end.zc:3:11
+   |
+3  | fn main() {
+   |           ^ here
+   |
+[exit 1]

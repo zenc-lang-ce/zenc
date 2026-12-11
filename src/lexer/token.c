@@ -13,6 +13,22 @@ void lexer_init(Lexer *l, const char *src, CompilerConfig *cfg, const char *file
     l->emit_comments = 0;
     l->config = cfg;
     l->filename = filename;
+    l->reported_until = xcalloc(1, sizeof(*l->reported_until));
+}
+
+// An error in the text. The parser reads a token again each time it looks ahead with a copy of
+// the lexer: the error is reported the first time a lexer reaches its place.
+static void lexer_error(Lexer *l, Token t, const char *msg)
+{
+    if (l->reported_until)
+    {
+        if (*l->reported_until && t.start < *l->reported_until)
+        {
+            return;
+        }
+        *l->reported_until = t.start + 1;
+    }
+    zerror_at(t, "%s", msg);
 }
 
 static int is_ident_start(char c)
@@ -35,20 +51,24 @@ static int lexer_scan_string_internal(Lexer *l, const char *s, char quote, int i
     }
 
     int len = prefix_len + (is_multi ? 3 : 1);
+    int closed = 0;
     while (s[len])
     {
         if (is_multi && s[len] == quote && s[len + 1] == quote && s[len + 2] == quote)
         {
             len += 3;
+            closed = 1;
             break;
         }
         else if (!is_multi && s[len] == quote)
         {
             len++;
+            closed = 1;
             break;
         }
 
-        if (s[len] == '\\' && !is_multi)
+        // An escape takes the character after the backslash, unless the text ends there.
+        if (s[len] == '\\' && !is_multi && s[len + 1])
         {
             if (is_raw)
             {
@@ -63,6 +83,12 @@ static int lexer_scan_string_internal(Lexer *l, const char *s, char quote, int i
             }
         }
         len++;
+    }
+
+    if (!closed)
+    {
+        lexer_error(l, (Token){TOK_STRING, s, (size_t)len, l->line, l->col, l->filename},
+                    "unterminated string literal");
     }
 
     // Update lexer line/col
@@ -81,7 +107,8 @@ static int lexer_scan_string_internal(Lexer *l, const char *s, char quote, int i
     return len;
 }
 
-Token lexer_next(Lexer *l)
+// Reads the next token, comments included.
+static Token lexer_scan(Lexer *l)
 {
     const char *s = l->src + l->pos;
     int start_line = l->line;
@@ -146,24 +173,18 @@ Token lexer_next(Lexer *l)
             {
                 if ((s[len] == '/' && s[len + 1] == '/') || (s[len] == '/' && s[len + 1] == '*'))
                 {
-                    zerror_at((Token){TOK_COMMENT, s, (size_t)(len + 2), start_line, start_col,
-                                      l->filename},
-                              "MISRA Rule 3.1: '//' or '/*' within a comment");
+                    lexer_error(l,
+                                (Token){TOK_COMMENT, s, (size_t)(len + 2), start_line, start_col,
+                                        l->filename},
+                                "MISRA Rule 3.1: '//' or '/*' within a comment");
                 }
             }
             len++;
         }
 
-        if (l->emit_comments)
-        {
-            l->pos += len;
-            l->col += len;
-            return (Token){TOK_COMMENT, s, (size_t)len, start_line, start_col, l->filename};
-        }
-
         l->pos += len;
         l->col += len;
-        return lexer_next(l);
+        return (Token){TOK_COMMENT, s, (size_t)len, start_line, start_col, l->filename};
     }
 
     // Block Comments.
@@ -172,6 +193,7 @@ Token lexer_next(Lexer *l)
         const char *comment_start = s;
         // skip two start chars
         l->pos += 2;
+        l->col += 2;
         s += 2;
 
         while (s[0])
@@ -181,9 +203,10 @@ Token lexer_next(Lexer *l)
                 // Check for nested /* or //
                 if ((s[0] == '/' && s[1] == '*') || (s[0] == '/' && s[1] == '/'))
                 {
-                    zerror_at((Token){TOK_COMMENT, comment_start, (size_t)(s - comment_start) + 2,
-                                      start_line, start_col, l->filename},
-                              "MISRA Rule 3.1: '/*' or '//' within a comment");
+                    lexer_error(l,
+                                (Token){TOK_COMMENT, comment_start, (size_t)(s - comment_start) + 2,
+                                        start_line, start_col, l->filename},
+                                "MISRA Rule 3.1: '/*' or '//' within a comment");
                 }
             }
 
@@ -192,6 +215,7 @@ Token lexer_next(Lexer *l)
             {
                 // go over */
                 l->pos += 2;
+                l->col += 2;
                 s += 2;
                 break;
             }
@@ -210,14 +234,8 @@ Token lexer_next(Lexer *l)
             s++;
         }
 
-        if (l->emit_comments)
-        {
-            size_t len = (size_t)(s - comment_start);
-            return (Token){TOK_COMMENT, comment_start, (size_t)len,
-                           start_line,  start_col,     l->filename};
-        }
-
-        return lexer_next(l);
+        size_t len = (size_t)(s - comment_start);
+        return (Token){TOK_COMMENT, comment_start, (size_t)len, start_line, start_col, l->filename};
     }
 
     // Identifiers.
@@ -315,8 +333,8 @@ Token lexer_next(Lexer *l)
             if (s[0] == '0' && isdigit((unsigned char)(s[1])) && l->config->misra_mode)
             {
                 // Rule 7.1: Octal constants shall not be used (and leading zeros are disallowed).
-                zerror_at((Token){TOK_INT, s, 2, start_line, start_col, l->filename},
-                          "MISRA Rule 7.1");
+                lexer_error(l, (Token){TOK_INT, s, 2, start_line, start_col, l->filename},
+                            "MISRA Rule 7.1");
             }
             while (isdigit((unsigned char)(s[len])) || s[len] == '_')
             {
@@ -393,7 +411,7 @@ Token lexer_next(Lexer *l)
     if (*s == '\'')
     {
         int len = 1;
-        if (s[len] == '\\')
+        if (s[len] == '\\' && s[len + 1])
         {
             len++;
             if ((s[len] == 'u' || s[len] == 'U') && s[len + 1] == '{')
@@ -414,26 +432,12 @@ Token lexer_next(Lexer *l)
                 len++;
             }
         }
-        else
+        else if (s[len])
         {
-            unsigned char first = (unsigned char)s[len];
-            if ((first & 0x80) == 0)
-            {
-                len++;
-            }
-            else if ((first & 0xE0) == 0xC0)
-            {
-                len += 2;
-            }
-            else if ((first & 0xF0) == 0xE0)
-            {
-                len += 3;
-            }
-            else if ((first & 0xF8) == 0xF0)
-            {
-                len += 4;
-            }
-            else
+            // A character of up to four bytes in UTF-8: its first byte, then the bytes that
+            // continue it.
+            len++;
+            for (int i = 1; i < 4 && ((unsigned char)s[len] & 0xC0) == 0x80; i++)
             {
                 len++;
             }
@@ -441,6 +445,13 @@ Token lexer_next(Lexer *l)
         if (s[len] == '\'')
         {
             len++;
+        }
+        else if (!s[len])
+        {
+            // The text ends inside the literal. (A quote that is not closed before, as an
+            // apostrophe in a plugin's body, is read as it was.)
+            lexer_error(l, (Token){TOK_CHAR, s, (size_t)len, start_line, start_col, l->filename},
+                        "unterminated character literal");
         }
 
         l->pos += len;
@@ -591,6 +602,20 @@ Token lexer_next(Lexer *l)
     l->pos += len;
     l->col += len;
     return (Token){type, s, (size_t)len, start_line, start_col, l->filename};
+}
+
+// Comments that are not emitted are skipped in a loop: one call per comment would take a stack
+// frame for each one in a row.
+Token lexer_next(Lexer *l)
+{
+    for (;;)
+    {
+        Token t = lexer_scan(l);
+        if (t.kind != TOK_COMMENT || l->emit_comments)
+        {
+            return t;
+        }
+    }
 }
 
 Token lexer_peek(Lexer *l)

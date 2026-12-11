@@ -16,11 +16,12 @@ void warn_unknown_type(ParserContext *ctx, const TypeUsage *use);
 int validate_types(ParserContext *ctx);
 
 /**
- * @brief Reports functions and methods defined twice under the same C name.
+ * @brief Reports functions, methods and globals (`let`, `def`) defined twice under the same
+ *        C name.
  *
  * Prototypes, externs, generic templates, `@cfg` definitions and definitions
  * inside a preprocessor `#if` block are not counted. Returns 0 on error.
  */
-int validate_function_definitions(ParserContext *ctx, ASTNode *root);
+int validate_definitions(ParserContext *ctx, ASTNode *root);
 
 #endif

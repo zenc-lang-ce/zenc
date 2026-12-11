@@ -47,7 +47,6 @@ typedef struct CFunctionLocals
     LocalCName *locals;
     int count;
     int capacity;
-    struct CFunctionLocals *next;
 } CFunctionLocals;
 
 /**
@@ -92,9 +91,10 @@ typedef struct TypeChecker
     int escapes_reported_count;
     WaitingLambda *waiting_lambdas; ///< Lambdas whose body waits for a call (WaitingLambda).
     int waiting_lambda_count;
-    CFunctionLocals *c_functions; ///< The locals of every C function checked (tc_declare_local).
-    CFunctionLocals *c_function;  ///< Those of the one being checked; NULL at the top level.
-    zmap_UseBySymbol symbol_uses; ///< How the program uses each symbol (tc_symbol_use).
+    zmap_LocalsByFunction c_functions; ///< The locals of every C function checked, by its node
+                                       ///< (tc_declare_local).
+    CFunctionLocals *c_function;       ///< Those of the one being checked; NULL at the top level.
+    zmap_UseBySymbol symbol_uses;      ///< How the program uses each symbol (tc_symbol_use).
 
     // Configuration
     int rechecking; ///< Checking code a second time (a loop's second pass, the expressions of an
@@ -129,6 +129,21 @@ const SymbolUse *tc_symbol_use_found(const TypeChecker *tc, const struct ZenSymb
  * @return 0 on success (no errors), non-zero if errors occurred.
  */
 int check_program(ParserContext *ctx, ASTNode *root);
+
+/**
+ * @brief check_program, but only some generic instances are typechecked: the ones above
+ *        `instantiations_checked`, which a new parse has added, and the ones whose body belongs
+ *        to `file`. The language server uses it, where every edit parses one file and
+ *        rechecking every instance the project has accumulated would allocate, per keystroke,
+ *        as much as the whole project took to index.
+ * @param instantiations_checked The head of `ctx->instantiated_funcs` at the end of the last
+ *        check, or NULL to check every instance (a build).
+ * @param file The path of the file whose instances are checked wherever they are in the list
+ *        (instantiate_function() reuses an instance, so a re-parse does not add a new one), or
+ *        NULL.
+ */
+int check_program_since(ParserContext *ctx, ASTNode *root, ASTNode *instantiations_checked,
+                        const char *file);
 /**
  * @brief Everything between parsing a program and generating its code: the Drop traits, the
  *        validation of its types and function definitions, and the typechecker (twice with
@@ -161,6 +176,12 @@ int tc_file_in_std(TypeChecker *tc, const char *file);
  *        scope. A type's lifetime_depth is the other half: where a value points.
  */
 int tc_storage_depth(TypeChecker *tc, ASTNode *place);
+int tc_check_stored_depth(TypeChecker *tc, int place_depth, Type *value, Token t);
+/**
+ * @brief A value that points `depth` deep is stored in `place`: the variable it is part of (`v`
+ *        of `v`, `v.f`, `v[i]`, not reached through a pointer) points at least as deep from then.
+ */
+void tc_points_as_deep(TypeChecker *tc, ASTNode *place, int depth);
 void tc_error_with_hints(TypeChecker *tc, Token t, const char *msg, const char *const *hints);
 
 /**

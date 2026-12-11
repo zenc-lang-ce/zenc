@@ -23,7 +23,10 @@ typedef struct
 
 typedef struct ProjectFile
 {
-    char *path;      ///< Absolute file path: what identifies the file.
+    char *path; ///< Absolute file path: what identifies the file.
+    /// The path an import that finds it resolves it to, its real path (/tmp is /private/tmp on
+    /// macOS), read while it was on disk: what the files that imported it name once it is gone.
+    char *imported_path;
     char *uri;       ///< Its file:// URI, percent-encoded, as responses give it (lsp_path_to_uri).
     char *source;    ///< Cached source content (in-memory).
     ASTNode *ast;    ///< Cached AST for semantic analysis.
@@ -44,6 +47,9 @@ typedef struct ProjectFile
     /// The files its text imports, in the order written.
     FileImport *imports;
     int import_count;
+    /// The head of the project's generic instances at the end of this file's last check. Its
+    /// next check typechecks the instances above it, plus the ones whose body is this file.
+    ASTNode *instantiations_checked;
     struct ProjectFile *next;
 } ProjectFile;
 
@@ -57,6 +63,8 @@ typedef struct
     char *root_path;           ///< Project root directory.
     zvec_Str exclude_patterns; ///< `exclude` of zenc.server.json, in .gitignore syntax.
     int use_gitignore;         ///< `use_gitignore` of zenc.server.json (default 1).
+    /// `files` by path (lsp_project_get_file_by_path).
+    zmap_FileByPath files_by_path;
 } LSPProject;
 
 // Global project instance
@@ -88,6 +96,18 @@ ASTNode *lsp_project_top_level(const ProjectFile *pf);
 // Find a file in the project by its URI, however the client encodes it.
 ProjectFile *lsp_project_get_file(const char *uri);
 
+// The text of the document `uri`, which the positions of a message about it count in: what the
+// server holds of a file of the project, else what the file holds. NULL when it cannot be read.
+const char *lsp_project_document_text(const char *uri);
+// Line `line` (from 0) of `text`, or the line that many lines after the start of a line `text`
+// is; NULL when the text ends before it.
+const char *lsp_text_line(const char *text, int line);
+// A column of the line that starts at `line_text`, between how the server counts it, in bytes,
+// and how the protocol does, in UTF-16 code units: `é` is two bytes and one unit, `😀` four
+// bytes and two units. The two are the same on a line of ASCII, for a column past the end of
+// the line, and with no line (NULL).
+int lsp_byte_col(const char *line_text, int character);
+int lsp_client_col(const char *line_text, int byte_col);
 // Find a file in the project by its path, as tokens name it (Token.file); NULL if not there.
 ProjectFile *lsp_project_get_file_by_path(const char *path);
 
@@ -122,10 +142,28 @@ void lsp_project_track_document(const char *uri, const char *src);
 // Forget a document the client closed: a rebuild reads it from disk again.
 void lsp_project_untrack_document(const char *uri);
 
-// Calls `visit` with the URI and latest text of each open document, other than `uri`, whose file
-// sees the file of `uri`: imports it, directly or through another import.
-void lsp_project_visit_documents_seeing(const char *uri,
+// Whether the client holds `uri` open, however it encodes the URI: the server keeps its text, not
+// the file's on disk.
+int lsp_project_is_tracked(const char *uri);
+
+// Whether the workspace scan takes the file `path`: a .zc file under the root, in no directory and
+// with no name that starts with `.` or that the .gitignore or `exclude` skips.
+int lsp_project_in_workspace(const char *path);
+
+// Drop a file gone from disk: what is found by going over the project's files (references,
+// workspace symbols, definitions) no longer finds it, and the files that imported it no longer see
+// it. What its parse registered in the parser context stays, as what a file no longer declares
+// does after an edit.
+void lsp_project_remove_file(ProjectFile *pf);
+
+// Calls `visit` with the URI and latest text of each open document, other than `seen`, whose file
+// sees `seen`: imports it, directly or through another import. `seen` may be gone from disk and
+// from the project: the documents are matched by the path their imports resolved it to.
+void lsp_project_visit_documents_seeing(const ProjectFile *seen,
                                         void (*visit)(const char *uri, const char *source));
+
+// Calls `visit` with the URI and latest text of each open document.
+void lsp_project_visit_documents(void (*visit)(const char *uri, const char *source));
 
 // Arena usage right after the last full build (workspace indexing or rebuild).
 size_t lsp_project_built_total(void);

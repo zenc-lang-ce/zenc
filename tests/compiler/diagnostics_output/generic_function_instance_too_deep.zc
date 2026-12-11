@@ -1,0 +1,10 @@
+// ARGS: check
+// A generic function that calls a bigger instance of itself asks for instances without end:
+// it is an error at 64 levels.
+fn f<T>(x: T) {
+    f<T*>(&x);
+}
+
+fn main() {
+    f<int>(1);
+}

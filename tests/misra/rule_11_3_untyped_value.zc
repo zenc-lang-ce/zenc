@@ -1,0 +1,14 @@
+// MISRA Rule 11.3: an assignment of a value without a type has no pointer conversion to check.
+// EXPECT: PASS
+//
+// The checker has no type for the result of a C function the program knows only from an
+// included header. Assigning one to a pointer variable used to crash the pointer conversion
+// check (Rules 11.3 and 11.8), which read the kind of the missing type.
+
+include <string.h>
+
+fn main() -> int {
+    let found: char* = "";
+    found = strchr("a/b?c", 47);
+    return 0;
+}

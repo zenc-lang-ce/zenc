@@ -1,0 +1,18 @@
+// ARGS: check
+// A diagnostic about a match binding points at the binding, not at the case.
+import "std/io.zc"
+
+enum Shape {
+    Circle(int),
+    Rect(int, int)
+}
+
+let side: int = 1;
+
+fn main() {
+    let s = Shape::Rect(3, 4);
+    match s {
+        Circle(r) => println(f"{r}"),
+        Rect(width, side) => println(f"{width} {side}"),
+    }
+}

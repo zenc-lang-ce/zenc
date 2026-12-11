@@ -30,7 +30,7 @@ void repl_state_init(ReplState *state, const char *self_path, ZenCompiler *compi
     memset(state, 0, sizeof(*state));
     (void)self_path;
     state->history_cap = 64;
-    state->history = malloc((size_t)(state->history_cap) * sizeof(char *));
+    state->history = repl_keep_realloc(NULL, (size_t)(state->history_cap) * sizeof(char *));
     state->history_len = 0;
 
     state->compiler = compiler;
@@ -65,26 +65,70 @@ void repl_state_init(ReplState *state, const char *self_path, ZenCompiler *compi
     }
 }
 
+char *repl_keep_string(const char *text)
+{
+    size_t size = strlen(text) + 1;
+    char *copy = repl_keep_realloc(NULL, size);
+    memcpy(copy, text, size);
+    return copy;
+}
+
+void *repl_keep_realloc(void *ptr, size_t size)
+{
+    void *grown = libc_realloc(ptr, size);
+    if (!grown)
+    {
+        zfatal("zc-repl: out of memory");
+        exit(1); // whitelisted
+    }
+    return grown;
+}
+
+int repl_temp_path(ReplState *state, const char *name, char *out, size_t size)
+{
+    if (!state->temp_dir[0] &&
+        z_make_private_temp_dir("zc-repl-", state->temp_dir, sizeof(state->temp_dir)) != 0)
+    {
+        state->temp_dir[0] = 0;
+        return -1;
+    }
+    int length = snprintf(out, size, "%s/%s", state->temp_dir, name);
+    return length < 0 || (size_t)length >= size ? -1 : 0;
+}
+
 void repl_state_free(ReplState *state)
 {
     zfree(state->compiler_path);
 
+    // Each command removes its files, so the directory is empty by now.
+    if (state->temp_dir[0])
+    {
+        z_remove_directory(state->temp_dir);
+    }
+
     for (int i = 0; i < state->history_len; i++)
     {
-        zfree(state->history[i]);
+        libc_free(state->history[i]);
     }
-    zfree(state->history);
+    libc_free(state->history);
 
     for (int i = 0; i < state->watches_len; i++)
     {
-        zfree(state->watches[i]);
+        libc_free(state->watches[i]);
     }
 
     for (int i = 0; i < state->symbol_count; i++)
     {
-        zfree(state->symbols[i]);
+        libc_free(state->symbols[i]);
     }
-    zfree(state->symbols);
+    libc_free(state->symbols);
+
+    for (int i = 0; i < state->doc_count; i++)
+    {
+        libc_free(state->docs[i].name);
+        libc_free(state->docs[i].doc);
+    }
+    libc_free(state->docs);
 }
 
 void repl_history_add(ReplState *state, const char *line)
@@ -92,9 +136,19 @@ void repl_history_add(ReplState *state, const char *line)
     if (state->history_len >= state->history_cap)
     {
         state->history_cap *= 2;
-        state->history = realloc(state->history, (size_t)(state->history_cap) * sizeof(char *));
+        state->history =
+            repl_keep_realloc(state->history, (size_t)(state->history_cap) * sizeof(char *));
     }
-    state->history[state->history_len++] = xstrdup(line);
+    state->history[state->history_len++] = repl_keep_string(line);
+}
+
+void repl_history_drop_last(ReplState *state)
+{
+    if (state->history_len > 0)
+    {
+        state->history_len--;
+        libc_free(state->history[state->history_len]);
+    }
 }
 
 static void repl_load_history(ReplState *state)
@@ -196,6 +250,11 @@ void run_repl(ZenCompiler *compiler, const char *self_path, char *cmd_to_run)
 
     repl_load_init_script(&state);
 
+    // Each line transpiles the whole session again. What it allocates is rewound after it, as
+    // the language server does after a request; the session's state is in libc memory.
+    ZarenaMark base_mark = zarena_save(&g_arena);
+    ZenCompiler base_compiler = *compiler;
+
     int brace_depth = 0;
     int paren_depth = 0;
     int in_quote = 0;
@@ -215,6 +274,8 @@ void run_repl(ZenCompiler *compiler, const char *self_path, char *cmd_to_run)
         int res = repl_process_line(&state, line, &brace_depth, &paren_depth, &in_quote, &escaped,
                                     &input_buffer, &input_len);
         zfree(line);
+        *compiler = base_compiler;
+        zarena_restore(&g_arena, base_mark);
         if (res == REPL_QUIT)
         {
             break;
@@ -299,7 +360,8 @@ static int repl_process_line(ReplState *state, char *line_buf, int *brace_depth,
     }
 
     size_t len = strlen(line_buf);
-    *input_buffer = realloc(*input_buffer, *input_len + len + 2);
+    // A statement over several lines is kept here between them, past the arena's rewind.
+    *input_buffer = repl_keep_realloc(*input_buffer, *input_len + len + 2);
     memcpy(*input_buffer + *input_len, line_buf, (size_t)(len));
     (*input_len) += len;
     (*input_buffer)[(*input_len)++] = '\n';
@@ -316,7 +378,7 @@ static int repl_process_line(ReplState *state, char *line_buf, int *brace_depth,
     }
     if (*input_len == 0)
     {
-        zfree(*input_buffer);
+        libc_free(*input_buffer);
         *input_buffer = NULL;
         *input_len = 0;
         return REPL_HANDLED;
@@ -326,12 +388,12 @@ static int repl_process_line(ReplState *state, char *line_buf, int *brace_depth,
     char *raw_input = xstrdup(*input_buffer);
     if (!raw_input)
     {
-        zfree(*input_buffer);
+        libc_free(*input_buffer);
         *input_buffer = NULL;
         *input_len = 0;
         return -1;
     }
-    zfree(*input_buffer);
+    libc_free(*input_buffer);
     *input_buffer = NULL;
     *input_len = 0;
 
@@ -350,7 +412,7 @@ static int repl_process_line(ReplState *state, char *line_buf, int *brace_depth,
     char *full_code = malloc(total_size);
     if (!full_code)
     {
-        state->history_len--;
+        repl_history_drop_last(state);
         return REPL_HANDLED;
     }
     snprintf(full_code, total_size, "%s\nfn main() { _z_suppress_stdout(); %s", global_code,
@@ -423,9 +485,7 @@ static int repl_process_line(ReplState *state, char *line_buf, int *brace_depth,
     {
         if (repl_jit_execute(c_code, state->config) != 0)
         {
-            /* zfree() is a no-op under the arena allocator, so the decrement
-             * must happen explicitly rather than inside a zfree() argument. */
-            state->history_len--;
+            repl_history_drop_last(state);
         }
         else
         {
@@ -435,7 +495,7 @@ static int repl_process_line(ReplState *state, char *line_buf, int *brace_depth,
     }
     else
     {
-        state->history_len--;
+        repl_history_drop_last(state);
     }
     printf("\n");
     zfree(full_code);

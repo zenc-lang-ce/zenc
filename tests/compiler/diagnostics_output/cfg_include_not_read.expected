@@ -1,0 +1,11 @@
+   Compiling tests/compiler/diagnostics_output/cfg_include_not_read.zc...
+error: Undefined function 'cfg_raw_local_value'
+  --> tests/compiler/diagnostics_output/cfg_include_not_read.zc:7:14
+   |
+7  |     let _v = cfg_raw_local_value();
+   |              ^ here
+   |
+   = help: Check if the function is defined or imported
+     error: semantic analysis found 1 error
+       Check failed with 1 errors
+[exit 1]

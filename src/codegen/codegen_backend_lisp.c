@@ -187,6 +187,9 @@ static void lemit_expr(ParserContext *ctx, ASTNode *node, int depth)
         case LITERAL_BOOL:
             emitter_printf(&ctx->cg.emitter, "%s", node->literal.int_val ? "t" : "nil");
             break;
+        case LITERAL_NULL:
+            emitter_printf(&ctx->cg.emitter, "nil");
+            break;
         default:
             break;
         }

@@ -56,6 +56,16 @@ typedef struct CompilerConfig
     int warn_as_errors;
     int no_suppress_warnings;
     int prune_unused; ///< --prune-unused: a whole program leaves out what nothing reaches.
+    /// --split-c DIR: the C goes to DIR, split into a header and one file per module
+    /// (codegen_units.c); NULL for one file.
+    const char *split_dir;
+    /// --depfile FILE: where to write the files the compilation read, as a Make rule
+    /// (utils/depfile.c); NULL for none.
+    const char *depfile;
+    zvec_Str depfile_inputs; ///< What depfile_note was given, with repeats.
+    /// --incremental: zc build splits the C into units in a cache beside the output and compiles
+    /// again only the units whose text changed (driver_incremental.c).
+    int incremental;
     int misra_mode;
     int misra_output; ///< 1 = prefer MISRA-conforming generated C.
     uint64_t diag_mask;
@@ -79,6 +89,13 @@ typedef struct CompilerConfig
     const char *backend_name;
     zvec_Str backend_opts;
 } CompilerConfig;
+
+/// The modes that only read the program and never build it (`zc check`, the language
+/// server, `zc doc`): they must not run code that comes with the program, such as plugins.
+static inline int config_is_analysis_only(const CompilerConfig *cfg)
+{
+    return cfg->mode_check || cfg->mode_lsp || cfg->mode_doc;
+}
 
 struct ZenDiagnostic;
 typedef struct ZenCompiler

@@ -92,7 +92,9 @@ int lsp_main(ZenCompiler *compiler, int argc, char **argv)
     while (1)
     {
         // Read headers
-        int content_len = 0;
+        // A long, as strtol gives it: a value past its range is LONG_MAX, which the limit below
+        // rejects. Cut to an int, 4294967306 became 10, and the body was read short.
+        long content_len = 0;
         char line[MAX_MANGLED_NAME_LEN];
         while (fgets(line, sizeof(line), stdin))
         {
@@ -102,7 +104,7 @@ int lsp_main(ZenCompiler *compiler, int argc, char **argv)
             }
             if (0 == strncmp(line, "Content-Length: ", 16))
             {
-                content_len = (int)strtol(line + 16, NULL, 10);
+                content_len = strtol(line + 16, NULL, 10);
             }
         }
 
@@ -117,7 +119,7 @@ int lsp_main(ZenCompiler *compiler, int argc, char **argv)
 
         if (content_len > 10 * 1024 * 1024)
         {
-            fprintf(stderr, "zls: Content-Length too large (%d)\n", content_len);
+            fprintf(stderr, "zls: Content-Length too large (%ld)\n", content_len);
             break;
         }
 

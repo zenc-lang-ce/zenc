@@ -6,6 +6,7 @@
 
 #include "repl_jit.h"
 #include "repl_state.h"
+#include "../platform/os.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,6 +30,12 @@ int repl_jit_execute(const char *c_code, CompilerConfig *cfg)
 
     tcc_set_error_func(s, NULL, tcc_error_handler);
     tcc_set_output_type(s, TCC_OUTPUT_MEMORY);
+
+    // libtcc can't run thread-local storage in memory: an old one doesn't know _Thread_local, a
+    // newer one refuses it ("not supported with -run"). The standard library has some
+    // (_z_str_rune in std/core.zc), so here it is plain static storage, which the threads of a
+    // program share if it starts any.
+    tcc_define_symbol(s, "_Thread_local", "");
 
     /* Add standard include paths if available */
     if (cfg->root_path)
@@ -76,15 +83,21 @@ int repl_jit_execute(const char *c_code, CompilerConfig *cfg)
     fprintf(f, "%s", c_code);
     fclose(f);
 
-    char cmd[1024];
 #ifdef _WIN32
     /* The generated C uses the Zen runtime preamble plus C runtime functions. */
-    snprintf(cmd, sizeof(cmd), "gcc %s -o %s -lm && .\\%s", tmp_c, tmp_exe, tmp_exe);
+    char *compile_argv[] = {"gcc", (char *)tmp_c, "-o", (char *)tmp_exe, "-lm", NULL};
+    char *run_argv[] = {".\\.repl_fallback.exe", NULL};
 #else
-    snprintf(cmd, sizeof(cmd), "cc %s -o %s -lm && ./%s", tmp_c, tmp_exe, tmp_exe);
+    char *compile_argv[] = {"cc", (char *)tmp_c, "-o", (char *)tmp_exe, "-lm", NULL};
+    char *run_argv[] = {"./.repl_fallback.exe", NULL};
 #endif
 
-    int res = system(cmd);
+    /* Without a shell, as `cc ... && ./program` was. */
+    int res = z_run_command(compile_argv);
+    if (res == 0)
+    {
+        res = z_run_command(run_argv);
+    }
 
     /* Cleanup */
     remove(tmp_c);

@@ -1,0 +1,9 @@
+// EXPECT: FAIL
+// compiler/diagnostics: a `def` defined twice.
+
+def LIMIT = 3;
+def LIMIT = 5;
+
+fn main() -> int {
+    return LIMIT - 5;
+}

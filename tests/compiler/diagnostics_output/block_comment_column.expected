@@ -1,0 +1,56 @@
+   Compiling tests/compiler/diagnostics_output/block_comment_column.zc...
+warning: Unused variable 'd'
+  --> tests/compiler/diagnostics_output/block_comment_column.zc:8:9
+   |
+8  |     let d = /* inside */ fourth;
+   |         ^ here
+   |
+   = note: Consider removing it or prefixing with '_'
+warning: Unused variable 'c'
+  --> tests/compiler/diagnostics_output/block_comment_column.zc:7:25
+   |
+7  |        two lines */ let c = third;
+   |                         ^ here
+   |
+   = note: Consider removing it or prefixing with '_'
+warning: Unused variable 'b'
+  --> tests/compiler/diagnostics_output/block_comment_column.zc:5:29
+   |
+5  |     /* one */ /* two */ let b = second;
+   |                             ^ here
+   |
+   = note: Consider removing it or prefixing with '_'
+warning: Unused variable 'a'
+  --> tests/compiler/diagnostics_output/block_comment_column.zc:4:19
+   |
+4  |     /* one */ let a = first;
+   |                   ^ here
+   |
+   = note: Consider removing it or prefixing with '_'
+error: Undefined variable 'first'
+  --> tests/compiler/diagnostics_output/block_comment_column.zc:4:23
+   |
+4  |     /* one */ let a = first;
+   |                       ^ here
+   |
+error: Undefined variable 'second'
+  --> tests/compiler/diagnostics_output/block_comment_column.zc:5:33
+   |
+5  |     /* one */ /* two */ let b = second;
+   |                                 ^ here
+   |
+error: Undefined variable 'third'
+  --> tests/compiler/diagnostics_output/block_comment_column.zc:7:29
+   |
+7  |        two lines */ let c = third;
+   |                             ^ here
+   |
+error: Undefined variable 'fourth'
+  --> tests/compiler/diagnostics_output/block_comment_column.zc:8:26
+   |
+8  |     let d = /* inside */ fourth;
+   |                          ^ here
+   |
+     error: semantic analysis found 4 errors
+       Check failed with 4 errors
+[exit 1]

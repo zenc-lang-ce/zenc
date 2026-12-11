@@ -67,12 +67,6 @@ static PendingTypeName *push_pending_type_name(ParserContext *ctx, Type *ty, cha
     return p;
 }
 
-// Whether `scope` of `scope::Name` is a module this file has imported.
-static int is_qualified_scope_known(ParserContext *ctx, const char *scope)
-{
-    return imported_module(ctx, scope) != NULL;
-}
-
 // The `>` that closes a list of generic arguments. A `>>` (two lists closing together, as in
 // `Vec<Vec<int>>`) is split: its first `>` is consumed and the second is left for the outer
 // list. Returns 0 when neither comes next.
@@ -112,7 +106,7 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
             t = lexer_peek(l);
             if (t.kind != TOK_IDENT)
             {
-                zpanic_at(t, "Expected identifier after struct/enum");
+                type_parse_error(ctx, t, "Expected identifier after struct/enum");
                 return NULL;
             }
         }
@@ -121,14 +115,15 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
         char *name = token_strdup(t);
 
         // Check for alias
-        TypeAlias *alias_node = find_type_alias_node(ctx, name);
+        TypeAlias *alias_node = find_written_type_alias(ctx, name);
         if (alias_node)
         {
             register_type_usage(ctx, name, t);
             Type *aliased = alias_type(alias_node);
             // A copy of a type that names one declared further down: it is the alias again
             // once that one is resolved (resolve_pending_type_names).
-            if (!ctx->declarations_read && type_names_pending(ctx, alias_node->type_info))
+            if (!ctx->declarations_read && !ctx->is_speculative &&
+                type_names_pending(ctx, alias_node->type_info))
             {
                 push_pending_type_name(ctx, aliased, name, t, NULL)->alias = alias_node;
             }
@@ -150,7 +145,8 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
         }
 
         // A path: `m::Vector` of a module imported as `m`, `A::B`. While declarations are read,
-        // `m` may be imported further down: the name waits for it (pending_scope).
+        // what `m` declares is not known yet, and `m` itself may be imported further down: the
+        // name waits for the declarations (pending_scope).
         int is_qualified = 0;
         char *pending_scope = NULL;
         char *pending_member = NULL;
@@ -161,7 +157,7 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
             Token next = lexer_next(l);
             if (next.kind != TOK_IDENT)
             {
-                zpanic_at(t, "Expected identifier after ::");
+                type_parse_error(ctx, t, "Expected identifier after ::");
                 return NULL;
             }
 
@@ -169,10 +165,18 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
             // Map aliases (I32 -> int32_t, string -> char*) using centralized logic
             const char *resolved_suffix = normalize_type_name(suffix);
 
-            if (!is_qualified_scope_known(ctx, name) && !ctx->declarations_read && !pending_scope)
+            if (!ctx->declarations_read && !pending_scope)
             {
                 pending_scope = xstrdup(name);
                 pending_member = xstrdup(resolved_suffix);
+            }
+            // An alias of the module: the type it names.
+            TypeAlias *module_alias =
+                pending_scope ? NULL : find_module_type_alias(ctx, name, resolved_suffix);
+            if (module_alias && lexer_peek(l).kind != TOK_DCOLON)
+            {
+                register_type_usage(ctx, module_alias->alias, next);
+                return alias_type(module_alias);
             }
             char *merged = qualified_type_name(ctx, name, resolved_suffix);
             zfree(name);
@@ -191,13 +195,13 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
         }
 
         // C23 BitInt Support (i42, u256, etc.)
-        if ((name[0] == 'i' || name[0] == 'u') && isdigit(name[1]))
+        if ((name[0] == 'i' || name[0] == 'u') && isdigit((unsigned char)name[1]))
         {
             // Verify it is a purely numeric suffix
             int valid = 1;
             for (size_t k = 1; k < strlen(name); k++)
             {
-                if (!isdigit(name[k]))
+                if (!isdigit((unsigned char)name[k]))
                 {
                     valid = 0;
                     break;
@@ -283,11 +287,12 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
             return ty;
         }
 
-        // While declarations are read, a name nothing declared yet may be declared further down:
-        // what it names (an alias, a template, a type of this module) is known once every
-        // declaration is, and the type keeps the name as written until then.
-        int pending = pending_scope ||
-                      (!ctx->declarations_read && !is_qualified && !type_name_declared(ctx, name));
+        // While declarations are read, what a name names (an alias, a template, a type of this
+        // module or of one it imports) is known once every declaration is: the type keeps the
+        // name as written until then, whether it is declared above or below.
+        int pending =
+            pending_scope || (!ctx->declarations_read && !is_qualified &&
+                              !is_known_generic(ctx, name) && strcasecmp(name, "Self") != 0);
 
         // A bare name: a type imported one by one, or in a module the module's own type.
         char *type_name = is_qualified || pending ? NULL : type_declaration_name(ctx, name);
@@ -310,7 +315,7 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
         Type *ty = type_new(is_known_generic(ctx, name) ? TYPE_GENERIC : TYPE_STRUCT);
         ty->name = name;
         ty->is_explicit_struct = explicit_struct;
-        if (pending)
+        if (pending && !ctx->is_speculative)
         {
             push_pending_type_name(ctx, ty, pending_scope ? pending_member : xstrdup(name), t,
                                    pending_scope);
@@ -342,7 +347,7 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
 
             if (!consume_generic_close(l))
             {
-                zpanic_at(t, "Expected > after generic");
+                type_parse_error(ctx, t, "Expected > after generic");
                 return NULL;
             }
             ty->kind = TYPE_STRUCT;
@@ -367,27 +372,28 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
         {
             lexer_next(l); // eat ;
             Token size_token = lexer_peek(l);
+            Lexer size_start = *l;
             ASTNode *size_expr = parse_constant_expression(ctx, l);
             int size = 0;
             int known = array_size_now(ctx, size_expr, &size);
             if (known < 0)
             {
-                zpanic_at(size_expr->token,
-                          "Array size must be a compile-time constant or integer literal");
+                type_parse_error(ctx, size_expr->token,
+                                 "Array size must be a compile-time constant or integer literal");
                 return NULL;
             }
             if (lexer_next(l).kind != TOK_RBRACKET)
             {
-                zpanic_at(lexer_peek(l), "Expected ] after array size");
+                type_parse_error(ctx, lexer_peek(l), "Expected ] after array size");
                 return NULL;
             }
 
             Type *arr = type_new(TYPE_ARRAY);
             arr->inner = inner;
             arr->array_size = size;
-            if (known == 0)
+            if (known == 0 && !ctx->is_speculative)
             {
-                wait_for_constant(ctx, size_expr, arr, NULL, size_token);
+                wait_for_constant(ctx, size_expr, arr, NULL, size_token, &size_start);
             }
             return arr;
         }
@@ -396,7 +402,7 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
         Token close = lexer_next(l);
         if (close.kind != TOK_RBRACKET)
         {
-            zpanic_at(lexer_peek(l), "Expected ] in type");
+            type_parse_error(ctx, lexer_peek(l), "Expected ] in type");
             return NULL;
         }
         return instantiate_slice(ctx, inner, close);
@@ -433,7 +439,7 @@ static Type *parse_type_base_impl(ParserContext *ctx, Lexer *l)
         }
         if (lexer_next(l).kind != TOK_RPAREN)
         {
-            zpanic_at(lexer_peek(l), "Expected ) in tuple");
+            type_parse_error(ctx, lexer_peek(l), "Expected ) in tuple");
             return NULL;
         }
 

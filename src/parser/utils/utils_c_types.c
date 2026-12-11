@@ -5,6 +5,7 @@
 #include "parser.h"
 #include "utils/c_headers.h"
 #include "utils/c_header_cache.h"
+#include "utils/depfile.h"
 #include "platform/os.h"
 #include "utils/zalloc.h"
 #include "ast/primitives.h"
@@ -294,6 +295,7 @@ static void read_header_tree(ParserContext *ctx, const char *path, const CSearch
     {
         return;
     }
+    depfile_note(ctx ? ctx->config : NULL, path);
     for (int i = 0; ctx && i < header->declaration_count; i++)
     {
         const CachedDeclaration *declaration = &header->declarations[i];

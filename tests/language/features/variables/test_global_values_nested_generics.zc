@@ -1,0 +1,38 @@
+// language/features/variables: the value of a global, of a `def` and a default value can hold
+// generic arguments that are themselves generic, closed by `>>` (or `>>>`) as well as by `> >`,
+// also of a struct declared further down; a `>>` that is a shift stays one.
+let NESTED = sizeof(Cell<Cell<int>>);
+let SPACED = sizeof(Cell<Cell<int> >);
+let SHIFTED = 256 >> 4;
+let AFTER = sizeof(Cell<Cell<int>>) + 1, LATER: usize = 2;
+
+def DEEP = sizeof(Cell<Cell<Cell<int>>>);
+
+fn size_of<T>() -> usize {
+    return sizeof(T);
+}
+
+fn pick(a: usize = size_of<Cell<Cell<int>>>(), b: usize = 3) -> usize {
+    return a + b;
+}
+
+struct Cell<T> {
+    v: T;
+}
+
+test "a global's value closes two generic argument lists with >>" {
+    assert(NESTED == sizeof(int), "sizeof(Cell<Cell<int>>) should be the size of an int");
+    assert(SPACED == sizeof(int), "sizeof(Cell<Cell<int> >) should be the size of an int");
+    expect_eq(SHIFTED, 16, "256 >> 4 should be a shift giving 16");
+    assert(AFTER == sizeof(int) + 1, "the first of two globals in one let should be read past its >>");
+    assert(LATER == 2, "the second of two globals in one let should keep its value");
+}
+
+test "a def's value closes three generic argument lists with >>>" {
+    assert(DEEP == sizeof(int), "a def closed by >>> should be the size of an int");
+}
+
+test "a default value closes generic argument lists with >>>" {
+    assert(pick() == sizeof(int) + 3, "pick() should use a default closed by >>>");
+    assert(pick(1) == 4, "pick(1) should use the default after one closed by >>>");
+}

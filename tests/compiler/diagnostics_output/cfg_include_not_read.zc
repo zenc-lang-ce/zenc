@@ -1,0 +1,8 @@
+// ARGS: check
+// A header included under a @cfg that does not hold is not read: what it declares is unknown.
+@cfg(CFG_INCLUDE_NEVER)
+include "../interop/_cfg_raw_include_local.h"
+
+fn main() {
+    let _v = cfg_raw_local_value();
+}

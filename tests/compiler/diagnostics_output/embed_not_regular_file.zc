@@ -1,0 +1,5 @@
+// ARGS: check
+// A directory is not a file embed can read: the error comes from zc check too, which never reads the bytes.
+fn main() {
+    let d = embed "tests";
+}

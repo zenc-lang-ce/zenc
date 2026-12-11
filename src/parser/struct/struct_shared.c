@@ -36,13 +36,17 @@ void load_std_module(ParserContext *ctx, const char *path)
     zmap_put(&ctx->imports.currently_parsing, resolved, resolved);
     // Load and parse the file
     char *src = load_file(resolved, ctx->current_filename, ctx->config);
+    if (src)
+    {
+        record_parsed_source(ctx, resolved, src);
+    }
     if (!src)
     {
         zmap_remove(&ctx->imports.currently_parsing, resolved);
         zfree(resolved);
         return;
     }
-    scan_build_directives(ctx, src);
+    scan_file_build_directives(ctx, src, resolved);
     Lexer i;
     lexer_init(&i, src, ctx->config, resolved);
     // Save and restore filename context

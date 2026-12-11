@@ -1,0 +1,5 @@
+// ARGS: check
+// The text ends inside a string, after a backslash: the string is reported, and nothing past
+// the end of the text is read.
+fn main() {
+    let _s = "abc\

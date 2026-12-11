@@ -7,6 +7,7 @@
 #include "constants.h"
 #include "ast/primitives.h"
 #include <ctype.h>
+#include <limits.h>
 #include "analysis/const_fold.h"
 
 static char *local_key(const char *site, const char *name)
@@ -144,16 +145,26 @@ void add_to_enum_list(ParserContext *ctx, ASTNode *node)
     }
 }
 
+// Adds `node` to a set of nodes; returns 0 if the set had it already.
+static int node_set_add(zmap_NodeSet *set, ASTNode *node)
+{
+    if (!set->hash_func)
+    {
+        *set = zmap_init(NodeSet, zmap_hash_node, zmap_cmp_node);
+    }
+    if (zmap_get(set, node))
+    {
+        return 0;
+    }
+    zmap_put(set, node, node);
+    return 1;
+}
+
 void add_to_func_list(ParserContext *ctx, ASTNode *node)
 {
-    StructRef *curr = ctx->parsed_funcs_list;
-    while (curr)
+    if (!node_set_add(&ctx->parsed_funcs_set, node))
     {
-        if (curr->node == node)
-        {
-            return;
-        }
-        curr = curr->next;
+        return;
     }
     StructRef *r = xmalloc(sizeof(StructRef));
     r->node = node;
@@ -163,14 +174,9 @@ void add_to_func_list(ParserContext *ctx, ASTNode *node)
 
 void add_to_impl_list(ParserContext *ctx, ASTNode *node)
 {
-    StructRef *curr = ctx->parsed_impls_list;
-    while (curr)
+    if (!node_set_add(&ctx->parsed_impls_set, node))
     {
-        if (curr->node == node)
-        {
-            return;
-        }
-        curr = curr->next;
+        return;
     }
     StructRef *r = xmalloc(sizeof(StructRef));
     r->node = node;
@@ -180,14 +186,9 @@ void add_to_impl_list(ParserContext *ctx, ASTNode *node)
 
 void add_to_global_list(ParserContext *ctx, ASTNode *node)
 {
-    StructRef *curr = ctx->parsed_globals_list;
-    while (curr)
+    if (!node_set_add(&ctx->parsed_globals_set, node))
     {
-        if (curr->node == node)
-        {
-            return;
-        }
-        curr = curr->next;
+        return;
     }
     StructRef *r = xmalloc(sizeof(StructRef));
     r->node = node;
@@ -228,6 +229,11 @@ Type *compat_slice_from_name(ParserContext *ctx, const char *name, Token token)
 
 void register_tuple(ParserContext *ctx, Type *tuple)
 {
+    // A lookahead records nothing: in `c ? a : (n)`, `(n)` is no tuple of a type `n`.
+    if (ctx->is_speculative)
+    {
+        return;
+    }
     char *struct_name = type_mangle_spelling(tuple);
     for (TupleType *c = ctx->used_tuples; c; c = c->next)
     {
@@ -308,38 +314,7 @@ FuncSig *index_method(ParserContext *ctx, Type *t, const char *method)
     }
     const char *name = type_def_name(t);
     char *mangled = mangle_method_symbol(name, NULL, method);
-    FuncSig *sig = find_func(ctx, mangled);
-    if (sig || !strchr(name, '<'))
-    {
-        return sig;
-    }
-
-    // While the body of a generic template is parsed (`Vec<T>`), its own method, with the
-    // template's types.
-    size_t len = strcspn(name, "<");
-    char *base = xmalloc(len + 1);
-    memcpy(base, name, len);
-    base[len] = 0;
-    char *template_name = mangle_method_symbol(base, NULL, method);
-    for (GenericImplTemplate *it = ctx->impl_templates; it; it = it->next)
-    {
-        if (strcmp(it->struct_name, base) != 0)
-        {
-            continue;
-        }
-        for (ASTNode *m = it->impl_node->impl.methods; m; m = m->next)
-        {
-            if (m->func.name && strcmp(function_c_name(m), template_name) == 0)
-            {
-                sig = xcalloc(1, sizeof(FuncSig));
-                sig->ret_type = m->func.ret_type_info;
-                sig->arg_types = m->func.arg_types;
-                sig->total_args = m->func.count;
-                return sig;
-            }
-        }
-    }
-    return NULL;
+    return find_func(ctx, mangled);
 }
 
 Type *vector_type_named(ParserContext *ctx, const char *name)
@@ -507,21 +482,24 @@ static const char *declaration_c_name(ASTNode *decl)
         return decl->type_alias.alias;
     case NODE_CONST:
     case NODE_VAR_DECL:
-        return decl->var_decl.name;
+        return variable_c_name(decl);
     default:
         return NULL;
     }
 }
 
-// The import, one by one or with `as *`, that brings `name` into `file`; NULL when none. In 0.5
-// (FF_COMPATIBILITY_0_5) the program's table, where `as *` registers each name of the module.
-// From 0.6 the file's own imports, then the modules it imports with `as *`.
+// The import, one by one or with `as *`, that brings `name` into `file`; NULL when none: the
+// file's own imports, then the modules it imports with `as *`. In 0.5 (FF_COMPATIBILITY_0_5) a
+// file that is not a module parsed with a prefix sees the program's table instead, where `as *`
+// registers each name of the module: what any such file imports, every one of them sees.
 static SelectiveImport *imported_by_name(ParserContext *ctx, const char *file, const char *name)
 {
 #if FF_COMPATIBILITY_0_5
-    (void)file;
-    return find_selective_import(ctx, name);
-#else
+    if (!ctx->imports.current_module_prefix)
+    {
+        return find_selective_import(ctx, name);
+    }
+#endif
     if (!file)
     {
         return NULL;
@@ -550,7 +528,6 @@ static SelectiveImport *imported_by_name(ParserContext *ctx, const char *file, c
         }
     }
     return NULL;
-#endif
 }
 
 char *module_prefixed_name(ParserContext *ctx, const char *prefix, const char *name)
@@ -627,10 +604,12 @@ static int is_type_declaration(ASTNode *decl)
     return decl->kind == NODE_STRUCT || decl->kind == NODE_ENUM;
 }
 
-// A function the program calls by its name: not a generic one, which is a template.
-static int is_function_declaration(ASTNode *decl)
+// What the program reads by its bare name in an expression: a function (not a generic one,
+// which is a template), a global or a `def`.
+static int is_value_declaration(ASTNode *decl)
 {
-    return decl->kind == NODE_FUNCTION && decl->func.generic_param_count == 0;
+    return (decl->kind == NODE_FUNCTION && decl->func.generic_param_count == 0) ||
+           decl->kind == NODE_VAR_DECL || decl->kind == NODE_CONST;
 }
 
 char *module_type_name(ParserContext *ctx, const char *name)
@@ -652,27 +631,6 @@ char *module_type_name(ParserContext *ctx, const char *name)
     }
     // Not declared yet anywhere: a type the module declares further down (`next: Node*`).
     return module_prefixed_name(ctx, ctx->imports.current_module_prefix, name);
-}
-
-int type_name_declared(ParserContext *ctx, const char *name)
-{
-    if (is_known_generic(ctx, name) || is_primitive_type_name(name) ||
-        strcasecmp(name, "Self") == 0 || is_extern_symbol(ctx, name) ||
-        find_struct_def(ctx, name) || find_type_alias_node(ctx, name) ||
-        find_generic_template(ctx, name) || find_trait_def(ctx, name))
-    {
-        return 1;
-    }
-    if (!ctx->imports.current_module_prefix && imported_by_name(ctx, ctx->current_filename, name))
-    {
-        return 1;
-    }
-    if (module_own_name(ctx, name, is_type_declaration))
-    {
-        return 1;
-    }
-    char *prefixed = module_prefixed_name(ctx, ctx->imports.current_module_prefix, name);
-    return prefixed && find_struct_def(ctx, prefixed);
 }
 
 // The pending name whose type is `t`, among `list`, or NULL.
@@ -724,11 +682,12 @@ static void resolve_pending_type_name(ParserContext *ctx, PendingTypeName *list,
     Type *t = p->type;
     // A copy of a known alias, or a name (with no arguments) that turned out to be one.
     TypeAlias *alias = p->alias;
-    if (!alias && !p->scope && t->kind == TYPE_STRUCT && t->count == 0)
+    if (!alias && t->kind == TYPE_STRUCT && t->count == 0)
     {
-        alias = find_type_alias_node(ctx, p->name);
+        alias = p->scope ? find_module_type_alias(ctx, p->scope, p->name)
+                         : find_written_type_alias(ctx, p->name);
     }
-    if (p->scope)
+    if (p->scope && !alias)
     {
         // `m::Name`, now that `m` is imported.
         t->name = qualified_type_name(ctx, p->scope, p->name);
@@ -746,12 +705,27 @@ static void resolve_pending_type_name(ParserContext *ctx, PendingTypeName *list,
     }
     else
     {
-        char *c_name = type_declaration_name(ctx, p->name);
-        if (c_name)
+#if FF_COMPATIBILITY_0_5
+        // `Slice_Point`, read before `Point` was registered.
+        Type *compat_slice = t->kind == TYPE_STRUCT && t->count == 0
+                                 ? compat_slice_from_name(ctx, p->name, p->token)
+                                 : NULL;
+        if (compat_slice)
         {
-            t->name = c_name;
+            int is_const = t->is_const;
+            *t = *compat_slice;
+            t->is_const = t->is_const || is_const;
         }
-        register_type_usage(ctx, t->name, p->token);
+        else
+#endif
+        {
+            char *c_name = type_declaration_name(ctx, p->name);
+            if (c_name)
+            {
+                t->name = c_name;
+            }
+            register_type_usage(ctx, t->name, p->token);
+        }
     }
     ctx->imports.current_module_prefix = saved_prefix;
     ctx->current_filename = saved_filename;
@@ -803,7 +777,8 @@ int array_size_now(ParserContext *ctx, ASTNode *size_expr, int *size)
     return size_expr && !ctx->declarations_read ? 0 : -1;
 }
 
-void wait_for_constant(ParserContext *ctx, ASTNode *expr, Type *array, ZenSymbol *def, Token token)
+PendingConstant *wait_for_constant(ParserContext *ctx, ASTNode *expr, Type *array, ZenSymbol *def,
+                                   Token token, Lexer *start)
 {
     PendingConstant *p = xcalloc(1, sizeof(PendingConstant));
     p->expr = expr;
@@ -812,14 +787,54 @@ void wait_for_constant(ParserContext *ctx, ASTNode *expr, Type *array, ZenSymbol
     p->token = token;
     p->module_prefix = ctx->imports.current_module_prefix;
     p->filename = ctx->current_filename;
+    if (start)
+    {
+        p->start = *start;
+        p->read_again = 1;
+    }
     p->next = ctx->pending_constants;
     ctx->pending_constants = p;
+    return p;
+}
+
+// Gives the variant of `p` the value `value`, and the variants that count on from it theirs.
+static void set_variant_values(ParserContext *ctx, PendingConstant *p, long long value)
+{
+    if (value < INT_MIN || value + p->followers > INT_MAX)
+    {
+        zpanic_at(p->token, "Enum variant value %lld does not fit in an 'int'", value);
+        return;
+    }
+    ASTNode *variant = p->variant;
+    for (int i = 0; i <= p->followers && variant; i++, variant = variant->next)
+    {
+        variant->variant.tag_id = (int)value + i;
+        variant->variant.value_pending = 0;
+        EnumVariantReg *reg = find_enum_variant_of(ctx, p->enum_name, variant->variant.name);
+        if (reg)
+        {
+            reg->tag_id = variant->variant.tag_id;
+            reg->tag_pending = 0;
+        }
+    }
 }
 
 void resolve_pending_constants(ParserContext *ctx)
 {
     char *saved_prefix = ctx->imports.current_module_prefix;
     const char *saved_filename = ctx->current_filename;
+    // What was read before the declarations were registered did not see them: `Code::First`
+    // was not a variant yet.
+    for (PendingConstant *p = ctx->pending_constants; p; p = p->next)
+    {
+        if (p->read_again)
+        {
+            ctx->imports.current_module_prefix = p->module_prefix;
+            ctx->current_filename = p->filename;
+            Lexer l = p->start;
+            p->expr = parse_constant_expression(ctx, &l);
+        }
+    }
     for (int progress = 1; progress;)
     {
         progress = 0;
@@ -828,7 +843,7 @@ void resolve_pending_constants(ParserContext *ctx)
             long long value = 0;
             ctx->imports.current_module_prefix = p->module_prefix;
             ctx->current_filename = p->filename;
-            if (p->done || !eval_const_int_expr(p->expr, ctx, &value))
+            if (p->done || !p->expr || !eval_const_int_expr(p->expr, ctx, &value))
             {
                 continue;
             }
@@ -836,15 +851,29 @@ void resolve_pending_constants(ParserContext *ctx)
             {
                 p->array->array_size = (int)value;
             }
+            else if (p->variant)
+            {
+                set_variant_values(ctx, p, value);
+            }
+            else if (p->is_macro)
+            {
+                define_macro_constant(ctx, p->token, value);
+            }
             else
             {
-                set_def_value(p->def, value);
+                set_def_value(p->def, value, p->expr);
+                // The value named a `def` that had no type yet: it has its own now.
+                if (!p->expr->type_info || p->expr->type_info->kind == TYPE_UNKNOWN)
+                {
+                    p->expr->type_info = p->def->type_info;
+                }
             }
             p->done = 1;
             progress = 1;
         }
     }
-    // A `def` with another value (a float, a string) has no integer one; an array size must.
+    // A `def` or a `#define` with another value (a float, a string) has no integer one; an array
+    // size and the value of a variant must.
     for (PendingConstant *p = ctx->pending_constants; p; p = p->next)
     {
         if (!p->done && p->array)
@@ -852,6 +881,10 @@ void resolve_pending_constants(ParserContext *ctx)
             zpanic_at(p->token, ctx->config->misra_mode
                                     ? "MISRA Rule 18.8"
                                     : "Array size must be a known compile-time constant integer");
+        }
+        else if (!p->done && p->variant)
+        {
+            zpanic_at(p->token, "Enum variant value must be a constant integer");
         }
     }
     ctx->pending_constants = NULL;
@@ -876,17 +909,34 @@ void resolve_pending_type_names(ParserContext *ctx)
     }
 }
 
+TypeAlias *find_written_type_alias(ParserContext *ctx, const char *name)
+{
+    TypeAlias *alias = find_type_alias_node(ctx, name);
+    if (!alias)
+    {
+        // Imported under another name (`import { Width as Span }`): by the name it declares.
+        SelectiveImport *imported = imported_by_name(ctx, ctx->current_filename, name);
+        alias = imported ? find_type_alias_node(ctx, imported->symbol) : NULL;
+    }
+    return alias;
+}
+
+TypeAlias *find_module_type_alias(ParserContext *ctx, const char *scope, const char *name)
+{
+    Module *mod = imported_module(ctx, scope);
+    ASTNode *decl = mod && !mod->is_c_header ? find_file_declaration(ctx, mod->path, name) : NULL;
+    return decl && decl->kind == NODE_TYPE_ALIAS ? find_type_alias_node(ctx, decl->type_alias.alias)
+                                                 : NULL;
+}
+
 char *type_declaration_name(ParserContext *ctx, const char *name)
 {
-    // Imported one by one, or with `as *`: the module's type, by the name the import gives it.
-    if (!ctx->imports.current_module_prefix)
+    // Imported one by one, or with `as *`: the module's declaration of it, by the name the import
+    // gives it.
+    SelectiveImport *imported = imported_by_name(ctx, ctx->current_filename, name);
+    if (imported)
     {
-        // Imported one by one, or with `as *`: the module's declaration of it.
-        SelectiveImport *imported = imported_by_name(ctx, ctx->current_filename, name);
-        if (imported)
-        {
-            return imported_c_name(ctx, imported);
-        }
+        return imported_c_name(ctx, imported);
     }
     return module_type_name(ctx, name);
 }
@@ -916,14 +966,24 @@ char *qualified_type_name(ParserContext *ctx, const char *scope, const char *nam
     return c_name ? xstrdup(c_name) : module_member_name(ctx, mod, name);
 }
 
-char *module_function_name(ParserContext *ctx, const char *name)
+char *module_value_name(ParserContext *ctx, const char *name)
 {
     ZenSymbol *local = find_symbol_entry(ctx, name);
     if (local && local->is_local)
     {
         return NULL;
     }
-    return module_own_name(ctx, name, is_function_declaration);
+    // Imported one by one, or with `as *`: the module's function or global, as
+    // type_declaration_name finds a type.
+    SelectiveImport *imported = imported_by_name(ctx, ctx->current_filename, name);
+    ASTNode *decl = imported && imported->source_path
+                        ? find_file_declaration(ctx, imported->source_path, imported->symbol)
+                        : NULL;
+    if (decl && is_value_declaration(decl))
+    {
+        return imported_c_name(ctx, imported);
+    }
+    return module_own_name(ctx, name, is_value_declaration);
 }
 
 // The name programs write for the struct or enum `name`, kept when its C name got a module
@@ -1096,6 +1156,121 @@ char *module_prefix_for(ParserContext *ctx, const char *path)
     return prefix;
 }
 
+// `path` from `dir`, when `dir` is a directory above it (any separator matches any other);
+// otherwise NULL.
+static const char *path_below(const char *path, const char *dir, size_t dir_len)
+{
+    for (size_t i = 0; i < dir_len; i++)
+    {
+        if (path[i] != dir[i] && !(is_path_sep(path[i]) && is_path_sep(dir[i])))
+        {
+            return NULL;
+        }
+    }
+    return is_path_sep(path[dir_len]) ? path + dir_len + 1 : NULL;
+}
+
+// module_tag without its cache.
+static char *compute_module_tag(ParserContext *ctx, const char *path)
+{
+    char *absolute = path ? realpath(path, NULL) : NULL;
+    char *real = xstrdup(absolute ? absolute : (path ? path : "?"));
+    if (absolute)
+    {
+        libc_free(absolute);
+    }
+
+    // The standard library's root ends before its `std` directory (maybe_lock_std_root).
+    const char *std_root = ctx->config->std_root;
+    const char *relative = NULL;
+    if (std_root[0])
+    {
+        const char *below = path_below(real, std_root, strlen(std_root));
+        if (below && below - 1 == z_find_std_dir(below - 1))
+        {
+            relative = below;
+        }
+    }
+    const char *primary = ctx->imports.primary_real_path;
+    const char *primary_dir_end = primary ? z_path_last_sep(primary) : NULL;
+    if (!relative && primary_dir_end)
+    {
+        // From the directory of the program's file, `dir`: `../src/geo.zc` is `up/src/geo.zc`.
+        size_t dir_len = (size_t)(primary_dir_end - primary) + 1; // with its last separator
+        size_t common = 0; // after the last separator of the directories both start with
+        for (size_t i = 0;
+             i < dir_len && real[i] &&
+             (real[i] == primary[i] || (is_path_sep(real[i]) && is_path_sep(primary[i])));
+             i++)
+        {
+            if (is_path_sep(real[i]))
+            {
+                common = i + 1;
+            }
+        }
+        int ups = 0; // the directories of `dir` below the common ones
+        for (size_t i = common; i < dir_len; i++)
+        {
+            ups += is_path_sep(primary[i]);
+        }
+        char *with_ups = xmalloc((size_t)ups * 3 + strlen(real + common) + 1);
+        char *out = with_ups;
+        for (int u = 0; u < ups; u++)
+        {
+            memcpy(out, "up/", 3);
+            out += 3;
+        }
+        strcpy(out, real + common);
+        relative = with_ups;
+    }
+    if (!relative)
+    {
+        relative = real;
+        while (is_path_sep(*relative))
+        {
+            relative++;
+        }
+    }
+
+    const char *end = relative + strlen(relative);
+    const char *dot = strrchr(relative, '.');
+    if (dot && dot > relative && !is_path_sep(dot[-1]) &&
+        !strpbrk(dot, "/\\")) // the extension of the file, not a `.` of a directory
+    {
+        end = dot;
+    }
+    char *tag = xmalloc((size_t)(end - relative) * 2 + 1);
+    char *out = tag;
+    for (const char *c = relative; c < end; c++)
+    {
+        if (is_path_sep(*c))
+        {
+            *out++ = '_';
+            *out++ = '_';
+        }
+        else
+        {
+            *out++ = isalnum((unsigned char)*c) ? *c : '_';
+        }
+    }
+    *out = '\0';
+    return tag;
+}
+
+char *module_tag(ParserContext *ctx, const char *path)
+{
+    // Asked for each declaration codegen writes: realpath once per file.
+    const char *key = path ? path : "";
+    const char **known = zmap_get(&ctx->imports.module_tags, key);
+    if (known)
+    {
+        return (char *)*known;
+    }
+    char *tag = compute_module_tag(ctx, path);
+    zmap_put(&ctx->imports.module_tags, xstrdup(key), tag);
+    return tag;
+}
+
 char *extract_module_name(const char *path)
 {
     const char *slash = (char *)strrchr(path, '/');
@@ -1114,7 +1289,7 @@ char *extract_module_name(const char *path)
 
     for (int i = 0; i < len; i++)
     {
-        if (!isalnum(name[i]))
+        if (!isalnum((unsigned char)name[i]))
         {
             name[i] = '_';
         }
@@ -1125,7 +1300,7 @@ char *extract_module_name(const char *path)
 
 int is_ident_char(char c)
 {
-    return isalnum(c) || c == '_';
+    return isalnum((unsigned char)c) || c == '_';
 }
 
 int is_file_imported(ParserContext *ctx, const char *path)
@@ -1182,6 +1357,105 @@ int file_sees(ParserContext *ctx, const char *from, const char *to)
 {
     zvec_Text seen = {0};
     return file_reaches(ctx, from, to, &seen);
+}
+
+int files_seen_from(ParserContext *ctx, const char *from, const char ***files)
+{
+    int count = 0;
+    int capacity = 16;
+    const char **seen = xmalloc(sizeof(char *) * (size_t)capacity);
+    seen[count++] = from;
+    // `seen` is also the queue: the files from `next` on have not been followed yet.
+    for (int next = 0; next < count; next++)
+    {
+        for (FileDependency *d = ctx->file_dependencies; d; d = d->next)
+        {
+            if (strcmp(d->importer, seen[next]) != 0)
+            {
+                continue;
+            }
+            int known = 0;
+            for (int i = 0; i < count && !known; i++)
+            {
+                known = strcmp(seen[i], d->imported) == 0;
+            }
+            if (!known)
+            {
+                if (count == capacity)
+                {
+                    capacity *= 2;
+                    seen = xrealloc(seen, sizeof(char *) * (size_t)capacity);
+                }
+                seen[count++] = d->imported;
+            }
+        }
+    }
+    *files = seen;
+    return count;
+}
+
+void begin_primary_file(ParserContext *ctx, const char *path)
+{
+    // An absolute path is resolved as an import of the file is: the same real path.
+    char *absolute = realpath(path, NULL);
+    ctx->imports.primary_file = xstrdup(path);
+    ctx->imports.primary_real_path = absolute ? z_resolve_path(absolute, NULL, ctx->config) : NULL;
+    if (absolute)
+    {
+        libc_free(absolute);
+    }
+    zmap_put(&ctx->imports.currently_parsing, ctx->imports.primary_file, ctx->imports.primary_file);
+
+    // An import resolves to a real path. Shown as it is, it sits beside the primary file's
+    // relative one, and puts the directory of the build into the generated C.
+    char *cwd = z_is_abs_path(path) ? NULL : realpath(".", NULL);
+    ctx->imports.shown_base = cwd ? xstrdup(cwd) : NULL;
+    if (cwd)
+    {
+        libc_free(cwd);
+    }
+}
+
+const char *known_file_name(ParserContext *ctx, const char *path)
+{
+    if (ctx->imports.primary_real_path && strcmp(path, ctx->imports.primary_real_path) == 0)
+    {
+        return ctx->imports.primary_file;
+    }
+    return path;
+}
+
+const char *shown_file_name(ParserContext *ctx, const char *path)
+{
+    const char *base = ctx ? ctx->imports.shown_base : NULL;
+    if (!base || !path)
+    {
+        return path;
+    }
+    size_t len = strlen(base);
+    if (len > 0 && (base[len - 1] == '/' || base[len - 1] == '\\'))
+    {
+        len--; // the root directory
+    }
+    if (strncmp(path, base, len) != 0 || (path[len] != '/' && path[len] != '\\') || !path[len + 1])
+    {
+        return path;
+    }
+    const char *shown = path + len + 1;
+    if (!strchr(shown, '\\'))
+    {
+        return shown;
+    }
+    // Windows resolves to backslashes; shown with '/', as an import names the file.
+    char *slashed = xstrdup(shown);
+    for (char *c = slashed; *c; c++)
+    {
+        if (*c == '\\')
+        {
+            *c = '/';
+        }
+    }
+    return slashed;
 }
 
 void mark_file_imported(ParserContext *ctx, const char *path)

@@ -1,0 +1,14 @@
+   Compiling tests/compiler/diagnostics_output/unterminated_string_at_end.zc...
+error: unterminated string literal
+  --> tests/compiler/diagnostics_output/unterminated_string_at_end.zc:5:14
+   |
+5  |     let _s = "abc\
+   |              ^ here
+   |
+error: Unclosed '{': the file ends before its '}'
+  --> tests/compiler/diagnostics_output/unterminated_string_at_end.zc:4:11
+   |
+4  | fn main() {
+   |           ^ here
+   |
+[exit 1]

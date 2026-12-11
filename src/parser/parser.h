@@ -58,6 +58,8 @@ typedef struct DeclarationAttributes
     int is_packed;
     int align;
     char *cfg_condition;
+    int cfg_is_false; ///< A @cfg of the declaration does not hold in this compilation (never in
+                      ///< the language server).
     int vector_size;
     int cuda_global;
     int cuda_device;
@@ -214,7 +216,10 @@ typedef struct EnumVariantReg
     char *enum_name;    ///< Name of the enum.
     char *variant_name; ///< Name of the variant.
     int tag_id;         ///< Integration tag value.
+    int tag_pending; ///< The value waits for a constant (PendingConstant): `tag_id` is not it yet.
     struct EnumVariantReg *next;
+    /// The next variant of the same enum, in the order of `next` (enum_variants_of).
+    struct EnumVariantReg *next_of_enum;
 } EnumVariantReg;
 
 /**
@@ -288,14 +293,16 @@ typedef struct TypeAlias
  */
 typedef struct ModuleState
 {
-    zmap_ModMap modules;           ///< Map: alias → Module*.
-    zmap_SelMap selective_imports; ///< Map: symbol → SelectiveImport*.
-    char *current_module_prefix;   ///< Prefix for current module (namespacing).
-    char *current_module_alias;    ///< Alias the current module is imported with (`math` of
-                                   ///< `import "m.zc" as math`); NULL for a selective import.
-    zmap_FileSet imported_files;   ///< Set: imported file paths (key=value).
-    zmap_FileSet
-        currently_parsing; ///< Set: files whose import is in progress (for cycle detection).
+    zmap_ModMap modules;             ///< Map: alias → Module*.
+    zmap_SelMap selective_imports;   ///< Map: symbol → SelectiveImport*.
+    char *current_module_prefix;     ///< Prefix for current module (namespacing).
+    char *current_module_alias;      ///< Alias the current module is imported with (`math` of
+                                     ///< `import "m.zc" as math`); NULL for a selective import.
+    zmap_FileSet imported_files;     ///< Set: imported file paths (key=value).
+    zmap_FileSet currently_parsing;  ///< Set: files whose import is in progress: not read again.
+    const char *primary_file;        ///< The file the program starts in, as the command names it.
+    char *primary_real_path;         ///< Its real path, the one an import of it resolves to.
+    char *shown_base;                ///< The directory paths are shown relative to, or NULL.
     zmap_PluginMap imported_plugins; ///< Map: alias → ImportedPlugin*.
     zmap_FileSet wildcard_imports;   ///< Set: module base names imported via `as *`.
     /// The same imports by the file that makes them (stage 4, step 5 of the architecture plan):
@@ -306,6 +313,7 @@ typedef struct ModuleState
     zmap_FileSet file_wildcard_imports;
     zmap_FileSet module_prefixes; ///< Map: module file path → its symbol prefix.
     zmap_FileSet prefix_owners;   ///< Map: symbol prefix → the file path that owns it.
+    zmap_FileSet module_tags;     ///< Map: file path as written → its module_tag.
 } ModuleState;
 
 /* * Initialize all maps in a ModuleState. Call once after zeroing the struct. */
@@ -319,6 +327,7 @@ static inline void module_state_init(ModuleState *ms)
     ms->wildcard_imports = zmap_init(FileSet, zmap_hash_cstr, zmap_cmp_cstr);
     ms->module_prefixes = zmap_init(FileSet, zmap_hash_cstr, zmap_cmp_cstr);
     ms->prefix_owners = zmap_init(FileSet, zmap_hash_cstr, zmap_cmp_cstr);
+    ms->module_tags = zmap_init(FileSet, zmap_hash_cstr, zmap_cmp_cstr);
     ms->file_modules = zmap_init(ModMap, zmap_hash_cstr, zmap_cmp_cstr);
     ms->file_selective_imports = zmap_init(SelMap, zmap_hash_cstr, zmap_cmp_cstr);
     ms->file_wildcard_imports = zmap_init(FileSet, zmap_hash_cstr, zmap_cmp_cstr);
@@ -347,6 +356,26 @@ typedef struct GenericParameterUse
 /**
  * @brief A function body whose parsing is postponed until all declarations are known.
  */
+/** @brief A file the parser read (--incremental fingerprints it). */
+typedef struct ParsedSource
+{
+    const char *path; ///< As the parser names it (`current_filename`).
+    const char *text; ///< Its whole text.
+    struct ParsedSource *next;
+} ParsedSource;
+
+/**
+ * @brief Where the body of a function or a test is, `text[start..end)`, braces included. Only the
+ *        bodies nothing outside their module reads: not those of generic templates.
+ */
+typedef struct BodyExtent
+{
+    const char *text; ///< The text of its file (ParsedSource.text).
+    int start;
+    int end;
+    struct BodyExtent *next;
+} BodyExtent;
+
 typedef struct PendingBody
 {
     ASTNode *node;           ///< Function or test whose body is still missing.
@@ -365,6 +394,22 @@ typedef struct PendingBody
  *        so it is parsed once every declaration is read, before the bodies, whose calls copy it
  *        (parse_pending_default_values).
  */
+/**
+ * @brief A declaration read while the declarations are: it is registered once every one is read,
+ *        first in the round (collect_pending_declarations). Or an import with `as *`, which
+ *        names what its module declares and so waits for those declarations in the same queue.
+ */
+typedef struct PendingCollection
+{
+    ASTNode *node;               ///< The declaration; NULL for an import with `as *`.
+    const char *wildcard_module; ///< For an import with `as *`: the prefix of its module.
+    const char *wildcard_path;   ///< For an import with `as *`: the file of its module.
+    struct Scope *scope;         ///< The scope it was read in.
+    char *module_prefix;         ///< The module it was read in.
+    const char *filename;        ///< The file it was read in.
+    struct PendingCollection *next;
+} PendingCollection;
+
 /**
  * @brief A global's value read while the declarations are: it may name one declared further down,
  *        so it is read once every declaration is, first in the round
@@ -419,6 +464,7 @@ struct ParserContext
     ZenCompiler *compiler;  ///< Reference to the unified compiler state.
     CompilerConfig *config; ///< Shortcut to compiler->config.
     int recursion_depth;    ///< Guard against stack overflow.
+    int block_depth;        ///< Blocks being parsed, one inside another (up to MAX_BLOCK_DEPTH).
     Scope *global_scope;    ///< Root of the unified symbol table.
     Scope *current_scope;   ///< Current lexical scope for variable lookup.
     /// Every function declared, by its C name: the one registered last (find_func).
@@ -428,7 +474,13 @@ struct ParserContext
 
     // Lambdas
     LambdaRef *global_lambdas; ///< All lambdas generated during parsing, in creation order.
-    int lambda_counter;        ///< Counter for generating unique lambda IDs.
+
+    // What --incremental needs to know which modules changed and how (driver_incremental.c).
+    ParsedSource *parsed_sources;
+    BodyExtent *body_extents;
+    /// --incremental: whether the analysis can skip a function, impl or test, whose code the
+    /// last build already compiled unchanged (cg_declaration_is_clean); NULL checks everything.
+    int (*skips_declaration)(struct ParserContext *ctx, ASTNode *node);
 
 // Generics
 #define MAX_KNOWN_GENERICS 1024
@@ -444,12 +496,16 @@ struct ParserContext
     Instantiation *instantiations;                  ///< Cache of instantiated generic types.
     struct PendingInstance *pending_instances;      ///< Instances waiting for the declarations.
     struct PendingInstance *pending_instances_tail; ///< Last of `pending_instances`.
+    /// `instantiations` by C name (find_instantiation).
+    zmap_InstantiationByName instantiations_by_name;
     int declarations_read; ///< Set once every declaration is read: instances are made at once.
-    struct WaitingStruct *waiting_structs;      ///< Structs whose `use` waits for the declarations.
-    struct PendingTypeName *pending_type_names; ///< Type names read before their declaration.
-    struct PendingConstant *pending_constants;  ///< Constants read before what they name.
-    struct FileDependency *file_dependencies;   ///< Which file imports which (file_sees).
-    struct PendingDeclaration *pending_declarations;      ///< Impls and derives, in the order read.
+    struct WaitingStruct *waiting_structs; ///< Structs whose `use` waits for the declarations.
+    struct PendingCollection *pending_collections;      ///< Declarations read, not registered yet.
+    struct PendingCollection *pending_collections_tail; ///< Last of `pending_collections`.
+    struct PendingTypeName *pending_type_names;      ///< Type names read before their declaration.
+    struct PendingConstant *pending_constants;       ///< Constants read before what they name.
+    struct FileDependency *file_dependencies;        ///< Which file imports which (file_sees).
+    struct PendingDeclaration *pending_declarations; ///< Impls and derives, in the order read.
     struct PendingDeclaration *pending_declarations_tail; ///< Last of `pending_declarations`.
     ASTNode *impl_slot; ///< The node an impl read now fills (parse_pending_declarations).
     ASTNode *instantiated_structs; ///< List of AST nodes for instantiated structs.
@@ -470,6 +526,17 @@ struct ParserContext
     StructRef *parsed_globals_list; ///< List of all parsed global variables.
     EnumVariantReg *enum_variants;  ///< Registry of enum variants for global lookup.
     ImplReg *registered_impls;      ///< Cache of type/trait implementations.
+    /// The nodes of parsed_funcs_list, parsed_impls_list and parsed_globals_list, so that a node
+    /// is added once (add_to_func_list).
+    zmap_NodeSet parsed_funcs_set;
+    zmap_NodeSet parsed_impls_set;
+    zmap_NodeSet parsed_globals_set;
+    /// enum_variants by variant name, by enum and variant name (enum_variant_key), and by enum
+    /// name: the one registered last, which comes first in the list (find_enum_variant,
+    /// find_enum_variant_of, enum_variants_of).
+    zmap_VariantByName enum_variants_by_name;
+    zmap_VariantByName enum_variants_by_member;
+    zmap_VariantByName enum_variants_by_enum;
 
     // The std modules the compiler loads on its own (std/mem.zc for Drop…), as NODE_IMPORTs
     // for the typechecker: they are not in the tree.
@@ -500,6 +567,11 @@ struct ParserContext
     PendingBody *pending_template_bodies_tail; ///< Last of `pending_template_bodies`.
     struct BodyCopy *body_copies; ///< Instances made before their template's body was read.
     int parse_depth;              ///< Nesting of parse_program_nodes; bodies are parsed at 0.
+    /// What a `comptime` block has used of its limits, with the blocks that the code it yields
+    /// holds (comptime_nesting deep in it): one budget of steps and of memory for all of them.
+    int comptime_steps;
+    size_t comptime_memory;
+    int comptime_nesting;
 
     // Internal tracking
     DeprecatedFunc *deprecated_funcs; ///< Registry of deprecated functions.
@@ -520,10 +592,16 @@ struct ParserContext
     zmap_FileSet c_typedef_types;  ///< C typedef name -> the type it names as C text.
     zmap_FileSet c_variable_types; ///< C variable name -> its type as C text.
     zmap_FileSet c_macro_names;    ///< C macro that is only another name -> that name.
-    StringList c_system_includes;  ///< The headers of `include <x.h>`, as written.
-    int c_system_headers_read;     ///< Those and the preamble's are in the maps above.
-    char **extern_symbols;         ///< Explicitly declared extern symbols.
-    int extern_symbol_count;       ///< Count of external symbols.
+    /// The first function or variable that C code of the program (a top-level `raw` block or
+    /// a header included with `include "..."`) defines with external linkage, and where:
+    /// --incremental cannot put that code in more than one unit. NULL when there is none.
+    const char *c_external_definition;
+    const char *c_external_definition_file;
+    int c_external_definition_line; ///< 1-based.
+    StringList c_system_includes;   ///< The headers of `include <x.h>`, as written.
+    int c_system_headers_read;      ///< Those and the preamble's are in the maps above.
+    char **extern_symbols;          ///< Explicitly declared extern symbols.
+    int extern_symbol_count;        ///< Count of external symbols.
 
     // Codegen context (mutable state during code generation):
     struct
@@ -559,11 +637,27 @@ struct ParserContext
         int written_body_count;
         const char **left_out_bodies; ///< Sorted C names of the bodies it left out.
         int left_out_body_count;
+
+        /// With --split-c (codegen_units.c): the header, the file the emitter started with, and
+        /// the units opened (struct CodegenUnit, codegen.h).
+        FILE *split_header;
+        struct CodegenUnit *split_units;
+        /// With --incremental, the units this build does not write again: their module's text
+        /// and every module's interface did not change (incremental_choose_clean_units).
+        char **clean_units;
+        int clean_unit_count;
+        FILE *split_sink;                    ///< Where what is written for a clean unit goes.
+        struct CodegenHeader *split_headers; ///< The headers of prototypes (codegen.h).
+        char **foreign_impl_units;           ///< cg_has_foreign_impl, computed once.
+        int foreign_impl_unit_count;
+        int foreign_impls_known;
+        const char *current_unit; ///< The unit written to now; NULL for the header.
     } cg;
 
     // Type Validation
     struct TypeUsage *pending_type_validations; ///< List of types to validate after parsing.
     int is_speculative;     ///< Flag to suppress side effects during speculative parsing.
+    int in_ternary_then;    ///< The expression being parsed ends at a ternary's `:`.
     int silent_warnings;    ///< Suppress warnings (e.g., during codegen interpolation).
     char *last_doc_comment; ///< Last seen doc-comment (for association).
 
@@ -610,7 +704,16 @@ struct ParserContext
 // Recursion Safety
 enum
 {
-    MAX_RECURSION_DEPTH = 1024
+    MAX_RECURSION_DEPTH = 1024,
+    // Deepest nesting of blocks. Each level puts parse_statement and parse_block on the stack
+    // again, about 7 KB at -O0, so 128 levels fit in a 1 MB stack, the default on Windows.
+    MAX_BLOCK_DEPTH = 128,
+    // Deepest chain of imports in progress at once (a imports b, which imports c...). Each
+    // level puts the parser and the type checker on the stack again: at -O0, about 3 KB with gcc
+    // and 5 KB with clang. On a 1 MB stack, the default on Windows, a chain overflows it at about
+    // 320 levels with gcc, 200 with clang 18 and 130 with Apple clang 17, so this leaves at
+    // least half of it.
+    MAX_IMPORT_DEPTH = 64
 };
 
 #define RECURSION_GUARD(ctx, l, ret)                                                               \
@@ -701,15 +804,21 @@ typedef struct PendingTypeName
 } PendingTypeName;
 
 /**
- * @brief A constant read while the declarations are that names one not declared yet: the size of
- *        an array type, or the value of a `def`. It is computed once every declaration is read,
- *        first in the round (resolve_pending_constants).
+ * @brief A constant read while the declarations are that names one without a value yet: the size
+ *        of an array type, the value of a `def`, of an enum variant or of a `#define`. It is
+ *        computed once every declaration is read, first in the round (resolve_pending_constants).
  */
 typedef struct PendingConstant
 {
     ASTNode *expr;         ///< The expression, as read.
-    Type *array;           ///< The array type whose size it is; NULL for a `def`.
-    struct ZenSymbol *def; ///< The `def`'s symbol; NULL for an array size.
+    Lexer start;           ///< Where the expression starts, to read it again (`read_again`).
+    int read_again;        ///< It was read before the declarations were registered.
+    Type *array;           ///< The array type whose size it is, or NULL.
+    struct ZenSymbol *def; ///< The `def`'s symbol, or NULL.
+    ASTNode *variant;      ///< The enum variant whose value it is, or NULL.
+    const char *enum_name; ///< The C name of the variant's enum.
+    int followers;         ///< The variants after `variant` that count on from its value.
+    int is_macro;          ///< The value of the `#define` named by `token`.
     Token token;           ///< Where it is written.
     char *module_prefix;   ///< The module it was read in.
     const char *filename;  ///< The file it was read in.
@@ -785,6 +894,13 @@ int is_token(Token t, const char *s);
  * @brief Expects a token of a specific type.
  */
 Token z_parse_expect(Lexer *l, ZenTokenType type, const char *msg);
+
+/**
+ * @brief An error in a type: reported as zpanic_at reports it, except in a speculative parse
+ *        (ctx->is_speculative), a lookahead asking whether a type is there, which only gets no
+ *        type: the caller returns NULL either way.
+ */
+ZEN_FORMAT_PRINTF(3, 4) void type_parse_error(ParserContext *ctx, Token t, const char *fmt, ...);
 
 /**
  * @brief Skips comments in the lexer.
@@ -1097,6 +1213,12 @@ ASTNode *parse_block(ParserContext *ctx, Lexer *l);
 /** A block that is the value of an expression: its last string literal is the value. */
 ASTNode *parse_value_block(ParserContext *ctx, Lexer *l);
 ASTNode *parse_expression(ParserContext *ctx, Lexer *l);
+
+/**
+ * @brief Parses the then branch of a ternary: an expression that ends at the ternary's `:`
+ *        (ctx->in_ternary_then, which an expression inside brackets of its own does not see).
+ */
+ASTNode *parse_ternary_then(ParserContext *ctx, Lexer *l);
 /**
  * An expression the compiler computes while parsing (an array size, the value of an enum
  * variant, a C macro): it may name a variant without its enum (`[int; Big]`).
@@ -1155,7 +1277,7 @@ Type *vector_type_of(ParserContext *ctx, Type *t);
 /**
  * @brief The method an index on a value of type `t` calls (`method` is "get" for `v[i]`,
  *        "set" for `v[i] = x`): the operator overload of a struct, not through a pointer and not a
- *        slice. NULL when there is none. In the body of a generic template, its own method.
+ *        slice. NULL when there is none.
  */
 FuncSig *index_method(ParserContext *ctx, Type *t, const char *method);
 /**
@@ -1176,10 +1298,25 @@ ASTNode *find_struct_field(ParserContext *ctx, Type *struct_type, const char *fi
 ASTNode *parse_function(ParserContext *ctx, Lexer *l, int is_extern, const char *link_name,
                         int is_export);
 void push_pending_body(ParserContext *ctx, PendingBody *pending);
+/** @brief Records that the parser read `text` as the file `path` (ParsedSource). */
+void record_parsed_source(ParserContext *ctx, const char *path, const char *text);
+/**
+ * @brief Skips the braced body at `l`, as skip_braced_block, and records where it is
+ *        (BodyExtent): a body that only its module's code depends on.
+ */
+int skip_module_private_body(ParserContext *ctx, Lexer *l);
 void check_unused_parameters(ParserContext *ctx, Scope *scope, const char *func_name);
 void parse_pending_bodies(ParserContext *ctx);
 /**
- * @brief Makes the value of the global `node`, at `start`, wait for the declarations.
+ * @brief Reads the value of the `def` `node` at `l`, and gives `symbol` its integer value and,
+ *        when none was written, its type. With `may_wait`, a value that cannot be computed yet
+ *        waits for the other constants (wait_for_constant).
+ */
+void read_def_value(ParserContext *ctx, Lexer *l, ASTNode *node, struct ZenSymbol *symbol,
+                    int may_wait);
+/**
+ * @brief Makes the value of the global `node` (a `let` or a `def`), at `start`, wait for the
+ *        declarations.
  */
 void wait_for_global_value(ParserContext *ctx, ASTNode *node, char *type, Lexer start);
 /**
@@ -1204,8 +1341,20 @@ ASTNode *parse_struct(ParserContext *ctx, Lexer *l, int is_union, int is_packed,
 ASTNode *parse_enum(ParserContext *ctx, Lexer *l, const char *link_name, int is_export);
 ASTNode *parse_impl(ParserContext *ctx, Lexer *l);
 ASTNode *parse_trait(ParserContext *ctx, Lexer *l);
-ASTNode *parse_include(ParserContext *ctx, Lexer *l);
-ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export);
+/**
+ * @brief Parses an `include` statement and reads the header it names.
+ *
+ * @param is_skipped The statement's @cfg does not hold: the statement is parsed, and the header
+ *        is not read or included.
+ */
+ASTNode *parse_include(ParserContext *ctx, Lexer *l, int is_skipped);
+/**
+ * @brief Parses an `import` statement and reads the file it names.
+ *
+ * @param is_skipped The statement's @cfg does not hold: the statement is parsed, and what it
+ *        names is not looked for, read or registered.
+ */
+ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export, int is_skipped);
 ASTNode *parse_def(ParserContext *ctx, Lexer *l, int is_export);
 ASTNode *parse_test(ParserContext *ctx, Lexer *l);
 ASTNode *parse_var_decl(ParserContext *ctx, Lexer *l, int is_export);
@@ -1214,6 +1363,13 @@ int parse_and_convert_args(ParserContext *ctx, Lexer *l, ASTNode ***default_valu
                            Type ***arg_types, char ***param_names, Token **param_tokens,
                            int *is_varargs, char ***ctype_overrides);
 Type *parse_type_formal(ParserContext *ctx, Lexer *l);
+
+/**
+ * @brief Reads the type at `look`, a copy of the lexer, as a lookahead asking whether a type is
+ *        there: nothing is reported or recorded (ctx->is_speculative). Returns NULL when there is
+ *        none; `look` is left after what was read, for the caller to see what follows the type.
+ */
+Type *probe_type(ParserContext *ctx, Lexer *look);
 Type *type_from_string_helper(ParserContext *ctx, const char *c);
 Type *type_from_name(ParserContext *ctx, const char *name);
 Type *alias_type(TypeAlias *alias_node);
@@ -1232,6 +1388,11 @@ const char *link_name_of(void *ctx, const char *name);
 char *definition_link_name(ParserContext *ctx, const char *link_name, const char *name);
 EnumVariantReg *find_enum_variant_of(ParserContext *ctx, const char *enum_name,
                                      const char *variant_name);
+/**
+ * @brief The variants registered for the enum `enum_name`, newest first as in
+ *        `ctx->enum_variants`, linked by `next_of_enum`; NULL when it has none.
+ */
+EnumVariantReg *enum_variants_of(ParserContext *ctx, const char *enum_name);
 /**
  * @brief The type a match on a value of type `scrutinee` takes apart: the value's type, with
  *        aliases and pointers followed.
@@ -1258,8 +1419,26 @@ EnumVariantReg *pattern_variant(ParserContext *ctx, MatchPattern *p);
  */
 int expr_has_address(ParserContext *ctx, ASTNode *e);
 TypeAlias *find_type_alias_node(ParserContext *ctx, const char *name);
+/**
+ * @brief The alias a type name written in the current file names: the one declared by that name,
+ *        or the one the file imports under it (`import { Width as Span }`); NULL when none.
+ */
+TypeAlias *find_written_type_alias(ParserContext *ctx, const char *name);
+/**
+ * @brief The alias `scope::name` names: the one the module imported as `scope` declares by
+ *        `name`; NULL when `scope` is not a module or it declares no alias by that name.
+ */
+TypeAlias *find_module_type_alias(ParserContext *ctx, const char *scope, const char *name);
 char *extract_module_name(const char *path);
 char *module_prefix_for(ParserContext *ctx, const char *path);
+/**
+ * @brief The name of a module's file in C, which depends only on where the file is: its path
+ *        from the standard library's root (`std/vec.zc` is `std__vec`), or else from the
+ *        directory of the file the program starts in, with `up` for each directory above it
+ *        (`geo/shapes.zc` is `geo__shapes`, `../src/geo.zc` is `up__src__geo`). Without the
+ *        extension; a separator is `__`, any other character that cannot be in a C name `_`.
+ */
+char *module_tag(ParserContext *ctx, const char *path);
 int check_impl(ParserContext *ctx, const char *trait_name, const char *type_name);
 Instantiation *find_instantiation(ParserContext *ctx, const char *name);
 int check_opaque_alias_compat(ParserContext *ctx, Type *a, Type *b);
@@ -1310,12 +1489,12 @@ char *type_declaration_name(ParserContext *ctx, const char *name);
  */
 char *qualified_type_name(ParserContext *ctx, const char *scope, const char *name);
 /**
- * @brief The function a bare name names in the module being parsed: the module's own
- *        (`prefix__helper`) before a function of the program called so; NULL when the
- *        module has none, outside a module parsed with a prefix, or when a local or a
- *        parameter called so hides it. Same rule as module_type_name.
+ * @brief The function, global or `def` a bare name names where it is written: one the file
+ *        imports by name or with `as *`, or, in a module parsed with a prefix, the module's own
+ *        (`prefix__helper`) before one of the program called so. NULL when it names neither, or
+ *        when a local or a parameter called so hides it. Same rule as type_declaration_name.
  */
-char *module_function_name(ParserContext *ctx, const char *name);
+char *module_value_name(ParserContext *ctx, const char *name);
 /**
  * @brief A type as the program writes it (type_to_zen_c_string_with), with a struct or enum of
  * a module written as its importer writes it: `math::Vector`, not `_math__Vector`.
@@ -1351,7 +1530,28 @@ void record_file_dependency(ParserContext *ctx, const char *importer, const char
  *        imports it, directly or through the modules it imports.
  */
 int file_sees(ParserContext *ctx, const char *from, const char *to);
+/**
+ * @brief Every file `from` sees (file_sees), itself included, in one walk of the imports: for
+ *        many questions about one file. Returns how many it put in `*files`.
+ */
+int files_seen_from(ParserContext *ctx, const char *from, const char ***files);
 void mark_file_imported(ParserContext *ctx, const char *path);
+/**
+ * @brief Records `path` as the file the program starts in, being read: a module that imports it
+ *        back names that file, and does not read it again as a module of its own.
+ */
+void begin_primary_file(ParserContext *ctx, const char *path);
+/**
+ * @brief The name the compiler knows the file at the resolved path `path` by: the one the
+ *        command gave for the file the program starts in, else `path`.
+ */
+const char *known_file_name(ParserContext *ctx, const char *path);
+/**
+ * @brief The name a diagnostic or a #line shows for the file `path`, as the primary file's is
+ *        shown: relative to the current directory when the command named that one so (then
+ *        `shown_base` holds it). A path outside that directory is shown as it is.
+ */
+const char *shown_file_name(ParserContext *ctx, const char *path);
 /**
  * @brief Whether the headers of the C preamble declare `name` (strstr, fputs, va_end...): it
  *        can be called without a Zen C declaration, and a declaration needs no prototype.
@@ -1403,9 +1603,24 @@ void register_plugin(ParserContext *ctx, const char *name, const char *alias);
 void register_selective_import(ParserContext *ctx, const char *symbol, const char *alias,
                                const char *source_module, const char *source_path);
 void register_deprecated_func(ParserContext *ctx, const char *name, const char *replacement);
-void try_parse_macro_const(ParserContext *ctx, const char *name);
+/**
+ * @brief Reads the `#define` in `content` and, when its value is a constant integer, declares its
+ *        name as a constant. With `may_wait`, a value that cannot be computed yet waits for the
+ *        other constants (wait_for_constant).
+ */
+void try_parse_macro_const(ParserContext *ctx, const char *content, int may_wait);
 void parser_audit_preprocessor(ParserContext *ctx, Token t);
 char *normalize_raw_content(const char *content);
+
+/**
+ * @brief Reads a raw block's body up to its closing '}' (the '{' is already read).
+ *
+ * The body stays C text, but each name in it that resolves to a symbol marks
+ * that symbol used, so it is not reported as unused.
+ *
+ * @return The body text, or NULL after reporting an unterminated block.
+ */
+char *parse_raw_block_body(ParserContext *ctx, Lexer *l);
 char *parse_condition_raw(ParserContext *ctx, Lexer *l);
 const char *resolve_plugin(ParserContext *ctx, const char *name_or_alias);
 ASTNode *parse_embed(ParserContext *ctx, Lexer *l);
@@ -1416,7 +1631,7 @@ char *function_instance_name(FunctionInstance instance);
  * @brief Instantiates a generic function, unless its arguments still name a generic parameter.
  * @return Its C name, or NULL if `instance.name` is not a generic function.
  */
-char *instantiate_function(ParserContext *ctx, FunctionInstance instance);
+char *instantiate_function(ParserContext *ctx, FunctionInstance instance, Token token);
 /** @brief The generic struct or enum template named `name`, or NULL. */
 GenericTemplate *find_generic_template(ParserContext *ctx, const char *name);
 /**
@@ -1439,11 +1654,6 @@ WaitingStruct *find_waiting_struct(ParserContext *ctx, ASTNode *strct);
  */
 void resolve_waiting_structs(ParserContext *ctx);
 /**
- * @brief Whether a type `name` written in the current file names something declared already: a
- *        struct, an enum, a template, an alias, a trait, an imported or C type.
- */
-int type_name_declared(ParserContext *ctx, const char *name);
-/**
  * @brief Resolves, in place, the type names read before their declaration, each in its module,
  *        once every declaration is read.
  */
@@ -1462,10 +1672,18 @@ int type_names_pending(ParserContext *ctx, Type *t);
 int array_size_now(ParserContext *ctx, ASTNode *size_expr, int *size);
 /**
  * @brief Makes the size of `array`, or the value of the `def` whose symbol is `def`, wait for
- *        the declarations: `expr` is computed then (resolve_pending_constants).
+ *        the declarations: `expr` is computed then (resolve_pending_constants). With neither,
+ *        the caller says what waits in the PendingConstant it gets (a variant, a `#define`).
+ *        `start` is where `expr` starts when it was read before the declarations were
+ *        registered: it may name one of them, so it is read again first; NULL when it was read
+ *        after.
  */
-void wait_for_constant(ParserContext *ctx, ASTNode *expr, Type *array, struct ZenSymbol *def,
-                       Token token);
+struct PendingConstant *wait_for_constant(ParserContext *ctx, ASTNode *expr, Type *array,
+                                          struct ZenSymbol *def, Token token, Lexer *start);
+/**
+ * @brief Declares the `#define` `name` as a constant of value `value`, unless the name is taken.
+ */
+void define_macro_constant(ParserContext *ctx, Token name, long long value);
 /**
  * @brief Computes the constants that waited for the declarations, each in its module, in passes
  *        until no more can be (a `def` may name another that waits), and reports an array size
@@ -1476,7 +1694,7 @@ void resolve_pending_constants(ParserContext *ctx);
  * @brief Gives the `def` whose symbol is `s` the integer value `val`, and the type `int` (or
  *        `i64` when it does not fit) if it has none.
  */
-void set_def_value(struct ZenSymbol *s, long long val);
+void set_def_value(struct ZenSymbol *s, long long val, ASTNode *value);
 /**
  * @brief Appends `pending` to the impls and derives that wait for the declarations.
  */
@@ -1534,9 +1752,26 @@ ASTNode *generate_derive_impls(ParserContext *ctx, ASTNode *strct, char **traits
 /**
  * @brief Registers the declaration `node` where later code looks it up: a struct, an enum, a
  *        function outside an impl, an impl and its methods, a type alias, a trait, or a global
- *        constant or variable.
+ *        constant or variable. While the declarations are read it only notes it: reading one
+ *        does not depend on the ones read before it (collect_pending_declarations).
  */
 void collect_declaration(ParserContext *ctx, ASTNode *node);
+/**
+ * @brief Gives the file the names of the module `module_base` (the file `module_path`) it imports
+ *        with `as *` (re_export_wildcard_symbols). While the declarations are read it only notes
+ *        it: the module's declarations are not registered yet.
+ */
+void collect_wildcard_import(ParserContext *ctx, const char *module_base, const char *module_path);
+/**
+ * @brief Registers the variant `variant` of the enum `enum_node`: its value, and its constructor
+ *        when it carries values.
+ */
+void collect_variant(ParserContext *ctx, ASTNode *enum_node, ASTNode *variant);
+/**
+ * @brief Registers the declarations read while the declarations were (PendingCollection), in the
+ *        order read, each in its module: first in the round, before anything looks one up.
+ */
+void collect_pending_declarations(ParserContext *ctx);
 
 // decl/ declarations
 void replace_it_with_var(ASTNode *node, char *var_name);

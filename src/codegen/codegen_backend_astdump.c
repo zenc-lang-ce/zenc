@@ -123,6 +123,9 @@ static void emit_label(ParserContext *ctx, ASTNode *node)
         case LITERAL_BOOL:
             emitter_printf(&ctx->cg.emitter, " %s", node->literal.int_val ? "true" : "false");
             break;
+        case LITERAL_NULL:
+            emitter_printf(&ctx->cg.emitter, " null");
+            break;
         default:
             break;
         }

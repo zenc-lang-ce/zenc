@@ -187,12 +187,32 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
                     }
                     else if (pk.kind == TOK_LANGLE)
                     {
+                        // The generic arguments of the scope (`Option<Vec<int>>::Some`), which are
+                        // not read: a `>>` closes two of them. An array size is an expression
+                        // (`Option<[int; 4 >> 1]>`): nothing in its `[...]` opens or closes them.
                         lexer_next(l); // eat <
                         int depth = 1;
+                        int brackets = 0;
                         while (depth > 0)
                         {
                             Token t = lexer_next(l);
-                            if (t.kind == TOK_LANGLE)
+                            if (t.kind == TOK_LBRACKET)
+                            {
+                                brackets++;
+                            }
+                            else if (t.kind == TOK_RBRACKET && brackets > 0)
+                            {
+                                brackets--;
+                            }
+                            else if (t.kind == TOK_EOF)
+                            {
+                                break;
+                            }
+                            else if (brackets > 0)
+                            {
+                                continue;
+                            }
+                            else if (t.kind == TOK_LANGLE)
                             {
                                 depth++;
                             }
@@ -200,9 +220,10 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
                             {
                                 depth--;
                             }
-                            else if (t.kind == TOK_EOF)
+                            else if (t.kind == TOK_OP && t.len == 2 &&
+                                     strncmp(t.start, ">>", 2) == 0)
                             {
-                                break;
+                                depth -= 2;
                             }
                         }
                     }
@@ -284,6 +305,7 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
 
         char **bindings = NULL;
         int *binding_refs = NULL;
+        Token *binding_tokens = NULL;
         int binding_count = 0;
 
         skip_comments(l);
@@ -299,6 +321,7 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
 
             bindings = xcalloc(8, sizeof(char *));
             binding_refs = xcalloc(8, sizeof(int));
+            binding_tokens = xcalloc(8, sizeof(Token));
             int binding_cap = 8;
 
             while (lexer_peek(l).kind != TOK_RPAREN)
@@ -323,10 +346,13 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
                     binding_cap *= 2;
                     bindings = xrealloc(bindings, sizeof(char *) * (size_t)(binding_cap));
                     binding_refs = xrealloc(binding_refs, sizeof(int) * (size_t)(binding_cap));
+                    binding_tokens =
+                        xrealloc(binding_tokens, sizeof(Token) * (size_t)(binding_cap));
                 }
 
                 bindings[binding_count] = token_strdup(b);
                 binding_refs[binding_count] = is_r;
+                binding_tokens[binding_count] = b;
                 binding_count++;
 
                 if (lexer_peek(l).kind == TOK_COMMA)
@@ -363,7 +389,6 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
         if (arrow.kind != TOK_FAT_ARROW)
         {
             zpanic_at(lexer_peek(l), "Expected => after match pattern");
-            return NULL;
             if (ctx->is_fault_tolerant)
             {
                 while (lexer_peek(l).kind != TOK_RBRACE && lexer_peek(l).kind != TOK_COMMA &&
@@ -377,6 +402,7 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
                 }
                 continue;
             }
+            return NULL;
         }
 
         enter_scope(ctx);
@@ -537,7 +563,7 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
                 if (strcmp(binding, "parsed") == 0)
                 {
                 }
-                add_symbol(ctx, binding, binding_type_info, 0);
+                add_symbol_with_token(ctx, binding, binding_type_info, binding_tokens[i], 0);
             }
         }
 
@@ -587,6 +613,7 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
         c->match_case.binding_names = bindings;
         c->match_case.binding_count = binding_count;
         c->match_case.binding_refs = binding_refs;
+        c->match_case.binding_tokens = binding_tokens;
         c->match_case.is_destructuring = is_destructure;
         c->match_case.guard = guard;
         c->match_case.body = body;

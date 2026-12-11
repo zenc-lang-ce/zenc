@@ -1,0 +1,29 @@
+// language/features/closures: a closure that captures a Drop value by value and returns it moves
+// it out of its context: the value is dropped once, by its new owner. The `return` cleared a drop
+// flag of the function instead of the context's, and the C did not compile.
+struct Mover {
+    val: int
+}
+
+let drops: int = 0;
+
+impl Drop for Mover {
+    fn drop(self) {
+        drops = drops + 1;
+    }
+}
+
+fn take_from_closure() -> int {
+    let m = Mover { val: 10 };
+    let take = fn[=]() -> Mover {
+        return m;
+    };
+    let got = take();
+    return got.val;
+}
+
+test "a captured value returned from a closure is dropped once" {
+    let val = take_from_closure();
+    assert(val == 10, "the value comes out of the closure");
+    assert(drops == 1, "and is dropped once");
+}

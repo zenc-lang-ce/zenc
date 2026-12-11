@@ -1,0 +1,11 @@
+// A module with a global and a constant named as the other module's and the program's.
+def LIMIT = 5;
+let count: int = 5;
+
+fn get() -> int {
+    return count;
+}
+
+fn limit() -> int {
+    return LIMIT;
+}

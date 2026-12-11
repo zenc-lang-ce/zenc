@@ -1,0 +1,15 @@
+// stdlib/strings: insert_rune into a zeroed String (`String {}`), which has no terminator yet,
+// leaves a terminated string of the inserted rune. It inserted the bytes without one, and the
+// string read as empty.
+import "std/string.zc"
+
+test "insert_rune into a zeroed String" {
+    let s = String {};
+    s.insert_rune(0, 'x');
+    assert(s.length() == 1, "one byte");
+    assert(s.eq_str("x"), "the rune, terminated");
+
+    let w = String {};
+    w.insert_rune(0, (rune)0x20AC);
+    assert(w.length() == 3 && w.utf8_len() == 1, "a three-byte rune");
+}

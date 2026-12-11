@@ -2,6 +2,7 @@
 #include "zprep.h"
 #include "constants.h"
 #include "cJSON.h"
+#include "depfile.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -62,15 +63,11 @@ static int load_config_file(const char *path, CompilerConfig *cfg)
         fclose(f);
         return 0;
     }
-    if (length < 0)
-    {
-        fclose(f);
-        return 0;
-    }
     fseek(f, 0, SEEK_SET);
 
-    // Use standard malloc/free for temporary file buffer to avoid arena pollution
-    char *data = malloc((size_t)(length + 1));
+    // The real malloc and free (malloc is the arena's xmalloc here): the buffer lives only
+    // while the JSON is parsed.
+    char *data = libc_malloc((size_t)(length + 1));
     if (!data)
     {
         fclose(f);
@@ -80,15 +77,16 @@ static int load_config_file(const char *path, CompilerConfig *cfg)
     size_t nread = fread(data, 1, (size_t)(length), f);
     if (nread != (size_t)(length))
     {
-        zfree(data);
+        libc_free(data);
         fclose(f);
         return 0;
     }
     data[length] = '\0';
     fclose(f);
+    depfile_note(cfg, path);
 
     cJSON *json = cJSON_Parse(data);
-    zfree(data);
+    libc_free(data);
 
     if (json)
     {
@@ -110,13 +108,13 @@ static int load_config_file(const char *path, CompilerConfig *cfg)
 
 void load_all_configs(CompilerConfig *cfg)
 {
-    // 1. System-wide config
+    // 1. System-wide config, beside the standard library: in the directory z_compiler_setup found
+    // it in, or ZC_ROOT named.
     int loaded_system = 0;
-    char *root = getenv("ZC_ROOT");
-    if (root)
+    if (cfg->root_path)
     {
         char path[MAX_PATH_LEN];
-        snprintf(path, sizeof(path), "%s/zenc.json", root);
+        snprintf(path, sizeof(path), "%s/zenc.json", cfg->root_path);
         if (load_config_file(path, cfg))
         {
             loaded_system = 1;

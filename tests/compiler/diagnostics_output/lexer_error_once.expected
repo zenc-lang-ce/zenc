@@ -1,0 +1,16 @@
+   Compiling tests/compiler/diagnostics_output/lexer_error_once.zc...
+error: MISRA Rule 7.1
+  --> tests/compiler/diagnostics_output/lexer_error_once.zc:4:14
+   |
+4  |     let _a = 010;
+   |              ^ here
+   |
+error: MISRA Rule 7.1
+  --> tests/compiler/diagnostics_output/lexer_error_once.zc:5:14
+   |
+5  |     let _b = 020;
+   |              ^ here
+   |
+     error: semantic analysis found 2 errors
+       Check failed with 2 errors
+[exit 1]

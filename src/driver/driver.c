@@ -8,6 +8,7 @@
 #include "../analysis/const_fold.h"
 #include "../utils/cmd.h"
 #include "../utils/utils.h"
+#include "../utils/depfile.h"
 #if ZC_HAS_PLUGINS
 #include "../plugins/plugin_manager.h"
 #endif
@@ -33,6 +34,35 @@ static void add_cfg_define(ZenCompiler *compiler, const char *name)
         }
     }
     zvec_push_Str(&compiler->config.cfg_defines, xstrdup(name));
+}
+
+// The file the C compiler wrote for `-o outfile`. On Windows gcc and clang add .exe to a name
+// without an extension and tcc does not, so the file that is there says which: NAME.exe if it
+// exists, in `buf`, so a file named like the output without .exe is not taken instead.
+static const char *program_file(const char *outfile, char *buf, size_t size)
+{
+    if (z_is_windows())
+    {
+        snprintf(buf, size, "%s.exe", outfile);
+        if (access(buf, F_OK) == 0)
+        {
+            return buf;
+        }
+    }
+    return outfile;
+}
+
+// Writes --depfile's file, once every input has been read. `target` is the file zc was asked
+// for, which the build system knows. Returns non-zero, with the error reported, if it could
+// not.
+static int write_depfile(ZenCompiler *compiler, const char *target)
+{
+    if (!compiler->config.depfile || depfile_write(&compiler->config, target) == 0)
+    {
+        return 0;
+    }
+    zerror_at(TOKEN_UNKNOWN, "could not write the dependency file '%s'", compiler->config.depfile);
+    return 1;
 }
 
 int driver_run(ZenCompiler *compiler)
@@ -110,18 +140,11 @@ static void report_pruned_functions(const ZenCompiler *compiler, const ParserCon
     }
 }
 
-static int compile_program(ZenCompiler *compiler)
+// Compiles the program in `ctx`, which compile_program prepared.
+static int compile_in_context(ZenCompiler *compiler, ParserContext *ctx)
 {
-    // The counts are per compilation: the build fails when error_count is not 0 (see
-    // check_program), so a previous compilation of the same compiler must not leave any.
-    compiler->error_count = 0;
-    compiler->warning_count = 0;
-
-    ParserContext ctx;
-    parser_context_init(&ctx, compiler, compiler->config.input_file);
-
     // Set runtime hooks based on configuration
-    if (ctx.config->misra_mode)
+    if (ctx->config->misra_mode)
     {
         extern void misra_check_identifier_collision(Token tok, const char *name1,
                                                      const char *name2, int limit);
@@ -129,36 +152,31 @@ static int compile_program(ZenCompiler *compiler)
                                                                const char *expression);
         extern void misra_check_standard_macro_name(Token tok, const char *name);
 
-        ctx.hook_check_identifier_collision = misra_check_identifier_collision;
-        ctx.hook_check_preprocessor_expr = misra_check_preprocessor_expression_parser;
-        ctx.hook_check_standard_macro_name = misra_check_standard_macro_name;
+        ctx->hook_check_identifier_collision = misra_check_identifier_collision;
+        ctx->hook_check_preprocessor_expr = misra_check_preprocessor_expression_parser;
+        ctx->hook_check_standard_macro_name = misra_check_standard_macro_name;
     }
 
     // Plugin hooks
 #if ZC_HAS_PLUGINS
-    ctx.hook_find_plugin = (void *(*)(const char *))zptr_find_plugin;
-    ctx.hook_plugin_init_api = (void (*)(void *, const char *, int, CompilerConfig *))zptr_init_api;
+    ctx->hook_find_plugin = (void *(*)(const char *))zptr_find_plugin;
+    ctx->hook_plugin_init_api =
+        (void (*)(void *, const char *, int, CompilerConfig *))zptr_init_api;
 #endif
 
-    char *src = load_file(compiler->config.input_file, ctx.current_filename, &compiler->config);
+    char *src = load_file(compiler->config.input_file, ctx->current_filename, &compiler->config);
     if (!src)
     {
         fprintf(stderr, COLOR_BOLD COLOR_RED "error" COLOR_RESET ": could not read file '%s'\n",
                 compiler->config.input_file);
         return 1;
     }
+    record_parsed_source(ctx, compiler->config.input_file, src);
 
-    scan_build_directives(&ctx, src);
+    scan_file_build_directives(ctx, src, compiler->config.input_file);
 
     Lexer l;
-    lexer_init(&l, src, ctx.config, ctx.current_filename);
-
-    ctx.cg.hoist_out = z_tmpfile();
-    if (!ctx.cg.hoist_out)
-    {
-        perror("tmpfile for hoisting");
-        return 1;
-    }
+    lexer_init(&l, src, ctx->config, ctx->current_filename);
 
     compiler->start_time = z_get_monotonic_time();
 
@@ -169,7 +187,8 @@ static int compile_program(ZenCompiler *compiler)
         fflush(stdout);
     }
 
-    ASTNode *root = parse_program(&ctx, &l);
+    begin_primary_file(ctx, compiler->config.input_file);
+    ASTNode *root = parse_program(ctx, &l);
     if (!root)
     {
         return 1;
@@ -181,7 +200,7 @@ static int compile_program(ZenCompiler *compiler)
         char *primary_real = realpath(compiler->config.input_file, NULL);
         if (primary_real)
         {
-            mark_file_imported(&ctx, primary_real);
+            mark_file_imported(ctx, primary_real);
             libc_free(primary_real);
         }
 
@@ -202,7 +221,7 @@ static int compile_program(ZenCompiler *compiler)
                 continue;
             }
 
-            if (is_file_imported(&ctx, path))
+            if (is_file_imported(ctx, path))
             {
                 if (real_path)
                 {
@@ -210,9 +229,13 @@ static int compile_program(ZenCompiler *compiler)
                 }
                 continue;
             }
-            mark_file_imported(&ctx, path);
+            mark_file_imported(ctx, path);
 
-            char *extra_src = load_file(path, ctx.current_filename, &compiler->config);
+            char *extra_src = load_file(path, ctx->current_filename, &compiler->config);
+            if (extra_src)
+            {
+                record_parsed_source(ctx, path, extra_src);
+            }
             if (!extra_src)
             {
                 zerror_at(TOKEN_UNKNOWN, "could not read file '%s'", extra_path);
@@ -229,10 +252,10 @@ static int compile_program(ZenCompiler *compiler)
                 fflush(stdout);
             }
 
-            scan_build_directives(&ctx, extra_src);
+            scan_file_build_directives(ctx, extra_src, extra_path);
             Lexer extra_l;
-            lexer_init(&extra_l, extra_src, ctx.config, ctx.current_filename);
-            ASTNode *extra_root = parse_program_nodes(&ctx, &extra_l);
+            lexer_init(&extra_l, extra_src, ctx->config, ctx->current_filename);
+            ASTNode *extra_root = parse_program_nodes(ctx, &extra_l);
 
             if (extra_root)
             {
@@ -260,6 +283,24 @@ static int compile_program(ZenCompiler *compiler)
     // Process @link directives
     // (Handled during parsing phase — NODE_LINK is collected there)
 
+    // --incremental: the units the last build compiled from modules that did not change; the
+    // analysis and codegen skip their code (driver_incremental.c).
+    const CodegenBackend *planned_backend = codegen_get_backend(compiler->config.backend_name);
+    if (compiler->config.incremental && !compiler->config.mode_transpile &&
+        !compiler->config.mode_check && (!planned_backend || planned_backend->needs_cc) &&
+        !incremental_obstacle(compiler, ctx))
+    {
+        const char *planned_output = compiler->config.output_file;
+        if (!planned_output)
+        {
+            char *base = z_basename(compiler->config.input_file);
+            planned_output = z_strip_ext(base);
+        }
+        incremental_choose_clean_units(compiler, ctx, planned_output);
+        ctx->skips_declaration = incremental_skips_declaration;
+        incremental_start_recording(compiler, ctx);
+    }
+
     // `zc check` and `zc build` run the same analysis; in 0.5 a build reports type errors as
     // warnings (check_program).
     int tc_result = 0;
@@ -271,7 +312,7 @@ static int compile_program(ZenCompiler *compiler)
                    compiler->config.input_file);
             fflush(stdout);
         }
-        tc_result = analyze_program(&ctx, root);
+        tc_result = analyze_program(ctx, root);
         if (tc_result < 0 || (tc_result != 0 && !compiler->config.mode_check))
         {
             return 1;
@@ -280,6 +321,10 @@ static int compile_program(ZenCompiler *compiler)
 
     if (compiler->config.mode_check)
     {
+        if (compiler->config.depfile)
+        {
+            zwarn("--depfile has no effect with zc check, which writes nothing to depend on");
+        }
         if (tc_result != 0 || compiler->error_count > 0)
         {
             fprintf(stderr,
@@ -349,7 +394,48 @@ static int compile_program(ZenCompiler *compiler)
     }
     int whole_program =
         compiles_c && build_compile_arg_list(&compile_args, outfile, temp_source_buf, compiler);
-    ctx.cg.emit_reached_only = whole_program;
+
+    // --incremental: the C split into units in a cache beside the output (driver_incremental.c).
+    // The units call each other's functions, so it is not one whole program.
+    int incremental = 0;
+    if (compiler->config.incremental && compiles_c)
+    {
+        const char *obstacle = incremental_obstacle(compiler, ctx);
+        if (obstacle)
+        {
+            zwarn("--incremental has no effect with %s", obstacle);
+        }
+        else
+        {
+            if (whole_program)
+            {
+                zwarn("--prune-unused has no effect with --incremental");
+            }
+            incremental = 1;
+            whole_program = 0;
+            char *fresh_dir = xmalloc(strlen(outfile) + 32);
+            sprintf(fresh_dir, "%s.zc-cache/new", outfile); /* safe */
+            z_make_directories(fresh_dir);
+            compiler->config.split_dir = fresh_dir;
+            snprintf(temp_source_buf, sizeof(temp_source_buf), "%s/zc-types.h", fresh_dir);
+        }
+    }
+    ctx->cg.emit_reached_only = whole_program;
+
+    // --split-c DIR: the header is the file written; codegen opens the units beside it.
+    const char *split_dir = incremental ? NULL : compiler->config.split_dir;
+    if (split_dir)
+    {
+        if (!compiler->config.mode_transpile || compiler->config.use_cpp ||
+            compiler->config.use_cuda || compiler->config.use_objc || compiler->config.misra_mode ||
+            (backend && !backend->needs_cc))
+        {
+            zerror_at(TOKEN_UNKNOWN, "--split-c works only with `zc transpile` and the C backend");
+            return 1;
+        }
+        z_make_directories(split_dir);
+        snprintf(temp_source_buf, sizeof(temp_source_buf), "%s/zc-types.h", split_dir);
+    }
 
     // Readable too: emit_function_bodies reads back what it has written, at the offsets ftell
     // gave while writing. Binary, so that those offsets are the bytes fread returns: in text
@@ -360,8 +446,8 @@ static int compile_program(ZenCompiler *compiler)
         perror("fopen temp output");
         return 1;
     }
-    emitter_init_file(&ctx.cg.emitter, out_f);
-    codegen_node(&ctx, root);
+    emitter_init_file(&ctx->cg.emitter, out_f);
+    codegen_node(ctx, root);
     fclose(out_f);
 
     // A recoverable error found while generating code (e.g. a string as the arm of a match
@@ -374,6 +460,17 @@ static int compile_program(ZenCompiler *compiler)
 
     if (compiler->config.mode_transpile)
     {
+        // The target is the C, or the types header with --split-c.
+        if (write_depfile(compiler, split_dir ? temp_source_buf : compiler->config.output_file))
+        {
+            remove(temp_source_buf);
+            return 1;
+        }
+        if (split_dir)
+        {
+            cg_save_split_files(ctx);
+            return 0;
+        }
         if (z_rename_replace(temp_source_buf, compiler->config.output_file) != 0)
         {
             perror("rename output");
@@ -385,6 +482,11 @@ static int compile_program(ZenCompiler *compiler)
     // Skip C compilation for backends that don't need it (e.g. AST dump)
     if (backend && !backend->needs_cc)
     {
+        if (write_depfile(compiler, outfile))
+        {
+            remove(temp_source_buf);
+            return 1;
+        }
         if (compiler->config.output_file &&
             strcmp(temp_source_buf, compiler->config.output_file) != 0)
         {
@@ -398,32 +500,58 @@ static int compile_program(ZenCompiler *compiler)
     }
 
     // Compile C
-    if (whole_program)
+    if (incremental)
     {
-        remove_unused_prototypes(&ctx, temp_source_buf);
-        report_pruned_functions(compiler, &ctx);
-    }
-
-    if (compiler->config.verbose)
-    {
-        printf(COLOR_BOLD COLOR_BLUE "     Command" COLOR_RESET);
-        for (size_t k = 0; k < compile_args.count; k++)
+        arg_list_free(&compile_args);
+        if (incremental_build(compiler, ctx, outfile) != 0)
         {
-            printf(" %s", compile_args.args[k]);
+            return 1;
         }
-        printf("\n");
+    }
+    else
+    {
+        if (whole_program)
+        {
+            remove_unused_prototypes(ctx, temp_source_buf);
+            report_pruned_functions(compiler, ctx);
+        }
+
+        if (compiler->config.verbose)
+        {
+            printf(COLOR_BOLD COLOR_BLUE "     Command" COLOR_RESET);
+            for (size_t k = 0; k < compile_args.count; k++)
+            {
+                printf(" %s", compile_args.args[k]);
+            }
+            printf("\n");
+        }
+
+        int ret = arg_run(&compile_args);
+        arg_list_free(&compile_args);
+
+        if (!compiler->config.emit_c)
+        {
+            remove(temp_source_buf);
+        }
+        if (ret != 0)
+        {
+            return 1;
+        }
     }
 
-    int ret = arg_run(&compile_args);
-    arg_list_free(&compile_args);
-
-    if (!compiler->config.emit_c)
+    // The program depends on the C files it was compiled with too: those of `@link` and of the
+    // command line. Its target is the file the C compiler wrote.
+    if (compiler->config.depfile)
     {
-        remove(temp_source_buf);
-    }
-    if (ret != 0)
-    {
-        return 1;
+        char program_buf[1024];
+        for (size_t cf = 0; cf < compiler->config.c_files.length; cf++)
+        {
+            depfile_note(&compiler->config, compiler->config.c_files.data[cf]);
+        }
+        if (write_depfile(compiler, program_file(outfile, program_buf, sizeof(program_buf))))
+        {
+            return 1;
+        }
     }
 
     // Run if needed
@@ -432,26 +560,14 @@ static int compile_program(ZenCompiler *compiler)
         ArgList run_args;
         arg_list_init(&run_args);
         char exe_path[1024];
-        if (z_is_windows())
+        const char *program = program_file(outfile, exe_path, sizeof(exe_path));
+        if (!z_is_windows() && program[0] != '/')
         {
-            // The C compiler adds .exe to an output without it: run that file, so a file
-            // named like the output without .exe is not run instead.
-            snprintf(exe_path, sizeof(exe_path), "%s.exe", outfile);
-            if (access(exe_path, F_OK) != 0)
-            {
-                snprintf(exe_path, sizeof(exe_path), "%s", outfile);
-            }
+            snprintf(exe_path, sizeof(exe_path), "./%s", outfile);
         }
-        else
+        else if (program != exe_path)
         {
-            if (outfile[0] == '/')
-            {
-                snprintf(exe_path, sizeof(exe_path), "%s", outfile);
-            }
-            else
-            {
-                snprintf(exe_path, sizeof(exe_path), "./%s", outfile);
-            }
+            snprintf(exe_path, sizeof(exe_path), "%s", program);
         }
 
         arg_list_add(&run_args, exe_path);
@@ -484,6 +600,30 @@ static int compile_program(ZenCompiler *compiler)
     }
 
     return 0;
+}
+
+static int compile_program(ZenCompiler *compiler)
+{
+    // The counts are per compilation: the build fails when error_count is not 0 (see
+    // check_program), so a previous compilation of the same compiler must not leave any.
+    compiler->error_count = 0;
+    compiler->warning_count = 0;
+
+    ParserContext ctx;
+    parser_context_init(&ctx, compiler, compiler->config.input_file);
+
+    // The file that collects hoisted code is closed here, whichever way the compilation ends:
+    // driver_compile may run again in the same process.
+    ctx.cg.hoist_out = z_tmpfile();
+    if (!ctx.cg.hoist_out)
+    {
+        perror("tmpfile for hoisting");
+        return 1;
+    }
+    int result = compile_in_context(compiler, &ctx);
+    fclose(ctx.cg.hoist_out);
+    ctx.cg.hoist_out = NULL;
+    return result;
 }
 
 int driver_compile(ZenCompiler *compiler)

@@ -41,6 +41,11 @@ typedef struct MoveState
 {
     struct MoveEntry *entries; // List of tracked symbols
     struct MoveState *parent;  // Parent state (for scoping/forking)
+    int count;                 // Entries in the list
+    // `entries` by name (each name is in the list once), made once the list is long enough
+    // to be worth it: at the top level a state tracks every global. Unset (no hash_func)
+    // until then.
+    zmap_MoveEntryByName index;
 } MoveState;
 
 /**

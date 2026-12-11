@@ -1,0 +1,87 @@
+// language/features/comptime: `return` anywhere in a @comptime function, `break` and `continue`
+// (also with a label), and the variables of a block, which end with it. The interpreter only
+// took a `return` written straight in the function's body, ignored `break` and `continue`, and
+// kept the variables of a block after it.
+
+@comptime
+fn sign(x: int) -> int {
+    if (x < 0) {
+        return -1;
+    }
+    return 1;
+}
+
+@comptime
+fn first_multiple(of: int) -> int {
+    for i in 1..100 {
+        if (i % of == 0) {
+            return i;
+        }
+    }
+    return 0;
+}
+
+comptime {
+    yield("def SIGN = ");
+    yield(sign(-5));
+    yield(";");
+    yield("def FIRST_MULTIPLE = ");
+    yield(first_multiple(7));
+    yield(";");
+}
+
+comptime {
+    let n = 0;
+    for i in 0..10 {
+        if (i == 2) {
+            continue;
+        }
+        if (i == 5) {
+            break;
+        }
+        n = n + i;
+    }
+    let pairs = 0;
+    outer: for i in 0..5 {
+        for j in 0..5 {
+            if (j == 2) {
+                continue outer;
+            }
+            if (i == 3) {
+                break outer;
+            }
+            pairs = pairs + 1;
+        }
+    }
+    yield("def SKIPPED_SUM = ");
+    yield(n);
+    yield(";");
+    yield("def PAIRS = ");
+    yield(pairs);
+    yield(";");
+}
+
+comptime {
+    let x = 1;
+    if (true) {
+        let x = 2;
+        x = x + 1;
+    }
+    yield("def OUTER_X = ");
+    yield(x);
+    yield(";");
+}
+
+test "return inside an if and a loop of a comptime function" {
+    assert(SIGN == -1, "sign(-5) returns from inside the if");
+    assert(FIRST_MULTIPLE == 7, "first_multiple(7) returns from inside the loop");
+}
+
+test "break and continue in comptime loops" {
+    assert(SKIPPED_SUM == 8, "0 + 1 + 3 + 4: 2 skipped, stopped at 5");
+    assert(PAIRS == 6, "two pairs for each of i = 0, 1, 2");
+}
+
+test "the variables of a comptime block end with it" {
+    assert(OUTER_X == 1, "the x of the if does not replace the outer one");
+}

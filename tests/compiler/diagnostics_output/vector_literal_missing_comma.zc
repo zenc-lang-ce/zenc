@@ -1,0 +1,8 @@
+// ARGS: check
+// The values of a vector literal are separated by commas. Without them, `1.0 -2.0` was read as
+// the single value `1.0 - 2.0`, and the vector got 3 values instead of 4.
+import "std/simd.zc"
+
+fn main() {
+    let v = f32x4{1.0 -2.0 3.0 4.0};
+}

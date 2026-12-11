@@ -42,7 +42,7 @@ static const char *diag_filename(Token t)
 {
     if (t.file)
     {
-        return t.file;
+        return shown_file_name(d_ctx.parser_ctx, t.file);
     }
     return d_ctx.parser_ctx ? d_ctx.parser_ctx->current_filename : "unknown";
 }

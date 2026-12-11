@@ -97,6 +97,10 @@ typedef struct CHeaderFile
     CHeaderInclude *includes;
     int include_count;
     int include_capacity;
+    /// The first function or variable it defines with external linkage (a body, or a
+    /// variable neither `extern` nor `static`), and its 0-based line; NULL when none.
+    char *external_definition;
+    int external_definition_line;
     struct CHeaderFile *next;
 } CHeaderFile;
 
@@ -129,6 +133,9 @@ int c_headers_file_stamp(const char *path, long long *modified, long long *size)
 
 /// The header at `path`, read and scanned, from the cache unless it changed on disk.
 CHeaderFile *c_headers_get(const char *path);
+/// The first function or variable the C code `text` defines with external linkage, copied to
+/// `name`, and its 0-based line in `line`; 0 when it defines none.
+int c_headers_external_definition(const char *text, char *name, size_t name_size, int *line);
 /// The cached header at `path`, or NULL when it has not been read.
 CHeaderFile *c_headers_cached(const char *path);
 

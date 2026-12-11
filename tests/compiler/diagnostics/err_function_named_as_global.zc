@@ -1,0 +1,12 @@
+// EXPECT: FAIL
+// compiler/diagnostics: a function with the name of a global.
+
+let count: int = 3;
+
+fn count() -> int {
+    return 5;
+}
+
+fn main() -> int {
+    return 0;
+}

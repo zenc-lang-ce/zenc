@@ -287,7 +287,8 @@ void emit_fstring(ParserContext *ctx, ASTNode *node, const char *stream, int new
     }
     else if (stream)
     {
-        EMIT(ctx, "fflush(stdout); ");
+        // Without a newline, the stream it was written to is flushed (`stderr` for `eprint`).
+        EMIT(ctx, "fflush(%s); ", stream);
     }
 
     if (stream)

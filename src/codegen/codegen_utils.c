@@ -166,13 +166,26 @@ void emit_var_decl_type(ParserContext *ctx, Type *t, const char *var_name)
     emit_c_decl(ctx, t, c_name(ctx, var_name));
 }
 
+void emit_variant_constructor_param(ParserContext *ctx, Type *t, const char *name)
+{
+    Type *resolved = resolve_alias(t);
+    if (resolved && resolved->kind == TYPE_ARRAY && resolved->inner)
+    {
+        // What C makes of an array parameter, written out: a pointer to the element, which the
+        // prototype can name before the element's type is defined (`Point *v`, not `Point v[2]`).
+        emit_c_decl(ctx, type_new_ptr(resolved->inner), name);
+        return;
+    }
+    emit_c_decl(ctx, t, name);
+}
+
 void emit_variant_constructor_params(ParserContext *ctx, Type *tuple)
 {
     for (int i = 0; i < tuple->count; i++)
     {
         char name[16];
         snprintf(name, sizeof(name), "_%d", i);
-        emit_c_decl(ctx, tuple->args[i], name);
+        emit_variant_constructor_param(ctx, tuple->args[i], name);
         EMIT(ctx, "%s", i < tuple->count - 1 ? ", " : "");
     }
 }
@@ -257,8 +270,7 @@ static int may_be_internal(ParserContext *ctx, ASTNode *func, const char *c_func
            !c_headers_declare_function(ctx, c_function_name);
 }
 
-// The name of `func` in C.
-static const char *func_c_name(ParserContext *ctx, ASTNode *func, const char *name_override)
+const char *func_c_name(ParserContext *ctx, ASTNode *func, const char *name_override)
 {
     return func->link_name ? func->link_name
                            : c_name(ctx, name_override ? name_override : function_c_name(func));

@@ -1,0 +1,12 @@
+// ARGS: check
+// A label is a name: `outer: for ...` and `break outer;`. `break 'outer;` read the character
+// literal `'o` as the label, then `uter` as a statement, and gave "Unreachable code detected".
+fn main() {
+    outer: for i in 0..3 {
+        for j in 0..3 {
+            if j == 1 {
+                break 'outer;
+            }
+        }
+    }
+}

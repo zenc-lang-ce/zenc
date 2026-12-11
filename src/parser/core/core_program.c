@@ -11,6 +11,7 @@
 #include "analysis/const_fold.h"
 #include "utils/utils.h"
 #include "ast/primitives.h"
+#include "utils/c_headers.h"
 
 // The attributes of a top-level `let` go to every variable it declares
 // (`static let a = 1, b = 2;`), not only to the first one.
@@ -108,6 +109,7 @@ void parse_pending_declarations(ParserContext *ctx)
     char *saved_prefix = ctx->imports.current_module_prefix;
     const char *saved_filename = ctx->current_filename;
     Scope *saved_scope = ctx->current_scope;
+    int generics_before = ctx->known_generics_count;
     // A parse_program_nodes inside one (an import) does not start another round.
     ctx->parse_depth++;
     // The impls first, then the derives, which read them (a field's `clone`); each in the order
@@ -127,6 +129,7 @@ void parse_pending_declarations(ParserContext *ctx)
             ctx->imports.current_module_prefix = pending->module_prefix;
             ctx->current_filename = pending->filename;
             ctx->current_scope = pending->scope;
+            ctx->known_generics_count = generics_before;
             ctx->had_error = 0;
             if (pending->is_impl)
             {
@@ -147,13 +150,91 @@ void parse_pending_declarations(ParserContext *ctx)
     ctx->imports.current_module_prefix = saved_prefix;
     ctx->current_filename = saved_filename;
     ctx->current_scope = saved_scope;
+    ctx->known_generics_count = generics_before;
+}
+
+// Notes the first function or variable a top-level `raw` block defines with external linkage
+// (ParserContext.c_external_definition). Its text starts on the line of `raw`.
+static void note_raw_external_definition(ParserContext *ctx, Token raw, const char *content)
+{
+    char name[MAX_SHORT_MSG_LEN];
+    int line = 0;
+    if (ctx->c_external_definition ||
+        !c_headers_external_definition(content, name, sizeof(name), &line))
+    {
+        return;
+    }
+    ctx->c_external_definition = xstrdup(name);
+    ctx->c_external_definition_file = xstrdup(ctx->current_filename);
+    ctx->c_external_definition_line = raw.line + line;
+}
+
+// realpath of "dir/path", as libc's memory (libc_free it), or NULL.
+//
+// The joined path is made on the heap, not in a buffer of this frame's caller:
+// parse_top_level_nodes is on the stack once for every level of nested imports.
+static char *realpath_joined(const char *dir, const char *path)
+{
+    size_t len = strlen(dir) + strlen(path) + 2;
+    char *joined = xmalloc(len);
+    snprintf(joined, len, "%s/%s", dir, path);
+    char *resolved = realpath(joined, NULL);
+    zfree(joined);
+    return resolved;
+}
+
+// `path`, written in the file `filename`, resolved: beside that file when it is there, else
+// from where zc runs (path_from_file_dir, the rule of the `//>` directives). NULL if neither.
+//
+// Its paths are on the heap, as in realpath_joined: a buffer of this frame would be in
+// parse_top_level_nodes' frame once the compiler inlines this function, as clang does at -O2.
+static char *realpath_from_file(const char *filename, const char *path)
+{
+    char *file_dir = xmalloc(MAX_PATH_LEN);
+    c_headers_directory_of(filename ? filename : "", file_dir, MAX_PATH_LEN);
+    size_t beside_size = strlen(file_dir) + strlen(path) + 2;
+    char *beside = xmalloc(beside_size);
+    char *resolved = realpath(path_from_file_dir(file_dir, path, beside, beside_size), NULL);
+    zfree(beside);
+    zfree(file_dir);
+    return resolved;
+}
+
+// The C file of a `@link("path")`, among those the C compiler is given. It is added while
+// parsing: the module's AST may be freed later.
+static void add_linked_c_file(ParserContext *ctx, const char *path)
+{
+    char *resolved = realpath_from_file(ctx->current_filename, path);
+    if (!resolved && ctx->config->root_path)
+    {
+        // The path may be relative to the workspace/stdlib root
+        // (ZC_ROOT) rather than the current working directory.
+        resolved = realpath_joined(ctx->config->root_path, path);
+    }
+    if (!resolved && ctx->config->std_root[0])
+    {
+        // Installed compilers resolve the std root from an actual std
+        // import; @link paths inside std (e.g. the vendored TRE unity
+        // build) are relative to that root.
+        resolved = realpath_joined(ctx->config->std_root, path);
+    }
+    zvec_push_Str(&ctx->config->c_files, xstrdup(resolved ? resolved : path));
+    if (resolved)
+    {
+        libc_free(resolved);
+    }
 }
 
 static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
 {
     ASTNode *h = 0, *tl = 0;
+    int generics_before = ctx->known_generics_count;
     while (1)
     {
+        // The generic parameters a declaration registers are known only inside it, also when it
+        // returns early: a forward declaration (`struct Node<T>;`), or an error the language
+        // server recovers from.
+        ctx->known_generics_count = generics_before;
         skip_comments(l);
 
         // Fault-tolerant recovery: if a sub-parser encountered an error and
@@ -222,31 +303,13 @@ static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
         // Standalone @link("path") directive
         if (attrs.link_path)
         {
-            // Push to config.c_files immediately (module AST may be freed later)
-            const char *path = attrs.link_path;
-            char *resolved = realpath(path, NULL);
-            if (!resolved && ctx->config->root_path)
+            // A @cfg that does not hold leaves the file and the node out, as it does a `raw`
+            // block.
+            if (attrs.cfg_is_false)
             {
-                // The path may be relative to the workspace/stdlib root
-                // (ZC_ROOT) rather than the current working directory.
-                char alt[MAX_PATH_LEN];
-                snprintf(alt, sizeof(alt), "%s/%s", ctx->config->root_path, path);
-                resolved = realpath(alt, NULL);
+                continue;
             }
-            if (!resolved && ctx->config->std_root[0])
-            {
-                // Installed compilers resolve the std root from an actual std
-                // import; @link paths inside std (e.g. the vendored TRE unity
-                // build) are relative to that root.
-                char alt[MAX_PATH_LEN];
-                snprintf(alt, sizeof(alt), "%s/%s", ctx->config->std_root, path);
-                resolved = realpath(alt, NULL);
-            }
-            zvec_push_Str(&ctx->config->c_files, xstrdup(resolved ? resolved : path));
-            if (resolved)
-            {
-                libc_free(resolved);
-            }
+            add_linked_c_file(ctx, attrs.link_path);
 
             s = ast_create(NODE_LINK);
             s->link.path = attrs.link_path;
@@ -345,7 +408,7 @@ static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
             }
             else if (t.len == 7 && strncmp(t.start, "include", 7) == 0)
             {
-                s = parse_include(ctx, l);
+                s = parse_include(ctx, l, attrs.cfg_is_false);
             }
             else if (t.len == 6 && strncmp(t.start, "export", 6) == 0)
             {
@@ -353,12 +416,12 @@ static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
                 Token next = lexer_peek(l);
                 if (next.len == 6 && strncmp(next.start, "import", 6) == 0)
                 {
-                    s = parse_import(ctx, l, 1);
+                    s = parse_import(ctx, l, 1, attrs.cfg_is_false);
                 }
             }
             else if (t.len == 6 && strncmp(t.start, "import", 6) == 0)
             {
-                s = parse_import(ctx, l, 0);
+                s = parse_import(ctx, l, 0, attrs.cfg_is_false);
             }
             else if (t.len == 6 && strncmp(t.start, "static", 6) == 0)
             {
@@ -482,38 +545,22 @@ static ASTNode *parse_top_level_nodes(ParserContext *ctx, Lexer *l)
                 }
                 lexer_next(l);
 
-                const char *start = l->src + l->pos;
-
-                int depth = 1;
-                while (depth > 0)
+                char *content = parse_raw_block_body(ctx, l);
+                if (!content)
                 {
-                    Token inner_t = lexer_next(l);
-                    if (inner_t.kind == TOK_EOF)
-                    {
-                        zpanic_at(inner_t, "Unexpected EOF in raw block");
-                        return NULL;
-                    }
-                    if (inner_t.kind == TOK_LBRACE)
-                    {
-                        depth++;
-                    }
-                    if (inner_t.kind == TOK_RBRACE)
-                    {
-                        depth--;
-                    }
+                    return NULL;
                 }
-
-                const char *end = l->src + l->pos - 1;
-                size_t len = (size_t)(end - start);
-
-                char *content = xmalloc(len + 1);
-                memcpy(content, start, (size_t)(len));
-                content[len] = 0;
-
-                s = ast_create(NODE_RAW_STMT);
-                s->token = t;
-                s->raw_stmt.content = normalize_raw_content(content);
-                zfree(content);
+                if (attrs.cfg_is_false)
+                {
+                    zfree(content);
+                }
+                else
+                {
+                    s = ast_create(NODE_RAW_STMT);
+                    s->token = t;
+                    s->raw_stmt.content = content;
+                    note_raw_external_definition(ctx, t, content);
+                }
             }
             else if (is_token(t, "const"))
             {
@@ -694,15 +741,19 @@ void parser_context_init(ParserContext *ctx, ZenCompiler *compiler, const char *
 
 ASTNode *parse_program_nodes(ParserContext *ctx, Lexer *l)
 {
+    int generics_before = ctx->known_generics_count;
     ctx->parse_depth++;
     ASTNode *nodes = parse_top_level_nodes(ctx, l);
     ctx->parse_depth--;
+    // Also when the parse stopped inside a declaration.
+    ctx->known_generics_count = generics_before;
 
     // Back at the outermost level: every declaration has been read, imports
     // included, so the deferred bodies can see all of them.
     if (ctx->parse_depth == 0)
     {
         ctx->declarations_read = 1;
+        collect_pending_declarations(ctx);
         parse_pending_global_values(ctx);
         resolve_pending_constants(ctx);
         resolve_pending_type_names(ctx);
@@ -738,6 +789,8 @@ ASTNode *parse_program(ParserContext *ctx, Lexer *l)
     ctx->pending_type_names = NULL;
     ctx->pending_constants = NULL;
     ctx->pending_global_values = NULL;
+    ctx->pending_collections = NULL;
+    ctx->pending_collections_tail = NULL;
     ctx->pending_declarations = NULL;
     ctx->pending_declarations_tail = NULL;
     ctx->impl_slot = NULL;

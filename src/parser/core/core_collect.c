@@ -34,8 +34,9 @@ static void check_struct_name(ParserContext *ctx, ASTNode *node, const char *nam
     if ((gp_count == 0 && tpl) || concrete)
     {
         ASTNode *other = tpl ? tpl->struct_node : concrete;
-        const char *where =
-            (other && other->strct.defined_in_file) ? other->strct.defined_in_file : "?";
+        const char *where = (other && other->strct.defined_in_file)
+                                ? shown_file_name(ctx, other->strct.defined_in_file)
+                                : "?";
         char msg[MAX_SHORT_MSG_LEN];
         snprintf(msg, sizeof(msg), "Struct '%s' clashes with the %s struct '%s' from %s", own_name,
                  gp_count == 0 ? "generic" : "concrete", own_name, where);
@@ -45,6 +46,46 @@ static void check_struct_name(ParserContext *ctx, ASTNode *node, const char *nam
                                NULL};
         zpanic_with_hints(node->token, msg, hints);
     }
+}
+
+void collect_variant(ParserContext *ctx, ASTNode *enum_node, ASTNode *variant)
+{
+    const char *enum_name = enum_node->type_info->name;
+    char *name = variant->variant.name;
+    register_enum_variant(ctx, name, enum_name, variant->variant.tag_id);
+    if (variant->variant.value_pending)
+    {
+        EnumVariantReg *reg = find_enum_variant_of(ctx, enum_name, name);
+        if (reg)
+        {
+            reg->tag_pending = 1;
+        }
+    }
+
+    // A variant that carries values has a constructor, named after the enum; with @link_name,
+    // C calls it by that name. A generic enum's are made with each instance.
+    Type *payload = variant->variant.payload;
+    if (!payload || enum_node->enm.is_template)
+    {
+        return;
+    }
+    char *mangled = mangle_variant_symbol(enum_name, name);
+    char *link_name = enum_node->enm.written_link_name;
+    char *c_mangled = link_name ? mangle_variant_symbol(link_name, name) : mangled;
+    // Several values make a tuple, and each is a parameter. One value that is itself a tuple
+    // (`Pair((int, int))`) is registered without parameters, as it was.
+    int several = variant->variant.payload_count > 1;
+    int count = several ? payload->count : 0;
+    Type **arg_types = several ? payload->args : NULL;
+    if (payload->kind != TYPE_TUPLE)
+    {
+        count = 1;
+        arg_types = xmalloc(sizeof(Type *));
+        arg_types[0] = payload;
+    }
+    register_func(ctx, ctx->current_scope, mangled, count, NULL, arg_types,
+                  type_new_enum(enum_name), 0, c_mangled, name, variant->token,
+                  enum_node->enm.is_export);
 }
 
 // A struct, or an enum, by its C name: the type's name, and the definition's or the template's.
@@ -73,6 +114,11 @@ static void collect_type(ParserContext *ctx, ASTNode *node)
     }
     register_struct_def(ctx, name, node);
     add_to_enum_list(ctx, node);
+    for (ASTNode *variant = node->enm.variants; variant && !node->enm.variants_collected;
+         variant = variant->next)
+    {
+        collect_variant(ctx, node, variant);
+    }
 }
 
 // A function outside an impl: a template by its written name, a concrete one by its C name.
@@ -176,7 +222,8 @@ static void collect_impl_trait(ParserContext *ctx, ASTNode *node)
     }
 }
 
-void collect_declaration(ParserContext *ctx, ASTNode *node)
+// Registers the declaration `node` at once.
+static void register_collected(ParserContext *ctx, ASTNode *node)
 {
     switch (node->kind)
     {
@@ -206,4 +253,73 @@ void collect_declaration(ParserContext *ctx, ASTNode *node)
     default:
         break;
     }
+}
+
+// Notes `p` where it is read, last in the queue.
+static void wait_for_collection(ParserContext *ctx, PendingCollection *p)
+{
+    p->scope = ctx->current_scope;
+    p->module_prefix = ctx->imports.current_module_prefix;
+    p->filename = ctx->current_filename;
+    if (ctx->pending_collections_tail)
+    {
+        ctx->pending_collections_tail->next = p;
+    }
+    else
+    {
+        ctx->pending_collections = p;
+    }
+    ctx->pending_collections_tail = p;
+}
+
+void collect_declaration(ParserContext *ctx, ASTNode *node)
+{
+    if (ctx->declarations_read)
+    {
+        register_collected(ctx, node);
+        return;
+    }
+    PendingCollection *p = xcalloc(1, sizeof(PendingCollection));
+    p->node = node;
+    wait_for_collection(ctx, p);
+}
+
+void collect_wildcard_import(ParserContext *ctx, const char *module_base, const char *module_path)
+{
+    if (ctx->declarations_read)
+    {
+        re_export_wildcard_symbols(ctx, module_base, module_path);
+        return;
+    }
+    PendingCollection *p = xcalloc(1, sizeof(PendingCollection));
+    p->wildcard_module = xstrdup(module_base);
+    p->wildcard_path = xstrdup(module_path);
+    wait_for_collection(ctx, p);
+}
+
+void collect_pending_declarations(ParserContext *ctx)
+{
+    PendingCollection *pending = ctx->pending_collections;
+    ctx->pending_collections = NULL;
+    ctx->pending_collections_tail = NULL;
+    Scope *saved_scope = ctx->current_scope;
+    char *saved_prefix = ctx->imports.current_module_prefix;
+    const char *saved_filename = ctx->current_filename;
+    for (PendingCollection *p = pending; p; p = p->next)
+    {
+        ctx->current_scope = p->scope;
+        ctx->imports.current_module_prefix = p->module_prefix;
+        ctx->current_filename = p->filename;
+        if (p->node)
+        {
+            register_collected(ctx, p->node);
+        }
+        else
+        {
+            re_export_wildcard_symbols(ctx, p->wildcard_module, p->wildcard_path);
+        }
+    }
+    ctx->current_scope = saved_scope;
+    ctx->imports.current_module_prefix = saved_prefix;
+    ctx->current_filename = saved_filename;
 }

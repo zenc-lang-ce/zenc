@@ -113,17 +113,17 @@ OperatorKind unary_operator_from_text(const char *text, size_t len);
 int is_assignment_op_text(const char *op, size_t len);
 
 /** @brief The class of `kind`; OPERATOR_OTHER for OP_NONE. */
-OperatorClass operator_class(OperatorKind kind);
+ZEN_CONST OperatorClass operator_class(OperatorKind kind);
 /** @brief Whether `kind` assigns: `=` or a compound assignment. */
-int is_assignment_operator(OperatorKind kind);
+ZEN_CONST int is_assignment_operator(OperatorKind kind);
 /** @brief Whether `kind` compares: `== != < <= > >=`. */
-int is_comparison_operator(OperatorKind kind);
+ZEN_CONST int is_comparison_operator(OperatorKind kind);
 /** @brief Whether `kind` is `++` or `--`, prefix or postfix: an operator that writes its operand.
  */
-int is_increment_operator(OperatorKind kind);
+ZEN_CONST int is_increment_operator(OperatorKind kind);
 /** @brief The method that overloads `kind` (`add` for `+`, `neg` for unary `-`), or NULL. */
-const char *operator_method(OperatorKind kind);
+ZEN_CONST const char *operator_method(OperatorKind kind);
 /** @brief How the AST writes `kind` (`+=`, `_post++`); "" for OP_NONE. */
-const char *operator_spelling(OperatorKind kind);
+ZEN_CONST const char *operator_spelling(OperatorKind kind);
 
 #endif

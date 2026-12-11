@@ -1,0 +1,56 @@
+// language/features/comptime: a comptime range loop takes its `step` as the generated C does: up
+// to the end, or down to it with a negated step. The interpreter ignored the step, and `..=` up to
+// the largest i64 overflowed its counter.
+
+comptime {
+    let up = 0;
+    for i in 0..10 step 3 {
+        up = up + i;
+    }
+    let up_inclusive = 0;
+    for i in 0..=9 step 3 {
+        up_inclusive = up_inclusive + i;
+    }
+    let down = 0;
+    for i in 10..0 step -2 {
+        down = down + i;
+    }
+    let down_inclusive = 0;
+    for i in 10..=0 step -5 {
+        down_inclusive = down_inclusive + i;
+    }
+    let near_max = 0;
+    for i in 9223372036854775805..=9223372036854775807 {
+        near_max = near_max + 1;
+    }
+    yield("def UP = ");
+    yield(up);
+    yield("; def UP_INCLUSIVE = ");
+    yield(up_inclusive);
+    yield("; def DOWN = ");
+    yield(down);
+    yield("; def DOWN_INCLUSIVE = ");
+    yield(down_inclusive);
+    yield("; def NEAR_MAX = ");
+    yield(near_max);
+    yield(";");
+}
+
+test "comptime range loops with a step, as at run time" {
+    let up = 0;
+    for i in 0..10 step 3 {
+        up = up + i;
+    }
+    let down = 0;
+    for i in 10..0 step -2 {
+        down = down + i;
+    }
+    assert(UP == up && UP == 18, "0, 3, 6, 9");
+    assert(UP_INCLUSIVE == 18, "0, 3, 6, 9 up to 9 included");
+    assert(DOWN == down && DOWN == 30, "10, 8, 6, 4, 2");
+    assert(DOWN_INCLUSIVE == 15, "10, 5, 0");
+}
+
+test "a comptime ..= range up to the largest i64 ends" {
+    assert(NEAR_MAX == 3, "three values, the last one the largest");
+}

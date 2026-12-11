@@ -1,0 +1,26 @@
+// ARGS: check
+// A parameter that shadows a global is warned of once, at the parameter, whether the
+// global is declared before or after the function. A declaration with no body (an
+// `extern fn`, a prototype) is not: its parameters name nothing.
+import "std/io.zc"
+
+extern fn c_side(limit: int) -> int;
+fn declared(limit: int) -> int;
+
+fn before(limit: int) -> int {
+    return limit + 1;
+}
+
+let limit: int = 3;
+
+fn after(limit: int) -> int {
+    return limit + 2;
+}
+
+fn declared(n: int) -> int {
+    return n;
+}
+
+fn main() {
+    println(f"{before(1) + after(2) + declared(3) + limit}");
+}

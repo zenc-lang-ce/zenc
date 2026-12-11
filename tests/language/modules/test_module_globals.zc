@@ -1,0 +1,56 @@
+// language/modules: test_module_globals
+// A global or a `def` of a module is the module's: two modules, and the program, can each
+// declare one with the same name.
+import "./test_modules/_globals_first.zc" as first;
+import "./test_modules/_globals_second.zc" as second;
+
+let count: int = 7;
+def LIMIT = 11;
+
+test "each module reads its own global" {
+    expect_eq(first::get(), 3, "the first module's");
+    expect_eq(second::get(), 5, "the second module's");
+    expect_eq(count, 7, "the program's");
+}
+
+test "a module's global named with the module" {
+    first::bump();
+    expect_eq(first::count, 4, "read after the module changed it");
+    expect_eq(second::count, 5, "the other module's is not changed");
+    first::count = 9;
+    expect_eq(first::get(), 9, "assigned from the program");
+    *first::address() = 3;
+    expect_eq(first::count, 3, "through its address");
+    expect_eq(count, 7, "the program's is not changed");
+}
+
+test "each module reads its own def" {
+    expect_eq(first::limits(), 9, "a def and one computed from it");
+    expect_eq(second::limit(), 5, "the second module's");
+    expect_eq(LIMIT + 0, 11, "the program's");
+    expect_eq(first::LIMIT + second::LIMIT, 8, "named with the module");
+}
+
+test "a module's def as a size and as the value of a variant" {
+    expect_eq(first::sizes(), 9, "the size of an array field and of a global");
+    expect_eq((int)first::Level::High, 4, "the value of a variant");
+    let sized: [int; first::DOUBLE];
+    expect_eq((int)(sizeof(sized) / sizeof(int)), 6, "the size of an array of the program");
+}
+
+test "several globals in one let" {
+    expect_eq(first::pair(), 3, "both are the module's");
+    expect_eq(first::second, 2, "named with the module");
+}
+
+test "a parameter, a local and a static local hide the module's global" {
+    expect_eq(first::parameter(21), 21, "a parameter");
+    expect_eq(first::local(), 40, "a local");
+    first::calls();
+    expect_eq(first::calls(), 2, "a static local");
+    expect_eq(first::count, 3, "the global is not changed");
+}
+
+test "a module's global with Drop" {
+    expect_eq(first::replace(), 5, "assigning drops the old value");
+}

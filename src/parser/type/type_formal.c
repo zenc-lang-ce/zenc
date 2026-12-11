@@ -36,8 +36,9 @@ static Type *parse_type_formal_impl(ParserContext *ctx, Lexer *l)
 
     if (lexer_peek(l).kind == TOK_OP && lexer_peek(l).start[0] == '*')
     {
-        zpanic_at(lexer_peek(l), "Zen C uses postfix pointers (e.g. 'Type*'). Prefix pointer "
-                                 "syntax ('*Type') is not supported.");
+        type_parse_error(ctx, lexer_peek(l),
+                         "Zen C uses postfix pointers (e.g. 'Type*'). Prefix pointer "
+                         "syntax ('*Type') is not supported.");
         return NULL;
     }
 
@@ -83,6 +84,10 @@ static Type *parse_type_formal_impl(ParserContext *ctx, Lexer *l)
             wrapped = type_new_ptr(wrapped);
         }
 
+        if (ctx->is_speculative && lexer_peek(l).kind != TOK_LPAREN)
+        {
+            return NULL;
+        }
         z_parse_expect(l, TOK_LPAREN, "Expected '(' for function type");
 
         // Parse Arguments
@@ -115,6 +120,10 @@ static Type *parse_type_formal_impl(ParserContext *ctx, Lexer *l)
             {
                 break;
             }
+        }
+        if (ctx->is_speculative && lexer_peek(l).kind != TOK_RPAREN)
+        {
+            return NULL;
         }
         z_parse_expect(l, TOK_RPAREN, "Expected ')' after function args");
 
@@ -174,6 +183,7 @@ static Type *parse_type_formal_impl(ParserContext *ctx, Lexer *l)
     // (array_size_or_wait).
     ASTNode **dim_sizes = NULL;
     Token *dim_tokens = NULL;
+    Lexer *dim_starts = NULL;
     int dims_cap = 0;
     int dims_count = 0;
 
@@ -187,6 +197,7 @@ static Type *parse_type_formal_impl(ParserContext *ctx, Lexer *l)
             dims = xrealloc(dims, sizeof(int) * (size_t)(dims_cap));
             dim_sizes = xrealloc(dim_sizes, sizeof(ASTNode *) * (size_t)(dims_cap));
             dim_tokens = xrealloc(dim_tokens, sizeof(Token) * (size_t)(dims_cap));
+            dim_starts = xrealloc(dim_starts, sizeof(Lexer) * (size_t)(dims_cap));
         }
         dim_sizes[dims_count] = NULL;
 
@@ -198,10 +209,11 @@ static Type *parse_type_formal_impl(ParserContext *ctx, Lexer *l)
         }
 
         Token size_token = lexer_peek(l);
+        dim_starts[dims_count] = *l;
         ASTNode *size_expr = parse_constant_expression(ctx, l);
         if (!size_expr)
         {
-            zpanic_at(lexer_peek(l), "Expected array size expression");
+            type_parse_error(ctx, lexer_peek(l), "Expected array size expression");
             return NULL;
         }
         int size = 0;
@@ -217,20 +229,20 @@ static Type *parse_type_formal_impl(ParserContext *ctx, Lexer *l)
             // may have a corrupted start position from malformed input.
             if (ctx->config->misra_mode)
             {
-                zpanic_at(lexer_peek(l), "MISRA Rule 18.8");
+                type_parse_error(ctx, lexer_peek(l), "MISRA Rule 18.8");
                 return NULL;
             }
             else
             {
-                zpanic_at(lexer_peek(l),
-                          "Array size must be a known compile-time constant integer");
+                type_parse_error(ctx, lexer_peek(l),
+                                 "Array size must be a known compile-time constant integer");
                 return NULL;
             }
         }
 
         if (lexer_next(l).kind != TOK_RBRACKET)
         {
-            zpanic_at(lexer_peek(l), "Expected ']' in array type");
+            type_parse_error(ctx, lexer_peek(l), "Expected ']' in array type");
             return NULL;
         }
 
@@ -249,7 +261,10 @@ static Type *parse_type_formal_impl(ParserContext *ctx, Lexer *l)
         arr->array_size = dims[i];
         if (dim_sizes[i])
         {
-            wait_for_constant(ctx, dim_sizes[i], arr, NULL, dim_tokens[i]);
+            if (!ctx->is_speculative)
+            {
+                wait_for_constant(ctx, dim_sizes[i], arr, NULL, dim_tokens[i], &dim_starts[i]);
+            }
         }
         t = arr;
     }
@@ -280,5 +295,14 @@ Type *parse_type_formal(ParserContext *ctx, Lexer *l)
     RECURSION_GUARD(ctx, l, type_new(TYPE_UNKNOWN));
     Type *t = parse_type_formal_impl(ctx, l);
     RECURSION_EXIT(ctx);
+    return t;
+}
+
+Type *probe_type(ParserContext *ctx, Lexer *look)
+{
+    int saved = ctx->is_speculative;
+    ctx->is_speculative = 1;
+    Type *t = parse_type_formal(ctx, look);
+    ctx->is_speculative = saved;
     return t;
 }

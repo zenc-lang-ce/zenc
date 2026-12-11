@@ -14,14 +14,10 @@
 // The instance of a generic whose C name is `name`, or NULL.
 Instantiation *find_instantiation(ParserContext *ctx, const char *name)
 {
-    for (Instantiation *inst = ctx->instantiations; inst; inst = inst->next)
-    {
-        if (strcmp(inst->name, name) == 0)
-        {
-            return inst;
-        }
-    }
-    return NULL;
+    Instantiation **found = name && ctx->instantiations_by_name.hash_func
+                                ? zmap_get(&ctx->instantiations_by_name, name)
+                                : NULL;
+    return found ? *found : NULL;
 }
 
 GenericTemplate *find_generic_template(ParserContext *ctx, const char *name)
@@ -52,12 +48,57 @@ static int args_name_generic(ParserContext *ctx, Type **args, int count)
 
 static void instantiate_generic(ParserContext *ctx, const char *tpl, Type **args, int count,
                                 Token token);
+static void trigger_node_instantiations(ParserContext *ctx, ASTNode *node);
+
+// How deep an instance's type arguments may nest. A template that names a bigger instance of itself
+// (`next: Node<Node<T>>*` in `Node<T>`, a call of `f<T*>` in `f<T>`) asks for instances without
+// end, each one level deeper; no program writes types this deep by hand.
+#define MAX_INSTANCE_NESTING 64
+
+// How many levels the type `t` nests (pointers, arrays and type arguments), counted up to `limit`.
+static int type_nesting(Type *t, int limit)
+{
+    if (!t || limit <= 0)
+    {
+        return 0;
+    }
+    int deepest = type_nesting(t->inner, limit - 1);
+    for (int i = 0; t->args && i < t->count; i++)
+    {
+        int depth = type_nesting(t->args[i], limit - 1);
+        deepest = depth > deepest ? depth : deepest;
+    }
+    return 1 + deepest;
+}
+
+// Whether the instance of `name` with `args` nests deeper than MAX_INSTANCE_NESTING (an error).
+static int instance_nests_too_deep(const char *name, Type **args, int count, Token token)
+{
+    for (int i = 0; i < count; i++)
+    {
+        if (type_nesting(args[i], MAX_INSTANCE_NESTING + 1) > MAX_INSTANCE_NESTING)
+        {
+            zpanic_at(token,
+                      "The instance of '%s' nests its types more than %d deep: the template "
+                      "names a bigger instance of itself",
+                      name, MAX_INSTANCE_NESTING);
+            return 1;
+        }
+    }
+    return 0;
+}
 
 void instantiate_type(ParserContext *ctx, Type *instance, Token token)
 {
     if (!instance || (instance->kind != TYPE_STRUCT && instance->kind != TYPE_ENUM) ||
         instance->count == 0 || !instance->args ||
         args_name_generic(ctx, instance->args, instance->count))
+    {
+        return;
+    }
+    // A lookahead only asks whether a type is written there. What it read may not be one: in
+    // `(f<int>())`, `f` is a generic function, which is no template to instantiate.
+    if (ctx->is_speculative)
     {
         return;
     }
@@ -122,11 +163,16 @@ static void trigger_type_instantiation(ParserContext *ctx, Type *t)
 
 static void trigger_instantiations(ParserContext *ctx, ASTNode *node)
 {
-    if (!node)
+    // The siblings in a loop, the children by recursion: one call per sibling took a stack frame
+    // per statement of a body.
+    for (; node; node = node->next)
     {
-        return;
+        trigger_node_instantiations(ctx, node);
     }
+}
 
+static void trigger_node_instantiations(ParserContext *ctx, ASTNode *node)
+{
     // Process type information
     if (node->type_info)
     {
@@ -140,7 +186,7 @@ static void trigger_instantiations(ParserContext *ctx, ASTNode *node)
     }
     else if (node->kind == NODE_EXPR_VAR && node->var_ref.instance.name)
     {
-        instantiate_function(ctx, node->var_ref.instance);
+        instantiate_function(ctx, node->var_ref.instance, node->token);
     }
 
     ASTChildren children = ast_children(node);
@@ -148,9 +194,6 @@ static void trigger_instantiations(ParserContext *ctx, ASTNode *node)
     {
         trigger_instantiations(ctx, *children.slots[i]);
     }
-
-    // Visit next sibling
-    trigger_instantiations(ctx, node->next);
 }
 
 // A function copied for an instance before the body of `template_function` was read: it gets
@@ -196,7 +239,7 @@ char *function_instance_name(FunctionInstance instance)
     return mangle_generic_name(instance.name, args, instance.count);
 }
 
-char *instantiate_function(ParserContext *ctx, FunctionInstance instance)
+char *instantiate_function(ParserContext *ctx, FunctionInstance instance, Token token)
 {
     GenericFuncTemplate *tpl = find_func_template(ctx, instance.name);
     if (!tpl)
@@ -208,6 +251,10 @@ char *instantiate_function(ParserContext *ctx, FunctionInstance instance)
     if (args_name_generic(ctx, instance.args, instance.count) || find_func(ctx, mangled))
     {
         return mangled;
+    }
+    if (instance_nests_too_deep(instance.name, instance.args, instance.count, token))
+    {
+        return NULL;
     }
 
     Bindings b =
@@ -252,22 +299,24 @@ void register_template(ParserContext *ctx, const char *name, ASTNode *node)
 
 static ASTNode *copy_fields_replacing(ParserContext *ctx, ASTNode *fields, const Bindings *b)
 {
-    if (!fields)
+    ASTNode *head = NULL;
+    ASTNode **tail = &head;
+    for (; fields; fields = fields->next)
     {
-        return NULL;
+        ASTNode *n = ast_create(NODE_FIELD);
+        n->token = fields->token; // Declared in the template.
+        n->field.name = xstrdup(fields->field.name);
+
+        // Replace formal types (Deep Copy)
+        n->type_info = replace_type_formal(ctx, fields->type_info, b, NULL, NULL);
+
+        // The instances the field's type names (`Node<T>*`).
+        trigger_type_instantiation(ctx, n->type_info);
+
+        *tail = n;
+        tail = &n->next;
     }
-    ASTNode *n = ast_create(NODE_FIELD);
-    n->token = fields->token; // Declared in the template.
-    n->field.name = xstrdup(fields->field.name);
-
-    // Replace formal types (Deep Copy)
-    n->type_info = replace_type_formal(ctx, fields->type_info, b, NULL, NULL);
-
-    // The instances the field's type names (`Node<T>*`).
-    trigger_type_instantiation(ctx, n->type_info);
-
-    n->next = copy_fields_replacing(ctx, fields->next, b);
-    return n;
+    return head;
 }
 
 void instantiate_methods(ParserContext *ctx, GenericImplTemplate *it,
@@ -371,6 +420,10 @@ static void instantiate_generic(ParserContext *ctx, const char *tpl, Type **args
     {
         return;
     }
+    if (instance_nests_too_deep(tpl, args, count, token))
+    {
+        return;
+    }
 
     GenericTemplate *t = find_generic_template(ctx, tpl);
     if (!t)
@@ -387,6 +440,11 @@ static void instantiate_generic(ParserContext *ctx, const char *tpl, Type **args
     ni->count = count;
     ni->next = ctx->instantiations;
     ctx->instantiations = ni;
+    if (!ctx->instantiations_by_name.hash_func)
+    {
+        ctx->instantiations_by_name = zmap_init(InstantiationByName, zmap_hash_cstr, zmap_cmp_cstr);
+    }
+    zmap_put(&ctx->instantiations_by_name, ni->name, ni);
 
     Bindings b = template_bindings(t->struct_node, args, count);
     ASTNode *copy = NULL;
@@ -409,10 +467,6 @@ static void instantiate_generic(ParserContext *ctx, const char *tpl, Type **args
         i->strct.is_packed = t->struct_node->strct.is_packed;
         i->strct.is_union = t->struct_node->strct.is_union;
         i->strct.align = t->struct_node->strct.align;
-        if (t->struct_node->strct.parent)
-        {
-            i->strct.parent = xstrdup(t->struct_node->strct.parent);
-        }
         i->strct.fields = copy_fields_replacing(ctx, t->struct_node->strct.fields, &b);
         copy = i;
         register_struct_def(ctx, m, i);

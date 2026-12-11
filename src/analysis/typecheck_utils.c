@@ -362,6 +362,35 @@ static int tc_in_std(TypeChecker *tc, Token t)
     return tc_file_in_std(tc, t.file);
 }
 
+// The variable whose own storage an assignment to `place` writes: `v`, or `v` for a field or an
+// element of it, at any depth. NULL when the place is reached through a pointer (`*p`, `p.f`
+// with a pointer `p`), which writes where the pointer points.
+static ASTNode *written_variable(ASTNode *place)
+{
+    while (place && (place->kind == NODE_EXPR_MEMBER || place->kind == NODE_EXPR_INDEX))
+    {
+        ASTNode *holder =
+            place->kind == NODE_EXPR_MEMBER ? place->member.target : place->index.array;
+        if (!holder || is_pointer_type(holder->type_info))
+        {
+            return NULL;
+        }
+        place = holder;
+    }
+    return place && place->kind == NODE_EXPR_VAR ? place : NULL;
+}
+
+void tc_points_as_deep(TypeChecker *tc, ASTNode *place, int depth)
+{
+    ASTNode *written = written_variable(place);
+    ZenSymbol *var = written ? tc_lookup(tc, written->var_ref.name) : NULL;
+    if (var && var->type_info && depth > var->type_info->lifetime_depth)
+    {
+        var->type_info = type_clone(var->type_info);
+        var->type_info->lifetime_depth = depth;
+    }
+}
+
 int tc_storage_depth(TypeChecker *tc, ASTNode *place)
 {
     if (!place)
@@ -565,6 +594,14 @@ void tc_exit_scope(TypeChecker *tc)
     exit_scope(tc->pctx);
 }
 
+// Whether the name being declared is a parameter of a function with no body (an `extern fn`, a
+// prototype): no code sees it, so it hides nothing.
+static int declares_bodiless_parameter(TypeChecker *tc)
+{
+    return tc->current_func && tc->current_func->kind == NODE_FUNCTION &&
+           !tc->current_func->func.body;
+}
+
 ZenSymbol *tc_add_symbol(TypeChecker *tc, const char *name, Type *type, Token t, int is_immutable)
 {
     CompilerConfig *cfg = &tc->pctx->compiler->config;
@@ -573,8 +610,9 @@ ZenSymbol *tc_add_symbol(TypeChecker *tc, const char *name, Type *type, Token t,
         misra_check_shadowing(tc->pctx, name, t);
         misra_check_typographic_ambiguity(tc->pctx, name, t);
     }
-    // Reported once: a loop's second pass declares its locals again.
-    if (!tc->rechecking)
+    // Reported once: a loop's second pass declares its locals again. MISRA mode keeps its
+    // Rule 5.3 check of a bodiless function's parameters.
+    if (!tc->rechecking && (cfg->misra_mode || !declares_bodiless_parameter(tc)))
     {
         audit_section_5(tc->pctx, tc->pctx->current_scope, name, NULL, t);
     }
@@ -591,17 +629,17 @@ ZenSymbol *tc_add_symbol(TypeChecker *tc, const char *name, Type *type, Token t,
 CFunctionLocals *tc_enter_c_function(TypeChecker *tc, ASTNode *function)
 {
     CFunctionLocals *previous = tc->c_function;
-    CFunctionLocals *f = tc->c_functions;
-    while (f && f->function != function)
+    if (!tc->c_functions.hash_func)
     {
-        f = f->next;
+        tc->c_functions = zmap_init(LocalsByFunction, zmap_hash_node, zmap_cmp_node);
     }
+    CFunctionLocals **found = zmap_get(&tc->c_functions, function);
+    CFunctionLocals *f = found ? *found : NULL;
     if (!f)
     {
         f = xcalloc(1, sizeof(CFunctionLocals));
         f->function = function;
-        f->next = tc->c_functions;
-        tc->c_functions = f;
+        zmap_put(&tc->c_functions, function, f);
     }
     tc->c_function = f;
     return previous;
@@ -625,20 +663,35 @@ static int is_local_of(CFunctionLocals *f, ZenSymbol *sym)
     return 0;
 }
 
-// Whether a local of `f` seen from the current scope has the C name `c_name`: a local declared
-// with it would hide that one in C, which C does not allow in every place (a lambda's body is
-// the block of its parameters; in C++ the body of a `for` cannot redeclare its variable).
-static int local_c_name_visible(TypeChecker *tc, CFunctionLocals *f, const char *c_name)
+// Whether `sym` is declared in `scope` or in a scope around it.
+static int is_visible_from(Scope *scope, const ZenSymbol *sym)
 {
-    for (Scope *scope = tc->pctx->current_scope; scope; scope = scope->parent)
+    for (; scope; scope = scope->parent)
     {
-        for (ZenSymbol *sym = scope->symbols; sym; sym = sym->next)
+        for (ZenSymbol *s = symbol_lookup_local(scope, sym->name); s; s = s->next_same_name)
         {
-            const char *sym_c_name = sym->link_name ? sym->link_name : sym->name;
-            if (sym_c_name && strcmp(sym_c_name, c_name) == 0 && is_local_of(f, sym))
+            if (s == sym)
             {
                 return 1;
             }
+        }
+    }
+    return 0;
+}
+
+// Whether a local of `f` seen from the current scope has the C name `c_name`: a local declared
+// with it would hide that one in C, which C does not allow in every place (a lambda's body is
+// the block of its parameters; in C++ the body of a `for` cannot redeclare its variable). The
+// locals of `f` are few; the scopes around it hold every global.
+static int local_c_name_visible(TypeChecker *tc, CFunctionLocals *f, const char *c_name)
+{
+    for (int i = 0; i < f->count; i++)
+    {
+        const LocalCName *local = &f->locals[i];
+        if (local->symbol && strcmp(local->c_name, c_name) == 0 &&
+            is_visible_from(tc->pctx->current_scope, local->symbol))
+        {
+            return 1;
         }
     }
     return 0;

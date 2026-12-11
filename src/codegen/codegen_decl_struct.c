@@ -59,6 +59,64 @@ void emit_simple_enum(ParserContext *ctx, ASTNode *node)
     }
 }
 
+// tcc ignores attributes on a struct, so `packed` and `aligned(N)` would change nothing. It honors
+// #pragma pack and _Alignas on a member, which lay the struct out as the attributes do in gcc and
+// clang too. tcc can't combine them: inside the pack, a member's alignment is capped at 1, so a
+// struct both @packed and @align(N) gets alignment 1 there (the typechecker warns of it).
+static int is_array_type(Type *t)
+{
+    Type *resolved = resolve_alias(t);
+    return resolved && resolved->kind == TYPE_ARRAY;
+}
+
+// Whether a variant's payload, or one of the values of a tuple payload, is an array: its
+// constructor receives a pointer for it, and cannot initialize the member from that.
+static int payload_holds_array(Type *payload)
+{
+    if (payload->kind != TYPE_TUPLE)
+    {
+        return is_array_type(payload);
+    }
+    for (int i = 0; i < payload->count; i++)
+    {
+        if (is_array_type(payload->args[i]))
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// In a variant's constructor, stores a parameter in `_res`: the payload itself (`index` < 0,
+// parameter `v`) or the value `index` of a tuple payload (parameter `_<index>`). An array is
+// copied, as C assigns none.
+static void emit_payload_store(ParserContext *ctx, Type *t, const char *variant, int index)
+{
+    const char *name = c_name(ctx, variant);
+    char value[16] = "";
+    char param[16] = "v";
+    if (index >= 0)
+    {
+        snprintf(value, sizeof(value), ".v%d", index);
+        snprintf(param, sizeof(param), "_%d", index);
+    }
+    if (is_array_type(t))
+    {
+        EMIT(ctx, "memcpy(_res.data.%s%s, %s, sizeof(_res.data.%s%s)); ", name, value, param, name,
+             value);
+    }
+    else
+    {
+        EMIT(ctx, "_res.data.%s%s = %s; ", name, value, param);
+    }
+}
+
+static int needs_tcc_layout(ParserContext *ctx, ASTNode *node)
+{
+    return (node->strct.is_packed || node->strct.align > 1) &&
+           z_path_match_compiler(ctx->config->cc, "tcc");
+}
+
 // Emit struct and enum definitions.
 static void emit_struct_defs_internal(ParserContext *ctx, ASTNode *node, VisitedModules **visited,
                                       int depth, int filter_type)
@@ -159,6 +217,12 @@ static void emit_struct_defs_internal(ParserContext *ctx, ASTNode *node, Visited
                 continue;
             }
 
+            int tcc_layout = needs_tcc_layout(ctx, node);
+            if (tcc_layout && node->strct.is_packed)
+            {
+                EMIT(ctx, "#pragma pack(push, 1)\n");
+            }
+
             if (node->strct.is_union)
             {
                 EMIT(ctx, "union");
@@ -244,10 +308,19 @@ static void emit_struct_defs_internal(ParserContext *ctx, ASTNode *node, Visited
                 // C requires at least one member in a struct.
                 EMIT(ctx, "char _placeholder;\n");
             }
+            if (tcc_layout && !node->strct.is_packed)
+            {
+                // Last, so positional initializers still match the fields.
+                EMIT(ctx, "_Alignas(%d) char _z_align[0];\n", node->strct.align);
+            }
             emitter_dedent(&ctx->cg.emitter);
             EMIT(ctx, "}");
 
             EMIT(ctx, ";\n\n");
+            if (tcc_layout && node->strct.is_packed)
+            {
+                EMIT(ctx, "#pragma pack(pop)\n");
+            }
             if (node->cfg_condition)
             {
                 EMIT(ctx, "#endif\n");
@@ -300,7 +373,7 @@ static void emit_struct_defs_internal(ParserContext *ctx, ASTNode *node, Visited
                     Type *pt = v->variant.payload;
                     if (pt->kind == TYPE_TUPLE)
                     {
-                        EMIT(ctx, "%s %s(", final_name, vsym);
+                        EMIT(ctx, "%s%s %s(", header_definition_prefix(ctx), final_name, vsym);
                         emit_variant_constructor_params(ctx, pt);
                         EMIT(ctx, ") {\n");
                         int i = pt->count;
@@ -310,8 +383,17 @@ static void emit_struct_defs_internal(ParserContext *ctx, ASTNode *node, Visited
                             EMIT(ctx, "%s _res = {}; _res.tag = %s_Tag; ", final_name, vsym);
                             for (int j = 0; j < i; j++)
                             {
-                                EMIT(ctx, "_res.data.%s.v%d = _%d; ", c_name(ctx, v->variant.name),
-                                     j, j);
+                                emit_payload_store(ctx, pt->args[j], v->variant.name, j);
+                            }
+                            emitter_dedent(&ctx->cg.emitter);
+                            EMIT(ctx, "return _res; }\n");
+                        }
+                        else if (payload_holds_array(pt))
+                        {
+                            EMIT(ctx, "%s _res = {0}; _res.tag = %s_Tag; ", final_name, vsym);
+                            for (int j = 0; j < i; j++)
+                            {
+                                emit_payload_store(ctx, pt->args[j], v->variant.name, j);
                             }
                             emitter_dedent(&ctx->cg.emitter);
                             EMIT(ctx, "return _res; }\n");
@@ -330,9 +412,16 @@ static void emit_struct_defs_internal(ParserContext *ctx, ASTNode *node, Visited
                     }
                     else
                     {
-                        EMIT(ctx, "%s %s(", final_name, vsym);
-                        emit_c_decl(ctx, pt, "v");
-                        if (ctx->config->use_cpp)
+                        EMIT(ctx, "%s%s %s(", header_definition_prefix(ctx), final_name, vsym);
+                        emit_variant_constructor_param(ctx, pt, "v");
+                        if (payload_holds_array(pt))
+                        {
+                            EMIT(ctx, ") { %s _res = {%s}; _res.tag=%s_Tag; ", final_name,
+                                 ctx->config->use_cpp ? "" : "0", vsym);
+                            emit_payload_store(ctx, pt, v->variant.name, -1);
+                            EMIT(ctx, "return _res; }\n");
+                        }
+                        else if (ctx->config->use_cpp)
                         {
                             EMIT(ctx,
                                  ") { %s _res = {}; _res.tag=%s_Tag; "
@@ -350,13 +439,13 @@ static void emit_struct_defs_internal(ParserContext *ctx, ASTNode *node, Visited
                 {
                     if (ctx->config->use_cpp)
                     {
-                        EMIT(ctx, "%s %s() { %s _res = {}; _res.tag=%s_Tag; return _res; }\n",
-                             final_name, vsym, final_name, vsym);
+                        EMIT(ctx, "%s%s %s() { %s _res = {}; _res.tag=%s_Tag; return _res; }\n",
+                             header_definition_prefix(ctx), final_name, vsym, final_name, vsym);
                     }
                     else
                     {
-                        EMIT(ctx, "%s %s() { return (%s){.tag=%s_Tag}; }\n", final_name, vsym,
-                             final_name, vsym);
+                        EMIT(ctx, "%s%s %s() { return (%s){.tag=%s_Tag}; }\n",
+                             header_definition_prefix(ctx), final_name, vsym, final_name, vsym);
                     }
                 }
                 v = v->next;
@@ -581,6 +670,7 @@ static void emit_trait_wrappers_internal(ParserContext *ctx, ASTNode *node,
                 const char *orig = m->func.is_method ? m->func.name : NULL;
                 int is_const_self = (m->func.count > 0 && m->func.arg_types &&
                                      m->func.arg_types[0] && m->func.arg_types[0]->is_const);
+                EMIT(ctx, "%s", header_definition_prefix(ctx));
                 char *after = emit_function_head(
                     ctx, trait_method_type(ctx, m->func.ret_type_info, trait_type),
                     mangle_method_symbol(node->trait.name, NULL, orig));

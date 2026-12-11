@@ -88,7 +88,6 @@ ASTNode *parse_arrow_lambda_single(ParserContext *ctx, Lexer *l, Token param,
     }
 #endif
 
-    lambda->lambda.lambda_id = ctx->lambda_counter++;
     lambda->lambda.is_expression = 1;
     if (ctx->known_generics_count == 0)
     {
@@ -157,7 +156,6 @@ ASTNode *parse_arrow_lambda_multi(ParserContext *ctx, Lexer *l, Token *params, T
         body_block->block.statements = ret;
     }
     lambda->lambda.body = body_block;
-    lambda->lambda.lambda_id = ctx->lambda_counter++;
     lambda->lambda.is_expression = 1;
     if (ctx->known_generics_count == 0)
     {

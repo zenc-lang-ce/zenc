@@ -1,0 +1,30 @@
+// test_json_parse_unterminated: JsonValue::parse rejects a string without its closing quote
+import "std/io.zc"
+import "std/json.zc"
+
+test "parse rejects a string that ends before its closing quote" {
+    assert(JsonValue::parse("\"abc").is_err(), "\"abc without a closing quote should be a parse error");
+    assert(JsonValue::parse("\"").is_err(), "an opening quote alone should be a parse error");
+    assert(JsonValue::parse("\"x y z").is_err(), "\"x y z without a closing quote should be a parse error");
+}
+
+test "parse rejects a string whose last quote is escaped" {
+    assert(JsonValue::parse("\"abc\\\"").is_err(), "a string ending in \\\" should be a parse error");
+    assert(JsonValue::parse("\"abc\\").is_err(), "a string ending in a backslash should be a parse error");
+    assert(JsonValue::parse("\"\\n").is_err(), "a string ending after an escape should be a parse error");
+}
+
+test "parse rejects an unterminated key or value inside a container" {
+    assert(JsonValue::parse("[\"abc").is_err(), "an unterminated string in an array should be a parse error");
+    assert(JsonValue::parse("{\"key").is_err(), "an unterminated key should be a parse error");
+    assert(JsonValue::parse("{\"key\": \"val").is_err(), "an unterminated value in an object should be a parse error");
+}
+
+test "parse keeps a string with its closing quote" {
+    let r = JsonValue::parse("\"abc\"");
+    assert(r.is_ok(), "\"abc\" should parse");
+    let s = r.unwrap().as_string();
+    assert(s.is_some() && strcmp(s.unwrap(), "abc") == 0, "\"abc\" should read as abc");
+    assert(JsonValue::parse("\"\"").is_ok(), "an empty string should parse");
+    assert(JsonValue::parse("\"a\\\"\"").is_ok(), "a string ending in an escaped quote and a closing quote should parse");
+}

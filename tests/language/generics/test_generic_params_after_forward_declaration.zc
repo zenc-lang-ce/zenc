@@ -1,0 +1,19 @@
+// language/generics: the generic parameters of a forward declaration (`struct Node<T>;`) end with
+// it. They stayed known, and a type `T` declared after it was read as the parameter.
+struct Node<T>;
+
+alias T = int;
+
+struct Holder {
+    t: T;
+}
+
+fn get(h: Holder) -> T {
+    return h.t;
+}
+
+test "a type named like the parameter of a forward declaration" {
+    let h = Holder { t: 4 };
+    let x: T = get(h);
+    expect_eq(x, 4, "T should be the alias, not a generic parameter");
+}

@@ -1,0 +1,3 @@
+// ARGS: check
+// The text ends inside the string of an attribute, which is read without its quotes.
+@deprecated("

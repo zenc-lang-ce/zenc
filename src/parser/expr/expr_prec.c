@@ -245,6 +245,53 @@ static ASTNode *overload_rhs_argument(ParserContext *ctx, Token op_tok, Operator
     return addr;
 }
 
+// Skips the bracketed group that starts at `look`, up to past its closing bracket. Returns 0 at
+// the end of the file.
+static int skip_group(Lexer *look)
+{
+    int depth = 0;
+    while (1)
+    {
+        Token tk = lexer_next(look);
+        if (tk.kind == TOK_EOF)
+        {
+            return 0;
+        }
+        if (tk.kind == TOK_LPAREN || tk.kind == TOK_LBRACKET || tk.kind == TOK_LBRACE)
+        {
+            depth++;
+        }
+        else if (tk.kind == TOK_RPAREN || tk.kind == TOK_RBRACKET || tk.kind == TOK_RBRACE)
+        {
+            depth--;
+            if (depth == 0)
+            {
+                return 1;
+            }
+        }
+    }
+}
+
+// After a `?`, whether the `[` at `look` starts a ternary's then branch (`c ? [a, b] : d`) and
+// not the index of an unwrapped value (`r?[i]`): a `:` follows the `]`, or what indexes or calls
+// the literal (`c ? [a, b][i] : d`). Inside the then branch of another ternary that `:` may be
+// the outer one's (`c ? r?[i] : d`), so there it is an index.
+static int bracket_starts_ternary_branch(ParserContext *ctx, Lexer look)
+{
+    if (ctx->in_ternary_then)
+    {
+        return 0;
+    }
+    while (lexer_peek(&look).kind == TOK_LBRACKET || lexer_peek(&look).kind == TOK_LPAREN)
+    {
+        if (!skip_group(&look))
+        {
+            return 0;
+        }
+    }
+    return lexer_peek(&look).kind == TOK_COLON;
+}
+
 ASTNode *parse_expr_prec(ParserContext *ctx, Lexer *l, Precedence min_prec)
 {
     if (++ctx->recursion_depth > 64)
@@ -683,6 +730,10 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
                     is_ternary = 1;
                 }
             }
+            if (next.kind == TOK_LBRACKET)
+            {
+                is_ternary = bracket_starts_ternary_branch(ctx, lookahead);
+            }
 
             if (is_ternary)
             {
@@ -692,7 +743,7 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
                 }
 
                 lexer_next(l); // consume ?
-                ASTNode *true_expr = parse_expression(ctx, l);
+                ASTNode *true_expr = parse_ternary_then(ctx, l);
                 z_parse_expect(l, TOK_COLON, "Expected : in ternary");
                 ASTNode *false_expr = parse_expr_prec(ctx, l, PREC_TERNARY); // Right associative
 
@@ -1235,13 +1286,11 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
                 lexer_next(&lookahead);
 
                 int valid_generic = 0;
-                int saved = ctx->is_speculative;
-                ctx->is_speculative = 1;
 
                 // Speculatively check if it's a valid generic list
                 while (1)
                 {
-                    parse_type(ctx, &lookahead);
+                    probe_type(ctx, &lookahead);
                     if (lexer_peek(&lookahead).kind == TOK_COMMA)
                     {
                         lexer_next(&lookahead);
@@ -1253,7 +1302,6 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
                     }
                     break;
                 }
-                ctx->is_speculative = saved;
 
                 if (valid_generic)
                 {
@@ -1316,7 +1364,7 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
                         full_name = mangle_method_symbol(struct_name, NULL, node->member.field);
 
                         FunctionInstance instance = {full_name, args, argc};
-                        mn = instantiate_function(ctx, instance);
+                        mn = instantiate_function(ctx, instance, t);
                         if (mn)
                         {
                             // The method's part of the instance's name: `alloc_n__int32_t`.
@@ -1879,13 +1927,13 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
                                          operator_spelling(bin->binary.op));
 
                                 char suggestion[MAX_MANGLED_NAME_LEN];
-                                sprintf(/* safe */
-                                        suggestion,
-                                        "Left operand has type '%s', right operand has type '%s'\n "
-                                        "  = "
-                                        "note: Consider casting one operand to match the other",
-                                        zen_c_type_spelling(ctx, lhs->type_info),
-                                        zen_c_type_spelling(ctx, rhs->type_info));
+                                snprintf(
+                                    suggestion, sizeof(suggestion),
+                                    "Left operand has type '%s', right operand has type '%s'\n "
+                                    "  = "
+                                    "note: Consider casting one operand to match the other",
+                                    zen_c_type_spelling(ctx, lhs->type_info),
+                                    zen_c_type_spelling(ctx, rhs->type_info));
 
                                 zpanic_with_suggestion(op, msg, suggestion);
                             }

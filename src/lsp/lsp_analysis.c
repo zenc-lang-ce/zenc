@@ -28,6 +28,7 @@ typedef struct Diagnostic
     int severity;
     int id;
     char *message;
+    const char *file; ///< The file of the token the diagnostic was reported at.
     struct Diagnostic *next;
 } Diagnostic;
 
@@ -47,17 +48,33 @@ typedef enum
     CTX_ASSIGNMENT
 } LSPContext;
 
-// Appends a diagnostic to `data`, a DiagnosticList.
+// Appends a diagnostic to `data`, a DiagnosticList, unless the list already has the same one: the
+// server reads the text again with a lexer of its own while it checks a document (the imports),
+// and the lexer reports what it finds wrong in it again.
 static void diagnostic_list_add(void *data, Token t, int severity, const char *msg, int diag_id)
 {
     DiagnosticList *list = (DiagnosticList *)data;
+    int line = t.line > 0 ? t.line - 1 : 0;
+    int col = t.col > 0 ? t.col - 1 : 0;
+    const char *message = msg ? msg : "Unknown error";
+    for (Diagnostic *seen = list->head; seen; seen = seen->next)
+    {
+        if (seen->line == line && seen->col == col && seen->len == (int)(t.len) &&
+            seen->severity == severity && strcmp(seen->message, message) == 0 &&
+            (seen->file == t.file || (seen->file && t.file && strcmp(seen->file, t.file) == 0)))
+        {
+            return;
+        }
+    }
+
     Diagnostic *d = calloc(1, sizeof(Diagnostic));
-    d->line = t.line > 0 ? t.line - 1 : 0;
-    d->col = t.col > 0 ? t.col - 1 : 0;
+    d->line = line;
+    d->col = col;
     d->len = (int)(t.len);
     d->severity = severity;
     d->id = diag_id;
-    d->message = msg ? xstrdup(msg) : xstrdup("Unknown error");
+    d->message = xstrdup(message);
+    d->file = t.file;
     d->next = NULL;
 
     if (!list->head)
@@ -216,23 +233,105 @@ void lsp_change_file(const char *uri, const char *src)
     // Opening a file with the text on disk changes nothing for the documents that import it.
     if (changed)
     {
-        lsp_project_visit_documents_seeing(uri, lsp_check_file);
+        lsp_project_visit_documents_seeing(lsp_project_get_file(uri), lsp_check_file);
     }
+}
+
+// Drops the files of the project under the directory `path`, gone from disk with it (a client
+// reports a directory deleted, not each file in it), and analyzes again the open documents that
+// imported them. An open document stays the client's text until it is closed.
+static void drop_directory(const char *path)
+{
+    size_t length = strlen(path);
+    int count = 0;
+    for (ProjectFile *pf = g_project->files; pf; pf = pf->next)
+    {
+        count++;
+    }
+    ProjectFile **gone = xmalloc(sizeof(ProjectFile *) * (size_t)(count + 1));
+    int gone_count = 0;
+    for (ProjectFile *pf = g_project->files; pf; pf = pf->next)
+    {
+        if (strncmp(pf->path, path, length) == 0 && pf->path[length] == '/' &&
+            !lsp_project_is_tracked(pf->uri))
+        {
+            gone[gone_count++] = pf;
+        }
+    }
+    // All of them first: a document is analyzed again without any of them.
+    for (int i = 0; i < gone_count; i++)
+    {
+        lsp_project_remove_file(gone[i]);
+    }
+    for (int i = 0; i < gone_count; i++)
+    {
+        lsp_project_visit_documents_seeing(gone[i], lsp_check_file);
+    }
+}
+
+// Brings what the server holds of the file `uri` in line with the disk: its new text read, or the
+// file dropped when it is gone, and the open documents that import it analyzed again. A new file
+// the workspace scan takes is added (a file only imported from outside the workspace is left to
+// the first import that reads it); then it returns 1: an import that did not find a file is in no
+// file's imports, so the caller analyzes again every open document (lsp_check_open_documents).
+static int sync_with_disk(const char *uri)
+{
+    if (!g_project)
+    {
+        return 0;
+    }
+    ProjectFile *pf = lsp_project_get_file(uri);
+    const char *path = pf ? pf->path : lsp_uri_to_path(uri);
+    char *src = load_file(path, NULL, g_project->ctx->config);
+    int added = 0;
+    if (!src)
+    {
+        if (pf)
+        {
+            lsp_project_remove_file(pf);
+            lsp_project_visit_documents_seeing(pf, lsp_check_file);
+        }
+        else
+        {
+            drop_directory(path);
+        }
+    }
+    else if (!pf)
+    {
+        if (lsp_project_in_workspace(path))
+        {
+            lsp_project_update_file(uri, src);
+            added = 1;
+        }
+    }
+    else if (is_new_text(uri, src))
+    {
+        lsp_project_update_file(uri, src);
+        lsp_project_visit_documents_seeing(pf, lsp_check_file);
+    }
+    zfree(src);
+    return added;
+}
+
+int lsp_file_changed_on_disk(const char *uri)
+{
+    // An open document is the client's text until it is closed (lsp_close_file).
+    return lsp_project_is_tracked(uri) ? 0 : sync_with_disk(uri);
+}
+
+void lsp_check_open_documents(void)
+{
+    lsp_project_visit_documents(lsp_check_file);
 }
 
 void lsp_close_file(const char *uri)
 {
-    // The client's unsaved changes are gone: back to the file on disk. A file deleted
-    // meanwhile keeps its last contents.
+    // The client's unsaved changes are gone: back to the file on disk.
     lsp_project_untrack_document(uri);
-    ProjectFile *pf = lsp_project_get_file(uri);
-    char *src = pf ? load_file(pf->path, NULL, g_project->ctx->config) : NULL;
-    if (src && is_new_text(uri, src))
+    if (sync_with_disk(uri))
     {
-        lsp_project_update_file(uri, src);
-        lsp_project_visit_documents_seeing(uri, lsp_check_file);
+        lsp_check_open_documents();
     }
-    zfree(src);
 
     // Diagnostics are only computed for open documents, so a closed one's would go stale.
     cJSON *root = cJSON_CreateObject();
@@ -411,37 +510,39 @@ static char *primitive_hover(const char *word)
     return hover;
 }
 
+// The byte of `source` at (line, col) of the protocol, or the end of that line when `col` is past
+// it.
+static const char *source_at(const char *source, int line, int col)
+{
+    const char *p = source;
+    for (int l = 0; *p && l < line; p++)
+    {
+        l += *p == '\n';
+    }
+    for (int c = 0; *p && *p != '\n' && c < col; c++)
+    {
+        p++;
+    }
+    return p;
+}
+
 static char *get_word_at(const char *src, int line, int col)
 {
     if (!src)
     {
         return NULL;
     }
-    int curr_line = 0;
-    const char *p = src;
-    while (curr_line < line && *p)
-    {
-        if (*p == '\n')
-        {
-            curr_line++;
-        }
-        p++;
-    }
-    if (curr_line != line)
-    {
-        return NULL;
-    }
-    p += col;
+    const char *p = source_at(src, line, col);
 
     // Boundary checks: move start to beginning of word
     const char *start = p;
-    while (start > src && (isalnum(*(start - 1)) || *(start - 1) == '_'))
+    while (start > src && (isalnum((unsigned char)*(start - 1)) || *(start - 1) == '_'))
     {
         start--;
     }
     // move end to end of word
     const char *end = p;
-    while (*end && (isalnum(*end) || *end == '_'))
+    while (*end && (isalnum((unsigned char)*end) || *end == '_'))
     {
         end++;
     }
@@ -1013,7 +1114,8 @@ static ASTNode *member_definition(Type *t, const char *path, char *c_struct, siz
     ASTNode *def = visible && visible->kind != NODE_TYPE_ALIAS ? visible
                    : name ? find_struct_def(g_project->ctx, name)
                           : NULL;
-    if (name && !def && member_owner(t)->kind == TYPE_STRUCT)
+    Type *owner = member_owner(t);
+    if (name && !def && owner && owner->kind == TYPE_STRUCT)
     {
         snprintf(c_struct, size, "%s", name);
     }
@@ -2971,29 +3073,11 @@ cJSON *lsp_signature_help(const char *uri, int line, int col)
         return NULL;
     }
 
-    // ... [Scan backwards logic same as before] ...
-    char *ptr = pf->source;
-    int cur_line = 0;
-    while (*ptr && cur_line < line)
-    {
-        if (*ptr == '\n')
-        {
-            cur_line++;
-        }
-        ptr++;
-    }
-    if (col > 0)
-    {
-        ptr += col;
-    }
-
-    if (ptr > pf->source + strlen(pf->source))
-    {
-        return NULL;
-    }
+    // From the cursor back to the `(` of the call it is in.
+    const char *ptr = source_at(pf->source, line, col);
 
     cJSON *result = NULL;
-    char *p = ptr - 1;
+    const char *p = ptr - 1;
     while (p >= pf->source)
     {
         if (*p == ')')
@@ -3003,8 +3087,8 @@ cJSON *lsp_signature_help(const char *uri, int line, int col)
         if (*p == '(')
         {
             // Found open paren
-            char *ident_end = p - 1;
-            while (ident_end >= pf->source && isspace(*ident_end))
+            const char *ident_end = p - 1;
+            while (ident_end >= pf->source && isspace((unsigned char)*ident_end))
             {
                 ident_end--;
             }
@@ -3012,8 +3096,9 @@ cJSON *lsp_signature_help(const char *uri, int line, int col)
             {
                 break;
             }
-            char *ident_start = ident_end;
-            while (ident_start >= pf->source && (isalnum(*ident_start) || *ident_start == '_'))
+            const char *ident_start = ident_end;
+            while (ident_start >= pf->source &&
+                   (isalnum((unsigned char)*ident_start) || *ident_start == '_'))
             {
                 ident_start--;
             }
@@ -3041,7 +3126,7 @@ cJSON *lsp_signature_help(const char *uri, int line, int col)
 
                     // Calculate Active Parameter
                     int active = 0;
-                    char *active_p = ptr - 1;
+                    const char *active_p = ptr - 1;
                     while (active_p > p)
                     {
                         if (*active_p == ',')
@@ -3169,22 +3254,6 @@ cJSON *lsp_rename(const char *uri, int line, int col, const char *new_name)
 
     cJSON_AddItemToObject(result, "changes", changes);
     return result;
-}
-
-// The byte of `source` at (line, col) of the protocol, or the end of that line when `col` is past
-// it.
-static const char *source_at(const char *source, int line, int col)
-{
-    const char *p = source;
-    for (int l = 0; *p && l < line; p++)
-    {
-        l += *p == '\n';
-    }
-    for (int c = 0; *p && *p != '\n' && c < col; c++)
-    {
-        p++;
-    }
-    return p;
 }
 
 // Adds to `range` the protocol's position of `at`, a byte of `source`, under `key`.

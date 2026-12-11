@@ -1,0 +1,88 @@
+// language/features/operators: after a `?`, a `[` starts a ternary's then branch when a `:`
+// follows the array literal (`c ? [a, b] : d`), and indexes an unwrapped value otherwise
+// (`r?[i]`)
+
+import "std/option.zc"
+
+fn first(a: [int]) -> int {
+    return a[0];
+}
+
+fn last(a: [int; 2]) -> int {
+    return a[1];
+}
+
+fn find(ok: bool, p: int*) -> Option<int*> {
+    if ok {
+        return Option<int*>::Some(p);
+    }
+    return Option<int*>::None();
+}
+
+fn second(ok: bool, p: int*) -> Option<int> {
+    let v = find(ok, p)?[1];
+    return Option<int>::Some(v);
+}
+
+fn second_at(ok: bool, p: int*, at: [int; 2]) -> Option<int> {
+    let v = find(ok, p)?[at[1]];
+    return Option<int>::Some(v);
+}
+
+// The `:` after `?[1]` is the ternary's.
+fn second_if(ok: bool, wanted: bool, p: int*) -> Option<int> {
+    let v = wanted ? find(ok, p)?[1] : 0;
+    return Option<int>::Some(v);
+}
+
+// The `?` after `> 5` is a ternary's, the one before `[1]` is not.
+fn second_is_big(ok: bool, p: int*) -> Option<int> {
+    let v = find(ok, p)?[1] > 5 ? 1 : 2;
+    return Option<int>::Some(v);
+}
+
+test "a ternary whose then branch is an array literal" {
+    let yes = true;
+    let no = false;
+    let n = 7;
+    let arr: [int; 2] = [5, 6];
+
+    let slice: [int] = yes ? [n, 2] : [3, 4];
+    assert(first(slice) == 7, "a true condition should give the first literal");
+    assert(last(no ? [n, 2] : [3, 4]) == 4, "a false condition should give the second literal");
+    let mixed: [int; 2] = yes ? [n, 2] : arr;
+    assert(mixed[0] == 7, "a literal then branch should be read before an array else branch");
+    let rows: [[int; 2]; 1] = yes ? [[n, 2]] : [[3, 4]];
+    assert(rows[0][0] == 7, "a literal of arrays should be read as the then branch");
+}
+
+test "a ternary whose then branch is an indexed array literal" {
+    let yes = true;
+    let n = 7;
+
+    assert((yes ? [n, 8][1] : 0) == 8, "an index on the literal should be part of the then branch");
+    assert((yes ? [[n, 2], [3, 4]][1][0] : 0) == 3, "two indexes should be part of the then branch");
+}
+
+test "an array literal then branch in a nested ternary" {
+    let yes = true;
+    let no = false;
+    let n = 7;
+    let arr: [int; 2] = [5, 6];
+
+    let in_else: [int; 2] = no ? arr : yes ? [n, 2] : [3, 4];
+    assert(in_else[0] == 7, "a ternary in an else branch should read its literal");
+    let in_parens: [int; 2] = yes ? (no ? [1, 2] : [n, 4]) : [3, 4];
+    assert(in_parens[0] == 7, "a ternary in parentheses in a then branch should read its literal");
+}
+
+test "an unwrapped value indexed" {
+    let arr: [int; 2] = [5, 6];
+    let at: [int; 2] = [0, 1];
+
+    assert(second(true, &arr[0]).unwrap() == 6, "r?[1] should index the unwrapped pointer");
+    assert(second(false, &arr[0]).is_none(), "r?[1] should return None for None");
+    assert(second_at(true, &arr[0], at).unwrap() == 6, "r?[at[1]] should index by an element");
+    assert(second_if(true, true, &arr[0]).unwrap() == 6, "r?[1] in a then branch should be an index");
+    assert(second_is_big(true, &arr[0]).unwrap() == 1, "r?[1] > 5 ? 1 : 2 should compare the element");
+}

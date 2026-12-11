@@ -170,3 +170,13 @@ char *mangle_vtable_symbol(const char *struct_name, const char *trait_name)
     snprintf(out, (size_t)len + 1, "%s__%s__VTable", struct_name, trait_name);
     return out;
 }
+
+// The C name of a lambda, `owner__lambda_N`: it depends only on the code that holds it, so it
+// does not change when another module gains or loses a lambda.
+char *mangle_lambda_symbol(const char *owner_c_name, int number)
+{
+    int len = snprintf(NULL, 0, "%s__lambda_%d", owner_c_name, number);
+    char *out = xmalloc((size_t)len + 1);
+    snprintf(out, (size_t)len + 1, "%s__lambda_%d", owner_c_name, number);
+    return out;
+}

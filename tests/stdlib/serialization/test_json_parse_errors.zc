@@ -1,0 +1,66 @@
+// test_json_parse_errors: JsonValue::parse of malformed or deeply nested input gives an error
+import "std/io.zc"
+import "std/json.zc"
+import "std/mem.zc"
+
+// `depth` copies of `open`, then `depth` copies of `close` (none when `close` is 0).
+fn nested(open: char*, close: char, depth: usize) -> char* {
+    let open_len = strlen(open);
+    let buf = alloc_n<char>(depth * open_len + depth + 1);
+    let n: usize = 0;
+    for (let i: usize = 0; i < depth; i = i + 1) {
+        memcpy(buf + n, open, open_len);
+        n = n + open_len;
+    }
+    if (close != 0) {
+        for (let i: usize = 0; i < depth; i = i + 1) {
+            buf[n] = close;
+            n = n + 1;
+        }
+    }
+    buf[n] = 0;
+    return buf;
+}
+
+fn parses(json: char*) -> bool {
+    let r = JsonValue::parse(json);
+    if (r.is_err()) {
+        return false;
+    }
+    let v = r.unwrap();
+    v.free();
+    dealloc<JsonValue>(v);
+    return true;
+}
+
+test "parse rejects an array or object with an error after some elements" {
+    assert(!parses("[1, x]"), "[1, x] should be a parse error");
+    assert(!parses("[\"a\", \"b\" \"c\"]"), "a missing comma in an array should be a parse error");
+    assert(!parses("[1, [2, 3], {\"k\": \"v\"}"), "an array without its closing bracket should be a parse error");
+    assert(!parses("{\"a\": 1, \"b\": x}"), "a bad value in an object should be a parse error");
+    assert(!parses("{\"a\": [1, 2], \"b\" 2}"), "a missing colon in an object should be a parse error");
+    assert(!parses("{\"a\": {\"b\": [true, null, x]}}"), "an error deep inside an object should be a parse error");
+    assert(!parses("{\"a\": 1,"), "an object cut after a comma should be a parse error");
+}
+
+test "parse rejects input nested too deep instead of overflowing the stack" {
+    let arrays = nested("[", 0, 100000);
+    assert(!parses(arrays), "100000 unclosed [ should be a parse error");
+    dealloc<char>(arrays);
+
+    let closed = nested("[", ']', 100000);
+    assert(!parses(closed), "100000 nested arrays should be a parse error");
+    dealloc<char>(closed);
+
+    let objects = nested("{\"k\":", 0, 100000);
+    assert(!parses(objects), "100000 nested objects should be a parse error");
+    dealloc<char>(objects);
+}
+
+test "parse keeps nesting of a usual depth" {
+    let arrays = nested("[", ']', 200);
+    assert(parses(arrays), "200 nested arrays should parse");
+    dealloc<char>(arrays);
+
+    assert(parses("{\"a\": [1, {\"b\": [true, null]}], \"c\": \"d\"}"), "a small nested document should parse");
+}

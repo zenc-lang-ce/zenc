@@ -24,11 +24,12 @@ for src in "$DIR"/*.zc; do
         options=${args#* }
     fi
 
-    # Colours are off when stderr is not a terminal; build times vary between runs.
+    # Colours are off when stderr is not a terminal; build times vary between runs, and the
+    # lines of the standard library change with it (a panic inside std/ names its line).
     # shellcheck disable=SC2086
     "$ZC" "$command" "$src" $options -o "$TMP/out" > "$TMP/actual" 2>&1
     echo "[exit $?]" >> "$TMP/actual"
-    sed -E 's/ in [0-9.]+s / in Xs /' "$TMP/actual" > "$TMP/normalized"
+    sed -E -e 's/ in [0-9.]+s / in Xs /' -e 's|(std/[A-Za-z0-9_/]+\.zc):[0-9]+|\1:N|g' "$TMP/actual" > "$TMP/normalized"
     if [ "${UPDATE:-0}" = "1" ]; then
         cp "$TMP/normalized" "$name.expected"
         echo "updated: $name.expected"

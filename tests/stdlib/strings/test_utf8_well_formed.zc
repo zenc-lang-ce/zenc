@@ -1,0 +1,66 @@
+// stdlib: Utf8::is_valid and Utf8::decode accept only well-formed UTF-8 (RFC 3629, 4)
+import "std/string.zc"
+import "std/utf8.zc"
+
+fn valid(s: char*) -> bool {
+    return Utf8::is_valid(s, strlen(s));
+}
+
+test "is_valid accepts the first and last code point of each range" {
+    assert(valid(""), "empty");
+    assert(valid("az"), "ASCII");
+    assert(valid("\xC2\x80"), "U+0080");
+    assert(valid("\xDF\xBF"), "U+07FF");
+    assert(valid("\xE0\xA0\x80"), "U+0800");
+    assert(valid("\xED\x9F\xBF"), "U+D7FF, the last before the surrogates");
+    assert(valid("\xEE\x80\x80"), "U+E000, the first after the surrogates");
+    assert(valid("\xEF\xBF\xBD"), "U+FFFD");
+    assert(valid("\xF0\x90\x80\x80"), "U+10000");
+    assert(valid("\xF4\x8F\xBF\xBF"), "U+10FFFF");
+}
+
+test "is_valid rejects overlong forms" {
+    assert(!valid("\xC0\x80"), "C0 80, U+0000 in 2 bytes");
+    assert(!valid("\xC1\xBF"), "C1 BF, U+007F in 2 bytes");
+    assert(!valid("\xE0\x80\x80"), "E0 80 80, U+0000 in 3 bytes");
+    assert(!valid("\xE0\x9F\xBF"), "E0 9F BF, U+07FF in 3 bytes");
+    assert(!valid("\xF0\x80\x80\x80"), "F0 80 80 80, U+0000 in 4 bytes");
+    assert(!valid("\xF0\x8F\xBF\xBF"), "F0 8F BF BF, U+FFFF in 4 bytes");
+}
+
+test "is_valid rejects surrogates and code points past U+10FFFF" {
+    assert(!valid("\xED\xA0\x80"), "ED A0 80, U+D800");
+    assert(!valid("\xED\xBF\xBF"), "ED BF BF, U+DFFF");
+    assert(!valid("\xF4\x90\x80\x80"), "F4 90 80 80, U+110000");
+    assert(!valid("\xF5\x80\x80\x80"), "F5 can never start a code point");
+    assert(!valid("\xF7\xBF\xBF\xBF"), "F7 can never start a code point");
+    assert(!valid("\xFF"), "FF can never start a code point");
+}
+
+test "is_valid rejects a code point cut short or a continuation byte alone" {
+    assert(!valid("\xE2\x82"), "E2 82 at the end");
+    assert(!valid("\xE2z"), "E2 before ASCII");
+    assert(!valid("\x80"), "a continuation byte alone");
+}
+
+test "decode reads a sequence that is not well-formed as U+FFFD, one byte at a time" {
+    let n: usize = 0;
+    assert((u32)Utf8::decode("\xC0\x80", 2, &n) == 0xFFFD && n == 1, "C0 takes only itself");
+    assert((u32)Utf8::decode("\xED\xA0\x80", 3, &n) == 0xFFFD && n == 1, "ED does not take A0");
+    assert((u32)Utf8::decode("\xE0\x80\x80", 3, &n) == 0xFFFD && n == 1, "E0 does not take 80");
+    assert((u32)Utf8::decode("\xF4\x90\x80\x80", 4, &n) == 0xFFFD && n == 1, "F4 does not take 90");
+    assert((u32)Utf8::decode("\xF5\x80\x80\x80", 4, &n) == 0xFFFD && n == 1, "F5 takes only itself");
+    assert((u32)Utf8::decode("\xED\x9F\xBF", 3, &n) == 0xD7FF && n == 3, "U+D7FF");
+    assert((u32)Utf8::decode("\xF4\x8F\xBF\xBF", 4, &n) == 0x10FFFF && n == 4, "U+10FFFF");
+}
+
+test "String counts each byte of a surrogate or an overlong form as one U+FFFD" {
+    let s = String::new("a\xED\xA0\x80z");
+    defer { s.free(); }
+    assert(s.utf8_len() == 5, "a, three U+FFFD, z");
+    assert((u32)s.utf8_get(1) == 0xFFFD && (u32)s.utf8_get(4) == (u32)'z', "utf8_get");
+
+    let o = String::new("\xC0\x80z");
+    defer { o.free(); }
+    assert(o.utf8_len() == 3, "two U+FFFD, z");
+}

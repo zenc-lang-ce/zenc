@@ -11,6 +11,7 @@
 #include "typecheck.h"
 #include "move_check.h"
 #include "platform/misra.h"
+#include "const_fold.h"
 
 // Symbol set for side-effect collision detection
 typedef struct
@@ -19,7 +20,6 @@ typedef struct
     int count;
 } SymbolSet;
 
-int eval_const_int_expr(ASTNode *node, ParserContext *ctx, long long *out_val);
 int is_expression_invariant(TypeChecker *tc, ASTNode *node, int *val);
 
 // Main dispatch + program-level (defined in typecheck.c)
@@ -29,7 +29,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth);
 int get_asm_register_size(Type *t);
 void collect_symbols(ASTNode *node, SymbolSet *reads, SymbolSet *writes);
 // Whether `op` is written with a `=`: the assignments and also `== != <= >=`.
-int writes_with_equals(OperatorKind op);
+ZEN_CONST int writes_with_equals(OperatorKind op);
 void tc_enter_scope(TypeChecker *tc);
 void tc_exit_scope(TypeChecker *tc);
 ZenSymbol *tc_add_symbol(TypeChecker *tc, const char *name, Type *type, Token t, int is_immutable);
@@ -64,6 +64,9 @@ void adopt_context_type(ASTNode *value, Type *expected);
 void check_struct_init(TypeChecker *tc, ASTNode *node, int depth);
 void check_expr_lambda(TypeChecker *tc, ASTNode *node, int depth);
 void check_called_lambdas(TypeChecker *tc);
+// The method `name` called on a value of type `receiver` (or a pointer to one), and in
+// `*owner_out` the type that declares it. NULL when it has none.
+FuncSig *find_method_sig(TypeChecker *tc, Type *receiver, const char *name, const char **owner_out);
 void resolve_member_method(TypeChecker *tc, ASTNode *member, int replaces_field);
 void check_uncalled_lambdas(TypeChecker *tc, ASTNode *func);
 int check_type_compatibility(TypeChecker *tc, Type *target, Type *value, Token t,

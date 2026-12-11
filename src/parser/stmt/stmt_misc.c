@@ -13,6 +13,7 @@
 #include "zen/zen_facts.h"
 #include "zprep_plugin.h"
 #include "analysis/move_check.h"
+#include "platform/os.h"
 
 char *normalize_raw_content(const char *content)
 {
@@ -45,6 +46,60 @@ char *normalize_raw_content(const char *content)
         }
     }
     *d = '\0';
+    return normalized;
+}
+
+// A name in a raw block that resolves to a symbol is a use of it. A name after
+// `.` or `->` is a field; names in C strings and comments are not tokens.
+static void mark_raw_ident_used(ParserContext *ctx, Token t, Token prev)
+{
+    if (t.kind != TOK_IDENT || prev.kind == TOK_ARROW ||
+        (prev.kind == TOK_OP && prev.len == 1 && prev.start[0] == '.'))
+    {
+        return;
+    }
+    char *name = token_strdup(t);
+    ZenSymbol *sym = find_symbol_entry(ctx, name);
+    if (sym)
+    {
+        sym->is_used = 1;
+    }
+    zfree(name);
+}
+
+char *parse_raw_block_body(ParserContext *ctx, Lexer *l)
+{
+    const char *start = l->src + l->pos;
+    Token prev = {0};
+    int depth = 1;
+    while (depth > 0)
+    {
+        Token t = lexer_next(l);
+        if (t.kind == TOK_EOF)
+        {
+            zpanic_at(t, "Unexpected EOF in raw block");
+            return NULL;
+        }
+        if (t.kind == TOK_LBRACE)
+        {
+            depth++;
+        }
+        if (t.kind == TOK_RBRACE)
+        {
+            depth--;
+        }
+        mark_raw_ident_used(ctx, t, prev);
+        prev = t;
+    }
+    const char *end = l->src + l->pos - 1;
+    size_t len = (size_t)(end - start);
+
+    char *content = xmalloc(len + 1);
+    memcpy(content, start, len);
+    content[len] = 0;
+
+    char *normalized = normalize_raw_content(content);
+    zfree(content);
     return normalized;
 }
 
@@ -107,8 +162,6 @@ ASTNode *parse_macro_call(ParserContext *ctx, Lexer *l, char *macro_name)
         snprintf(err, sizeof(err), "Unknown plugin: %s (did you forget 'import plugin \"%s\"'?)",
                  macro_name, macro_name);
         zpanic_at(start_tok, "%s", err);
-        return NULL;
-
         if (ctx->config->mode_lsp)
         {
             zfree(body);
@@ -121,6 +174,22 @@ ASTNode *parse_macro_call(ParserContext *ctx, Lexer *l, char *macro_name)
             n->plugin_stmt.end_col = end_col;
             return n;
         }
+        return NULL;
+    }
+
+    // Expanding runs the plugin's code: a mode that only reads the program keeps the call.
+    if (config_is_analysis_only(ctx->config))
+    {
+        ASTNode *n = ast_create(NODE_PLUGIN);
+        n->plugin_stmt.plugin_name = xstrdup(plugin_name);
+        n->plugin_stmt.body = body;
+        n->plugin_stmt.start_line = start_line;
+        n->plugin_stmt.start_col = start_col;
+        n->plugin_stmt.end_line = end_line;
+        n->plugin_stmt.end_col = end_col;
+        n->line = start_tok.line;
+        n->token = start_tok;
+        return n;
     }
 
     ZPlugin *found = ctx->hook_find_plugin ? (ZPlugin *)ctx->hook_find_plugin(plugin_name) : NULL;
@@ -131,11 +200,9 @@ ASTNode *parse_macro_call(ParserContext *ctx, Lexer *l, char *macro_name)
         snprintf(err, sizeof(err), "Plugin implementation not found: %s", plugin_name);
         zpanic_at(start_tok, "%s", err);
         return NULL;
-
-        return NULL;
     }
 
-    FILE *capture = tmpfile();
+    FILE *capture = z_tmpfile();
     if (!capture)
     {
         zpanic_at(start_tok, "Failed to create capture buffer for plugin expansion");
@@ -174,19 +241,6 @@ ASTNode *parse_macro_call(ParserContext *ctx, Lexer *l, char *macro_name)
     }
     expanded_code[len] = 0;
     fclose(capture);
-    if (ctx->config->mode_lsp)
-    {
-        ASTNode *n = ast_create(NODE_PLUGIN);
-        n->plugin_stmt.plugin_name = xstrdup(plugin_name);
-        n->plugin_stmt.body = body;
-        n->plugin_stmt.start_line = start_line;
-        n->plugin_stmt.start_col = start_col;
-        n->plugin_stmt.end_line = end_line;
-        n->plugin_stmt.end_col = end_col;
-        n->line = start_tok.line;
-        n->token = start_tok;
-        return n;
-    }
 
     zfree(body);
 
@@ -201,45 +255,15 @@ ASTNode *parse_macro_call(ParserContext *ctx, Lexer *l, char *macro_name)
 ASTNode *parse_comptime_body(ParserContext *ctx, Lexer *l)
 {
     z_parse_expect(l, TOK_COMPTIME, "comptime");
-    z_parse_expect(l, TOK_LBRACE, "expected { after comptime");
-
-    const char *start = l->src + l->pos;
-    int depth = 1;
-    while (depth > 0)
+    if (lexer_peek(l).kind != TOK_LBRACE)
     {
-        Token t = lexer_next(l);
-        if (t.kind == TOK_EOF)
-        {
-            zpanic_at(t, "Unexpected EOF in comptime block");
-            return NULL;
-        }
-        if (t.kind == TOK_STRING || t.kind == TOK_FSTRING || t.kind == TOK_RAW_STRING)
-        {
-            continue;
-        }
-        if (t.kind == TOK_LBRACE)
-        {
-            depth++;
-        }
-        if (t.kind == TOK_RBRACE)
-        {
-            depth--;
-        }
+        z_parse_expect(l, TOK_LBRACE, "expected { after comptime");
+        return NULL;
     }
-    ptrdiff_t len = (l->src + l->pos - 1) - start;
-    char *code = xmalloc((size_t)(len + 1));
-    strncpy(code, start, (size_t)(len));
-    code[len] = 0;
 
-    size_t wrapped_len = (size_t)len + 4;
-    char *wrapped = xmalloc((size_t)(wrapped_len + 1));
-    sprintf(wrapped, "{ %s }", code); /* safe */
-    zfree(code);
-
-    Lexer cl;
-    lexer_init(&cl, wrapped, ctx->config, ctx->current_filename);
-    ASTNode *block = parse_block(ctx, &cl);
-    zfree(wrapped);
+    // The body is read where it is written, so that its tokens, and the errors the interpreter
+    // reports at them, keep their place in the file.
+    ASTNode *block = parse_block(ctx, l);
     if (!block)
     {
         return NULL;

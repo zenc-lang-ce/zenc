@@ -1,0 +1,8 @@
+   Compiling tests/compiler/diagnostics_output/embed_not_regular_file.zc...
+error: embed needs a regular file: tests
+  --> tests/compiler/diagnostics_output/embed_not_regular_file.zc:4:19
+   |
+4  |     let d = embed "tests";
+   |                   ^ here
+   |
+[exit 1]

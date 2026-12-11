@@ -468,6 +468,26 @@ int type_is_generic_param(Type *t, const char *param)
            strcmp(t->name, param) == 0;
 }
 
+int type_refers_to(Type *t, Type *part)
+{
+    if (!t)
+    {
+        return 0;
+    }
+    if (t == part || type_refers_to(t->inner, part))
+    {
+        return 1;
+    }
+    for (int i = 0; t->args && i < t->count; i++)
+    {
+        if (type_refers_to(t->args[i], part))
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int type_names_param(Type *t, const char *param)
 {
     if (!t)
@@ -836,6 +856,11 @@ Type *type_seen_from(Type *t, const char *file)
 int integer_type_width(Type *t)
 {
     const IntegerKind *facts = integer_facts(t);
+    // `i24`, `u48`: a bit-precise integer keeps its width in array_size.
+    if (facts && (t->kind == TYPE_BITINT || t->kind == TYPE_UBITINT))
+    {
+        return t->array_size;
+    }
     return facts ? facts->width : 0;
 }
 
@@ -913,7 +938,8 @@ int is_float_type(Type *t)
 
 int float_significand_bits(Type *t)
 {
-    return resolve_alias(t)->kind == TYPE_F32 ? 24 : 53;
+    Type *resolved = resolve_alias(t);
+    return resolved && resolved->kind == TYPE_F32 ? 24 : 53;
 }
 
 int float_holds_integer_type(Type *float_type, Type *integer_type)
@@ -951,6 +977,12 @@ int is_discard(ASTNode *node)
 {
     return node && node->kind == NODE_VAR_DECL && node->var_decl.name &&
            strcmp(node->var_decl.name, "_") == 0;
+}
+
+int for_range_counts_down(ASTNode *node)
+{
+    ASTNode *step = node->for_range.step;
+    return step && step->kind == NODE_EXPR_UNARY && step->unary.op == OP_NEG;
 }
 
 int is_composite_expression(ASTNode *node)
@@ -1359,70 +1391,14 @@ static char *type_spelling_impl(Type *t, TypeSpelling spelling, WrittenNameLooku
 
     case TYPE_FUNCTION:
     {
-        if (t->is_raw)
-        {
-            // fn*(Args)->Ret
-            char *ret = type_spelling(t->inner, spelling, lookup, context);
-            char *res = xmalloc(strlen(ret) + 64);
-            snprintf(res, strlen(ret) + 64, "fn*(");
-
-            for (int i = 0; i < t->count; i++)
-            {
-                if (i > 0)
-                {
-                    char *tmp = xmalloc(strlen(res) + 3);
-                    snprintf(tmp, strlen(res) + 3, "%s, ", res);
-                    zfree(res);
-                    res = tmp;
-                }
-                char *arg = type_spelling(t->args[i], spelling, lookup, context);
-                char *tmp = xmalloc(strlen(res) + strlen(arg) + 1);
-                sprintf(tmp, "%s%s", res, arg); /* safe */
-                zfree(res);
-                res = tmp;
-                zfree(arg);
-            }
-            if (t->is_varargs)
-            {
-                char *tmp = xmalloc(strlen(res) + 6);
-                sprintf(tmp, "%s, ...", res); /* safe */
-                zfree(res);
-                res = tmp;
-            }
-            char *tmp = xmalloc(strlen(res) + strlen(ret) + 6); // ) -> Ret
-            sprintf(tmp, "%s) -> %s", res, ret);                /* safe */
-            zfree(res);
-            res = tmp;
-            zfree(ret);
-            return res;
-        }
-
-        // fn(Args) -> Ret
+        // fn*(Args) -> Ret for a function pointer, fn(Args) -> Ret for a closure. The
+        // parameters are spelled once each (they were copied again for every parameter).
         char *ret = type_spelling(t->inner, spelling, lookup, context);
-        char *res = xmalloc(strlen(ret) + 64);
-        snprintf(res, strlen(ret) + 64, "fn(");
-
-        for (int i = 0; i < t->count; i++)
-        {
-            if (i > 0)
-            {
-                char *tmp = xmalloc(strlen(res) + 3);
-                snprintf(tmp, strlen(res) + 3, "%s, ", res);
-                zfree(res);
-                res = tmp;
-            }
-            char *arg = type_spelling(t->args[i], spelling, lookup, context);
-            char *tmp = xmalloc(strlen(res) + strlen(arg) + 1);
-            sprintf(tmp, "%s%s", res, arg); /* safe */
-            zfree(res);
-            res = tmp;
-            zfree(arg);
-        }
-        char *tmp = xmalloc(strlen(res) + strlen(ret) + 6); // ) -> Ret
-        sprintf(tmp, "%s) -> %s", res, ret);                /* safe */
-        zfree(res);
-        res = tmp;
-        zfree(ret);
+        char *args = type_spelling_list(t->args, t->count, spelling, lookup, context);
+        const char *varargs = t->is_raw && t->is_varargs ? ", ..." : "";
+        size_t size = strlen(args) + strlen(varargs) + strlen(ret) + sizeof("fn*() -> ");
+        char *res = xmalloc(size);
+        snprintf(res, size, "%s(%s%s) -> %s", t->is_raw ? "fn*" : "fn", args, varargs, ret);
         return res;
     }
 
@@ -1765,6 +1741,15 @@ char *function_c_name(ASTNode *fn)
         args[i] = type_mangle_spelling(fn->func.instance_args[i]);
     }
     return mangle_generic_name(base, args, fn->func.instance_arg_count);
+}
+
+char *variable_c_name(ASTNode *decl)
+{
+    if (!decl || !decl->var_decl.name || !decl->var_decl.is_module_prefixed)
+    {
+        return decl ? decl->var_decl.name : NULL;
+    }
+    return mangle_module_symbol(decl->var_decl.module_prefix, decl->var_decl.name);
 }
 
 char *method_c_name(ASTNode *fn)

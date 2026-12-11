@@ -1,0 +1,18 @@
+// types: a constant of a u64 with its top bit set folds as C computes it: `>>` shifts in zeros,
+// and `/`, `%` and the comparisons are unsigned. They were computed as on a negative i64.
+def BIG: u64 = 0x8000000000000000;
+def SHIFTED: u64 = BIG >> 4;
+def HALF: u64 = BIG / 2;
+def REST: u64 = BIG % 3;
+def BELOW_ONE: bool = BIG < 1;
+def MAX_U64 = 18446744073709551615;
+
+test "u64 constants fold as at run time" {
+    let big: u64 = 0x8000000000000000;
+    assert(SHIFTED == big >> 4, ">> shifts in zeros");
+    assert(HALF == big / 2, "/ is unsigned");
+    assert(REST == big % 3, "% is unsigned");
+    assert(BELOW_ONE == (big < 1), "< is unsigned");
+    let max: u64 = MAX_U64;
+    assert(max == 18446744073709551615, "an untyped def of the largest u64 keeps it");
+}

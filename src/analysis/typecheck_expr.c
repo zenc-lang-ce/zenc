@@ -277,26 +277,7 @@ static void misra_check_constant_wrap(TypeChecker *tc, ASTNode *node, Type *targ
     {
         return;
     }
-    long long res = op == OP_ADD ? lval + rval : op == OP_SUB ? lval - rval : lval * rval;
-    misra_check_unsigned_wrap(tc->pctx, op, lval, rval, res, target, node->token);
-}
-
-// The variable whose own storage an assignment to `place` writes: `v`, or `v` for a field or an
-// element of it, at any depth. NULL when the place is reached through a pointer (`*p`, `p.f`
-// with a pointer `p`), which writes where the pointer points.
-static ASTNode *written_variable(ASTNode *place)
-{
-    while (place && (place->kind == NODE_EXPR_MEMBER || place->kind == NODE_EXPR_INDEX))
-    {
-        ASTNode *holder =
-            place->kind == NODE_EXPR_MEMBER ? place->member.target : place->index.array;
-        if (!holder || is_pointer_type(holder->type_info))
-        {
-            return NULL;
-        }
-        place = holder;
-    }
-    return place && place->kind == NODE_EXPR_VAR ? place : NULL;
+    misra_check_unsigned_wrap(tc->pctx, op, lval, rval, target, node->token);
 }
 
 // `v[i] = x` on a struct with a `set` method (index_method) is the call `v.set(i, x)`, the
@@ -342,16 +323,20 @@ static int rewrite_index_set(TypeChecker *tc, ASTNode *node, int depth)
 }
 
 // Whether a value of type `t` (resolved) is a pointer, or a string, which C compares with null.
+// Whether `t` holds an address, so a null pointer constant is one of its values: a pointer, a
+// string or a function pointer.
 static int is_pointer_like(Type *t)
 {
-    return t && (t->kind == TYPE_POINTER || t->kind == TYPE_STRING);
+    return t && (t->kind == TYPE_POINTER || t->kind == TYPE_STRING || t->kind == TYPE_FUNCTION);
 }
 
-// Whether `e` is the literal 0: compared with a pointer, it is null.
+// Whether `e` is a null pointer constant, `null` or the literal 0: compared with a pointer, or
+// where one is expected, it is null.
 static int is_null_literal(ASTNode *e)
 {
-    return e && e->kind == NODE_EXPR_LITERAL && e->literal.kind == LITERAL_INT &&
-           e->literal.int_val == 0;
+    return e && e->kind == NODE_EXPR_LITERAL &&
+           (e->literal.kind == LITERAL_NULL ||
+            (e->literal.kind == LITERAL_INT && e->literal.int_val == 0));
 }
 
 void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
@@ -488,6 +473,30 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
     // Assignment Logic for Moves (and type compatibility)
     if (binop == OP_ASSIGN)
     {
+        // Only a place can be assigned (`x op= y` is `x = x op y` here too): a literal, a call's
+        // result or a constant (a `def` is its value) has none, and C rejects the assignment.
+        ASTNode *assigned = node->binary.left;
+        if (!expr_has_address(tc->pctx, assigned))
+        {
+            // A name or a literal by its text (a `def` is read as its value, at its name); a
+            // longer expression by where it starts.
+            char msg[MAX_SHORT_MSG_LEN];
+            if ((assigned->kind == NODE_EXPR_LITERAL || assigned->kind == NODE_EXPR_VAR) &&
+                assigned->token.start && assigned->token.len <= 60)
+            {
+                snprintf(msg, sizeof(msg),
+                         "Cannot assign to '%.*s': only a variable, a field, an element or "
+                         "'*p' can be assigned",
+                         (int)assigned->token.len, assigned->token.start);
+            }
+            else
+            {
+                snprintf(msg, sizeof(msg),
+                         "Cannot assign to this expression: only a variable, a field, an "
+                         "element or '*p' can be assigned");
+            }
+            tc_error(tc, assigned->token, msg);
+        }
         // Check type compatibility for assignment
         if (left_type && right_type)
         {
@@ -498,19 +507,11 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
             place_type->lifetime_depth = tc_storage_depth(tc, node->binary.left);
             check_type_compatibility(tc, place_type, right_type, node->binary.right->token,
                                      node->binary.right, 0);
-            // A variable points as deep as any value assigned to it, also to a field or an
-            // element of it that is part of it (not reached through a pointer). Its symbol gets
-            // its own copy of the type: a parameter's is the signature's.
-            ASTNode *written = written_variable(node->binary.left);
-            if (written && right_type)
+            // The value may take the type of the place (`null`): what follows reads that one.
+            right_type = node->binary.right->type_info;
+            if (right_type)
             {
-                ZenSymbol *var = tc_lookup(tc, written->var_ref.name);
-                if (var && var->type_info &&
-                    right_type->lifetime_depth > var->type_info->lifetime_depth)
-                {
-                    var->type_info = type_clone(var->type_info);
-                    var->type_info->lifetime_depth = right_type->lifetime_depth;
-                }
+                tc_points_as_deep(tc, node->binary.left, right_type->lifetime_depth);
             }
 
             // Mark LHS as written to
@@ -771,7 +772,7 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
                 int pointer_and_void_pointer =
                     (is_void_pointer(left_type) && right_resolved->kind == TYPE_POINTER) ||
                     (is_void_pointer(right_type) && left_resolved->kind == TYPE_POINTER);
-                // A pointer or a string compared with the literal 0 compares it with null.
+                // A pointer, a string or a function pointer compared with `null` or the literal 0.
                 int pointer_and_null =
                     (is_pointer_like(left_resolved) && is_null_literal(node->binary.right)) ||
                     (is_pointer_like(right_resolved) && is_null_literal(node->binary.left));
@@ -1043,6 +1044,37 @@ static int is_untyped_constant(ASTNode *node, Type *target)
     }
 }
 
+// The array literal `literal` takes its type from `expected`, the type it was found to fit: the
+// array itself, or an array of what a pointer points to or of a slice's elements. Its own type
+// comes from its first element, and an integer fits another integer's place (`[1, 2]` where a
+// `[u8; 2]` or a `u8*` is expected): codegen writes the array with the type it has here.
+static void array_literal_takes(ASTNode *literal, Type *expected)
+{
+    Type *own = resolve_alias(literal->type_info);
+    Type *resolved = resolve_alias(expected);
+    if (!own || own->kind != TYPE_ARRAY || !literal->array_literal.elements)
+    {
+        return;
+    }
+    if (resolved->kind == TYPE_ARRAY)
+    {
+        literal->type_info = expected;
+        return;
+    }
+    Type *element = slice_element(resolved);
+    if (!element)
+    {
+        element = pointee_of(resolved);
+    }
+    if (!element || resolve_alias(element)->kind == TYPE_VOID)
+    {
+        return;
+    }
+    Type *array = type_new_array(element, own->array_size);
+    array->lifetime_depth = own->lifetime_depth;
+    literal->type_info = array;
+}
+
 // Each element of the array literal `literal` against the element type `element`, one by one.
 static int check_elements_against(TypeChecker *tc, Type *element, ASTNode *literal, int is_call_arg)
 {
@@ -1068,14 +1100,8 @@ static int check_array_as_slice(TypeChecker *tc, Type *target, Type *value, Toke
         {
             return 0;
         }
-        // Its elements took the slice's element type: so does the literal, an array of it.
-        if (value_node->array_literal.elements)
-        {
-            Type *array = type_new(TYPE_ARRAY);
-            array->inner = slice_elem;
-            array->array_size = resolve_alias(value)->array_size;
-            value_node->type_info = array;
-        }
+        // The literal is an array of the slice's elements, before it becomes the slice's operand.
+        array_literal_takes(value_node, target);
     }
     else if (!check_type_compatibility(tc, slice_elem, resolve_alias(value)->inner, t, NULL,
                                        is_call_arg))
@@ -1089,22 +1115,34 @@ static int check_array_as_slice(TypeChecker *tc, Type *target, Type *value, Toke
     return 1;
 }
 
-// Whether the integer constant `value` keeps its value in the integer type `t`.
-// A type of 64 bits or more, or of unknown width, takes any constant: the folded
-// value is a long long, which cannot tell -1 from 0xFFFFFFFFFFFFFFFF.
-static int integer_constant_fits(long long value, Type *t)
+// Whether the integer constant `value`, the folded value of `node`, keeps its value in the integer
+// type `t` (of unknown width: any constant).
+static int integer_constant_fits(long long value, ASTNode *node, Type *t)
 {
     int width = integer_type_width(t);
-    if (width <= 0 || width >= 64)
+    if (width <= 0)
     {
         return 1;
     }
+    int huge = const_int_is_huge(node, value);
     if (is_signed_type(t))
     {
+        if (huge)
+        {
+            return width > 64;
+        }
+        if (width >= 64)
+        {
+            return 1;
+        }
         long long limit = 1LL << (width - 1);
         return value >= -limit && value < limit;
     }
-    return value >= 0 && value < (1LL << width);
+    if (value < 0)
+    {
+        return huge && width >= 64;
+    }
+    return width >= 64 || (unsigned long long)value < (1ULL << width);
 }
 
 // An integer `value` converted to the integer or float type `target`: it keeps its value when
@@ -1128,7 +1166,7 @@ static void check_integer_conversion(TypeChecker *tc, Type *target, Type *value,
         to_float
             ? (is_constant ? float_holds_integer(target, constant)
                            : float_holds_integer_type(target, value))
-            : (is_constant ? integer_constant_fits(constant, to)
+            : (is_constant ? integer_constant_fits(constant, value_node, to)
                            : !(target_width > 0 && value_width > 0 && target_width < value_width));
     if (keeps)
     {
@@ -1145,8 +1183,17 @@ static void check_integer_conversion(TypeChecker *tc, Type *target, Type *value,
     }
     else if (is_constant)
     {
-        snprintf(msg, sizeof(msg), "Integer constant %lld does not fit in '%s' (%d-bit)", constant,
-                 t_str, target_width);
+        // A value of 2^63 or more by its value, not by its bits as a long long.
+        if (const_int_is_huge(value_node, constant))
+        {
+            snprintf(msg, sizeof(msg), "Integer constant %llu does not fit in '%s' (%d-bit)",
+                     (unsigned long long)constant, t_str, target_width);
+        }
+        else
+        {
+            snprintf(msg, sizeof(msg), "Integer constant %lld does not fit in '%s' (%d-bit)",
+                     constant, t_str, target_width);
+        }
     }
     else
     {
@@ -1159,8 +1206,25 @@ static void check_integer_conversion(TypeChecker *tc, Type *target, Type *value,
     zfree(v_str);
 }
 
-int check_type_compatibility(TypeChecker *tc, Type *target, Type *value, Token t,
-                             ASTNode *value_node, int is_call_arg)
+// A value stored in a place that lives at `place_depth`: a pointer must not point into a scope
+// shorter than the place (a higher depth is a shorter scope). 0 when it does, after the error.
+int tc_check_stored_depth(TypeChecker *tc, int place_depth, Type *value, Token t)
+{
+    Type *resolved = resolve_alias(value);
+    if (!resolved || resolved->kind != TYPE_POINTER || place_depth >= resolved->lifetime_depth)
+    {
+        return 1;
+    }
+    const char *hints[] = {"The source pointer belongs to a child scope and will become "
+                           "invalid when that scope ends.",
+                           "Consider copying the value instead of taking a reference.", NULL};
+    tc_escape_error(tc, t, "Escape analysis error: pointer assigned to a location that outlives it",
+                    hints);
+    return 0;
+}
+
+static int check_compatibility(TypeChecker *tc, Type *target, Type *value, Token t,
+                               ASTNode *value_node, int is_call_arg)
 {
     if (!target || !value)
     {
@@ -1190,6 +1254,31 @@ int check_type_compatibility(TypeChecker *tc, Type *target, Type *value, Token t
         }
         value = target;
         resolved_value = resolved_target;
+    }
+
+    // `null` is the null pointer constant of every pointer type, as the literal 0 is below, and
+    // takes the type expected, as an untyped constant does above. It converts nothing, so no
+    // MISRA rule on pointer conversions (11.3, 11.5, 11.9) is about it, here or later.
+    if (value_node && value_node->kind == NODE_EXPR_LITERAL &&
+        value_node->literal.kind == LITERAL_NULL && is_pointer_like(resolved_target))
+    {
+        value_node->type_info = target;
+        return 1;
+    }
+    // Nothing else holds it: `let x: int = null;` is not a 0 (C rejects it too).
+    if (value_node && value_node->kind == NODE_EXPR_LITERAL &&
+        value_node->literal.kind == LITERAL_NULL && resolved_target->kind != TYPE_GENERIC &&
+        resolved_target->kind != TYPE_UNKNOWN)
+    {
+        char *t_str = zen_c_type_spelling(tc->pctx, target);
+        char msg[MAX_SHORT_MSG_LEN];
+        snprintf(msg, sizeof(msg), "'null' is not a value of '%s'", t_str);
+        const char *hints[] = {
+            "'null' is the null pointer: only a pointer, a string or a function pointer holds it",
+            NULL};
+        tc_error_with_hints(tc, t, msg, hints);
+        zfree(t_str);
+        return 0;
     }
 
     // MISRA Pointer & Constant Checks (Rules 11.5, 11.9, etc.)
@@ -1227,21 +1316,9 @@ int check_type_compatibility(TypeChecker *tc, Type *target, Type *value, Token t
     }
 
     if (!is_call_arg && resolved_target->kind == TYPE_POINTER &&
-        resolved_value->kind == TYPE_POINTER)
+        !tc_check_stored_depth(tc, resolved_target->lifetime_depth, value, t))
     {
-        // Higher depth = shorter scope.
-        if (resolved_target->lifetime_depth < resolved_value->lifetime_depth)
-        {
-            char msg[MAX_ERROR_MSG_LEN];
-            snprintf(msg, sizeof(msg),
-                     "Escape analysis error: pointer assigned to a location that outlives it");
-            const char *hints[] = {"The source pointer belongs to a child scope and will become "
-                                   "invalid when that scope ends.",
-                                   "Consider copying the value instead of taking a reference.",
-                                   NULL};
-            tc_escape_error(tc, t, msg, hints);
-            return 0;
-        }
+        return 0;
     }
 
     // Fast path: exact match (the MISRA pointer checks ran above)
@@ -1315,7 +1392,7 @@ int check_type_compatibility(TypeChecker *tc, Type *target, Type *value, Token t
     }
 
     // An array literal where an array of its size is expected: each element against the element
-    // type (a constant takes it), and the literal takes the array type.
+    // type (a constant takes it).
     if (value_node && value_node->kind == NODE_EXPR_ARRAY_LITERAL &&
         resolved_target->kind == TYPE_ARRAY && resolved_value->kind == TYPE_ARRAY &&
         resolved_target->inner && resolved_target->array_size == resolved_value->array_size)
@@ -1324,7 +1401,6 @@ int check_type_compatibility(TypeChecker *tc, Type *target, Type *value, Token t
         {
             return 0;
         }
-        value_node->type_info = target;
         return 1;
     }
 
@@ -1392,6 +1468,21 @@ int check_type_compatibility(TypeChecker *tc, Type *target, Type *value, Token t
     zfree(t_str);
     zfree(v_str);
     return 0;
+}
+
+int check_type_compatibility(TypeChecker *tc, Type *target, Type *value, Token t,
+                             ASTNode *value_node, int is_call_arg)
+{
+    if (!check_compatibility(tc, target, value, t, value_node, is_call_arg))
+    {
+        return 0;
+    }
+    // Whatever rule accepted it, an array literal has the type expected from here on.
+    if (target && value && value_node && value_node->kind == NODE_EXPR_ARRAY_LITERAL)
+    {
+        array_literal_takes(value_node, target);
+    }
+    return 1;
 }
 
 // A name no scope declares and that is not of C: an undefined variable or, where a call calls
@@ -1557,6 +1648,9 @@ void check_expr_literal(TypeChecker *tc, ASTNode *node)
         break;
     case LITERAL_BOOL:
         node->type_info = type_new(TYPE_BOOL);
+        break;
+    case LITERAL_NULL:
+        node->type_info = type_new_ptr(type_new(TYPE_VOID));
         break;
     default:
         break;

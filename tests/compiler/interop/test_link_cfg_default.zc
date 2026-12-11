@@ -1,0 +1,40 @@
+// @cfg on a @link, without the flag: see test_link_cfg.zc.
+
+// Two files that define one function, each under its condition: both linked would be a
+// duplicate definition, and only the last one linked would ignore the flag.
+@cfg(LINK_CFG_ON)
+@link("tests/compiler/interop/_link_cfg_a.c")
+@cfg(not(LINK_CFG_ON))
+@link("tests/compiler/interop/_link_cfg_b.c")
+
+// Never defined: the file is not compiled and need not exist.
+@cfg(LINK_CFG_NEVER)
+@link("tests/compiler/interop/_link_cfg_no_such_file.c")
+@cfg(all(LINK_CFG_ON, LINK_CFG_NEVER))
+@link("tests/compiler/interop/_link_cfg_no_such_file.c")
+
+// Two @link lines in a row: each file is linked. test_link_helper.c is test_link.zc's.
+@link("tests/compiler/interop/_link_cfg_more.c")
+@link("tests/compiler/interop/test_link_helper.c")
+
+// A @link ends its attributes: what follows it has its own. A @cfg written after a @link is
+// the next declaration's, not the link's: the file is linked whatever the condition, and the
+// function is not compiled (it calls one that no file defines).
+extern fn link_cfg_not_defined() -> int;
+@link("tests/compiler/interop/_link_cfg_then.c")
+@cfg(LINK_CFG_NEVER)
+fn link_cfg_gone() -> int {
+    return link_cfg_not_defined();
+}
+
+extern fn link_cfg_pick() -> int;
+extern fn link_cfg_more() -> int;
+extern fn link_cfg_then() -> int;
+extern fn link_helper_neg(x: int) -> int;
+
+test "link_cfg_default" {
+    assert(link_cfg_pick() == 2, "the file linked should be the one for no flag");
+    assert(link_cfg_more() == 3, "the first of two @link lines should be linked");
+    assert(link_helper_neg(4) == -4, "the second of two @link lines should be linked");
+    assert(link_cfg_then() == 5, "a @link before another declaration's attributes should be linked");
+}

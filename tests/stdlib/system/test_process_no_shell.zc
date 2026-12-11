@@ -1,0 +1,26 @@
+// stdlib/system: Command runs the program with its arguments as they are, without a shell. An
+// argument with shell characters ran them, and one with spaces became several; the exit code was
+// the wait status of pclose/system (256 for an exit of 1).
+import "std/process.zc"
+import "std/string.zc"
+
+test "arguments reach the program as they are" {
+    let cmd = Command::new("printf");
+    cmd.arg("%s|").arg("a b").arg("$(echo injected);echo x");
+    let out = cmd.output();
+    assert(out.exit_code == 0, "printf runs");
+    assert(out.std_out.eq_str("a b|$(echo injected);echo x|"), "no word splitting, no shell");
+}
+
+test "the exit code is the program's" {
+    let cmd = Command::new("sh");
+    cmd.arg("-c").arg("exit 3");
+    assert(cmd.status() == 3, "status gives the exit code");
+    let out = cmd.output();
+    assert(out.exit_code == 3, "output gives it too");
+}
+
+test "a program that does not exist" {
+    let cmd = Command::new("zc-no-such-program-here");
+    assert(cmd.status() == -1, "it cannot be started");
+}

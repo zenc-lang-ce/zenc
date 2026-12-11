@@ -1,0 +1,112 @@
+// stdlib: String's UTF-8 methods on bytes that are not a whole code point
+import "std/string.zc"
+import "std/utf8.zc"
+
+fn _runes_of_chars(s: String*) -> Vec<rune> {
+    let v = Vec<rune>::new();
+    let it = s.chars();
+    while (true) {
+        let o = it.next();
+        if (o.is_none()) break;
+        v.push(o.unwrap());
+    }
+    return v;
+}
+
+test "a code point cut short at the end reads as one U+FFFD" {
+    let s = String::new("ab\xE4\xB8");
+    defer { s.free(); }
+
+    assert(s.utf8_len() == 3, "utf8_len");
+    assert((u32)s.utf8_get(2) == 0xFFFD, "utf8_get");
+
+    let at = s.utf8_at(2);
+    defer { at.free(); }
+    assert(at.length() == 2, "utf8_at takes both bytes");
+    assert((byte)at.c_str()[0] == 0xE4 && (byte)at.c_str()[1] == 0xB8, "utf8_at bytes");
+
+    let rs = s.runes();
+    defer { rs.free(); }
+    assert(rs.len == 3, "runes len");
+    assert((u32)rs.get(2) == 0xFFFD, "runes last");
+
+    let cs = _runes_of_chars(&s);
+    defer { cs.free(); }
+    assert(cs.len == 3, "chars count");
+    assert((u32)cs.get(2) == 0xFFFD, "chars last");
+
+    let sub = s.utf8_substr(1, 5);
+    defer { sub.free(); }
+    assert(sub.length() == 3, "utf8_substr stops at the end");
+}
+
+test "insert_rune and remove_rune_at keep the string terminated" {
+    let t = String::new("ab\xE4\xB8");
+    defer { t.free(); }
+    t.insert_rune(3, (rune)'X');
+    assert(t.length() == 5, "insert_rune length");
+    assert(t.c_str()[4] == 'X' && t.c_str()[5] == 0, "insert_rune appends after the cut code point");
+
+    let u = String::new("ab\xE4\xB8");
+    defer { u.free(); }
+    let r = u.remove_rune_at(2);
+    assert((u32)r == 0xFFFD, "remove_rune_at returns U+FFFD");
+    u.append_c("XY");
+    assert(strcmp(u.c_str(), "abXY") == 0, "remove_rune_at removes both bytes");
+}
+
+test "other code points cut short at the end" {
+    let two = String::new("ab\xC3");
+    defer { two.free(); }
+    assert(two.utf8_len() == 3, "2-byte lead alone");
+    assert((u32)two.utf8_get(2) == 0xFFFD, "2-byte lead alone reads U+FFFD");
+
+    let four = String::new("ab\xF0\x9F\x98");
+    defer { four.free(); }
+    assert(four.utf8_len() == 3, "4-byte code point with 3 bytes");
+    let at = four.utf8_at(2);
+    defer { at.free(); }
+    assert(at.length() == 3, "utf8_at takes the 3 bytes");
+}
+
+test "a cut code point does not take the bytes that follow it" {
+    let s = String::new("ab\xE4z");
+    defer { s.free(); }
+    assert(s.utf8_len() == 4, "utf8_len");
+    assert((u32)s.utf8_get(2) == 0xFFFD, "cut code point");
+    assert((u32)s.utf8_get(3) == (u32)'z', "next byte");
+
+    let m = String::new("\xE4pq");
+    defer { m.free(); }
+    let cs = _runes_of_chars(&m);
+    defer { cs.free(); }
+    assert(cs.len == 3, "cut code point at the start");
+    assert((u32)cs.get(0) == 0xFFFD && (u32)cs.get(1) == (u32)'p' && (u32)cs.get(2) == (u32)'q', "chars");
+
+    let lead = String::new("\xE4\xE4\xB8\x80");
+    defer { lead.free(); }
+    assert(lead.utf8_len() == 2, "a lead byte followed by a whole code point");
+    assert((u32)lead.utf8_get(0) == 0xFFFD, "first reads U+FFFD");
+    assert((u32)lead.utf8_get(1) == 0x4E00, "second reads U+4E00");
+    let removed = lead.remove_rune_at(0);
+    assert((u32)removed == 0xFFFD, "remove_rune_at removes the lead byte");
+    assert(lead.length() == 3 && (u32)lead.utf8_get(0) == 0x4E00, "the whole code point stays");
+}
+
+test "a byte that cannot start a code point reads as U+FFFD" {
+    let s = String::new("\xB8p\xF8");
+    defer { s.free(); }
+    let rs = s.runes();
+    defer { rs.free(); }
+    assert(rs.len == 3, "runes len");
+    assert((u32)rs.get(0) == 0xFFFD && (u32)rs.get(1) == (u32)'p' && (u32)rs.get(2) == 0xFFFD, "runes");
+}
+
+test "Utf8::decode consumes the bytes of the code point it reads" {
+    let n: usize = 0;
+    assert((u32)Utf8::decode("\xE4\xB8\x80", 3, &n) == 0x4E00 && n == 3, "whole code point");
+    assert((u32)Utf8::decode("\xE4\xB8", 2, &n) == 0xFFFD && n == 2, "cut at the end");
+    assert((u32)Utf8::decode("\xE4zz", 3, &n) == 0xFFFD && n == 1, "cut before ASCII");
+    assert((u32)Utf8::decode("\xB8", 1, &n) == 0xFFFD && n == 1, "continuation byte alone");
+    assert((u32)Utf8::decode("z", 1, &n) == (u32)'z' && n == 1, "ASCII");
+}

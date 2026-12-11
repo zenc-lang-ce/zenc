@@ -1,0 +1,14 @@
+   Compiling tests/compiler/diagnostics_output/unterminated_attribute_string.zc...
+error: unterminated string literal
+  --> tests/compiler/diagnostics_output/unterminated_attribute_string.zc:3:13
+   |
+3  | @deprecated("
+   |             ^ here
+   |
+error: Expected ) after deprecated message
+  --> tests/compiler/diagnostics_output/unterminated_attribute_string.zc:3:14
+   |
+3  | @deprecated("
+   |              ^ here
+   |
+[exit 1]

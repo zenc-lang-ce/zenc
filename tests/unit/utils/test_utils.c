@@ -2,6 +2,7 @@
 // Unit tests of src/utils/utils.c.
 #include "utils/utils.h"
 #include "parser/parser.h"
+#include "utils/cmd.h"
 #include <string.h>
 #include "unit_test.h"
 
@@ -99,4 +100,73 @@ UTEST(scan_build_directives, a_path_longer_than_the_flags_is_cut_safely)
     ZenCompiler *c = scan(src);
     ASSERT_LT(strlen(c->cflags), sizeof(c->cflags));
     ASSERT_EQ(0, strncmp(c->cflags, "-I/aaa", 6));
+}
+
+UTEST(xmalloc, costs_its_size_and_one_header)
+{
+    // The size is kept once, in the 16 bytes before the block that xrealloc reads; it was kept
+    // twice, in 32.
+    size_t before = g_arena.total_alloc;
+    char *p = xmalloc(100);
+    ASSERT_TRUE(p != NULL);
+    ASSERT_EQ(before + 100 + 16, g_arena.total_alloc);
+}
+
+UTEST(xrealloc, keeps_the_contents)
+{
+    char *p = xmalloc(4);
+    memcpy(p, "abc", 4);
+    char *q = xrealloc(p, 64);
+    ASSERT_STREQ("abc", q);
+    ASSERT_TRUE(xrealloc(q, 8) == q);
+}
+
+UTEST(xcalloc, gives_zeroed_memory)
+{
+    int *values = xcalloc(8, sizeof(int));
+    for (int i = 0; i < 8; i++)
+    {
+        ASSERT_EQ(0, values[i]);
+    }
+}
+
+// The flags in `flags`, split as the command that runs the C compiler splits them, joined
+// with '|'.
+static void split_flags(const char *flags, char *out, size_t size)
+{
+    ArgList args;
+    arg_list_init(&args);
+    arg_list_add_from_string(&args, flags);
+    out[0] = '\0';
+    for (size_t i = 0; i < args.count; i++)
+    {
+        if (i > 0)
+        {
+            strncat(out, "|", size - strlen(out) - 1);
+        }
+        strncat(out, args.args[i], size - strlen(out) - 1);
+    }
+    arg_list_free(&args);
+}
+
+UTEST(append_flag, a_flag_with_spaces_stays_one_argument)
+{
+    char flags[256] = "-Wall";
+    char split[256];
+    append_flag(flags, sizeof(flags), "-I", "my dir");
+    append_flag(flags, sizeof(flags), "-DGREETING=\"hello world\"", NULL);
+    append_flag(flags, sizeof(flags), "-I", "C:\\my dir\\");
+    append_flag(flags, sizeof(flags), "-O2", NULL);
+    split_flags(flags, split, sizeof(split));
+    ASSERT_STREQ("-Wall|-Imy dir|-DGREETING=\"hello world\"|-IC:\\my dir\\|-O2", split);
+}
+
+UTEST(append_flag_list, keeps_several_flags_apart)
+{
+    char flags[256] = "";
+    char split[256];
+    append_flag_list(flags, sizeof(flags), "-lm -lpthread");
+    append_flag_list(flags, sizeof(flags), "-framework Cocoa");
+    split_flags(flags, split, sizeof(split));
+    ASSERT_STREQ("-lm|-lpthread|-framework|Cocoa", split);
 }

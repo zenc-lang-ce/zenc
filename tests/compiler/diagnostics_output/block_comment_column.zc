@@ -1,0 +1,10 @@
+// ARGS: check
+// The column of what follows a block comment on its line counts the comment's delimiters.
+fn main() -> int {
+    /* one */ let a = first;
+    /* one */ /* two */ let b = second;
+    /* over
+       two lines */ let c = third;
+    let d = /* inside */ fourth;
+    return 0;
+}

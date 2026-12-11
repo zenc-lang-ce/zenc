@@ -37,6 +37,8 @@ ASTNode *parse_enum(ParserContext *ctx, Lexer *l, const char *link_name, int is_
 
     ASTNode *h = 0, *tl = 0;
     int v = 0;
+    // The variant whose value waits for a constant, which the variants after it count on from.
+    PendingConstant *counts_from = NULL;
     char *ename = token_strdup(n); // Store enum name
 
     // In a module parsed with a prefix (imported with an alias, one by one or as `*`), the enum
@@ -54,6 +56,24 @@ ASTNode *parse_enum(ParserContext *ctx, Lexer *l, const char *link_name, int is_
         ename = prefixed_name;
     }
 
+    ASTNode *node = ast_create(NODE_ENUM);
+    node->token = n;
+    node->enm.name = own_name;
+    node->enm.module_prefix = ctx->imports.current_module_prefix;
+    node->enm.is_module_prefixed = prefixed_name != NULL;
+    node->enm.written_name = written_name;
+    node->enm.written_link_name = link_name ? xstrdup(link_name) : NULL;
+    node->link_name = definition_link_name(ctx, link_name, ename);
+    node->type_info = type_new_enum(ename);
+    node->enm.is_export = is_export;
+    if (gp)
+    {
+        node->enm.generic_params = xmalloc(sizeof(char *));
+        node->enm.generic_params[0] = gp;
+        node->enm.generic_param_count = 1;
+        node->enm.is_template = 1;
+    }
+
     while (1)
     {
         skip_comments(l);
@@ -62,11 +82,6 @@ ASTNode *parse_enum(ParserContext *ctx, Lexer *l, const char *link_name, int is_
         {
             lexer_next(l);
             break;
-        }
-        if (t.kind == TOK_COMMA)
-        {
-            lexer_next(l);
-            continue;
         }
         if (t.kind == TOK_EOF)
         {
@@ -120,25 +135,38 @@ ASTNode *parse_enum(ParserContext *ctx, Lexer *l, const char *link_name, int is_
                 }
             }
 
-            // Explicit value: `Ok = 200`. It must be known before the variant is
-            // registered, since match and constant folding read the registered tag.
+            // Explicit value: `Ok = 200`.
+            PendingConstant *waiting_value = NULL;
             if (lexer_peek(l).kind == TOK_OP && is_token(lexer_peek(l), "="))
             {
                 lexer_next(l);
                 Token value_tok = lexer_peek(l);
+                Lexer value_start = *l;
                 ASTNode *value_expr = parse_constant_expression(ctx, l);
                 long long value = 0;
-                if (!value_expr || !eval_const_int_expr(value_expr, ctx, &value))
+                counts_from = NULL;
+                if (value_expr && eval_const_int_expr(value_expr, ctx, &value))
+                {
+                    if (value < INT_MIN || value > INT_MAX)
+                    {
+                        zpanic_at(value_tok, "Enum variant value %lld does not fit in an 'int'",
+                                  value);
+                        return NULL;
+                    }
+                    v = (int)value;
+                }
+                else if (value_expr && !ctx->declarations_read)
+                {
+                    // It names a constant without a value yet (a `def`, whose value is read
+                    // once every declaration is): the variant takes its value then.
+                    waiting_value =
+                        wait_for_constant(ctx, value_expr, NULL, NULL, value_tok, &value_start);
+                }
+                else
                 {
                     zpanic_at(value_tok, "Enum variant value must be a constant integer");
                     return NULL;
                 }
-                if (value < INT_MIN || value > INT_MAX)
-                {
-                    zpanic_at(value_tok, "Enum variant value %lld does not fit in an 'int'", value);
-                    return NULL;
-                }
-                v = (int)value;
             }
 
             ASTNode *va = ast_create(NODE_ENUM_VARIANT);
@@ -149,38 +177,27 @@ ASTNode *parse_enum(ParserContext *ctx, Lexer *l, const char *link_name, int is_
             va->variant.payload = payload; // Store Type*
             va->variant.payload_count = tuple_count ? tuple_count : (payload ? 1 : 0);
 
-            // Register Variant (Mangled name to avoid collisions: Result_Ok). The
-            // constructor is named after the enum; with @link_name, C calls it by that name.
-            char *mangled = mangle_variant_symbol(ename, vname);
-            char *c_mangled = link_name ? mangle_variant_symbol(link_name, vname) : mangled;
-            register_enum_variant(ctx, vname, ename, va->variant.tag_id);
-
-            // Register Constructor Function Signature
-            if (payload && !gp) // Only for non-generic enums for now
+            // A variant whose value waits, and the ones that count on from it, have no value
+            // yet (resolve_pending_constants gives it).
+            if (waiting_value)
             {
-                if (payload->kind == TYPE_TUPLE)
-                {
-                    Type *ret_t = type_new_enum(ename);
-
-                    // We can reuse the tuple_types collected during parsing!
-                    register_func(ctx, ctx->current_scope, mangled, tuple_count, NULL, tuple_types,
-                                  ret_t, 0, c_mangled, va->variant.name, vt, is_export);
-                }
-                else
-                {
-                    Type **at = xmalloc(sizeof(Type *));
-                    at[0] = payload;
-                    Type *ret_t = type_new_enum(ename);
-                    register_func(ctx, ctx->current_scope, mangled, 1, NULL, at, ret_t, 0,
-                                  c_mangled, va->variant.name, vt, is_export);
-                }
+                waiting_value->variant = va;
+                waiting_value->enum_name = ename;
+                counts_from = waiting_value;
             }
-            else if (!gp)
+            else if (counts_from)
             {
-                // No payload: don't register as function.
-                // Codegen handles calling the constructor via codegen_var_expr.
+                counts_from->followers++;
             }
-            zfree(mangled);
+            va->variant.value_pending = counts_from != NULL;
+
+            // Read once the declarations are registered, a variant is registered at once: the
+            // value of the next one may name it.
+            if (ctx->declarations_read)
+            {
+                collect_variant(ctx, node, va);
+                node->enm.variants_collected = 1;
+            }
 
             if (!h)
             {
@@ -191,34 +208,31 @@ ASTNode *parse_enum(ParserContext *ctx, Lexer *l, const char *link_name, int is_
                 tl->next = va;
             }
             tl = va;
+
+            // After a variant comes ',' or the closing '}', as after a field of a literal.
+            skip_comments(l);
+            Token next = lexer_peek(l);
+            if (next.kind == TOK_COMMA)
+            {
+                lexer_next(l);
+            }
+            else if (next.kind != TOK_RBRACE)
+            {
+                zpanic_at(next, "Expected ',' or '}' after the variant '%s' of enum '%s'", vname,
+                          own_name);
+                break;
+            }
         }
         else
         {
-            lexer_next(l);
+            zpanic_at(t, "Expected the name of a variant of enum '%s'", own_name);
+            break;
         }
     }
-
-    ASTNode *node = ast_create(NODE_ENUM);
-    node->token = n;
-    node->enm.name = own_name;
-    node->enm.module_prefix = ctx->imports.current_module_prefix;
-    node->enm.is_module_prefixed = prefixed_name != NULL;
-    node->enm.written_name = written_name;
-    node->link_name = definition_link_name(ctx, link_name, ename);
-    node->type_info = type_new_enum(ename);
 
     node->enm.variants = h;
     if (gp)
     {
-        node->enm.generic_params = xmalloc(sizeof(char *));
-        node->enm.generic_params[0] = gp;
-        node->enm.generic_param_count = 1;
-    }
-    node->enm.is_export = is_export;
-
-    if (gp)
-    {
-        node->enm.is_template = 1;
         ctx->known_generics_count = generics_before;
     }
 

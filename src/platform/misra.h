@@ -39,7 +39,7 @@ void misra_check_cast(ParserContext *ctx, struct Type *target, struct Type *sour
 void misra_check_binary_op_essential_types(ParserContext *ctx, struct ASTNode *left,
                                            struct ASTNode *right, Token token);
 void misra_check_unsigned_wrap(ParserContext *ctx, OperatorKind op, long long left, long long right,
-                               long long res, struct Type *type, Token token);
+                               struct Type *type, Token token);
 
 // Section 13/14/15: Expressions & Control Flow
 void misra_check_side_effects_sizeof(ParserContext *ctx, struct ASTNode *expr);

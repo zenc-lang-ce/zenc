@@ -1,0 +1,4 @@
+// ARGS: build --cc cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+// The name given to --cc does not fit in the 255 characters the compiler keeps for it.
+fn main() {
+}

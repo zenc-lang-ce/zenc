@@ -105,14 +105,8 @@ static int implements_drop(ParserContext *ctx, ASTNode *node)
     }
     const char *name =
         node->kind == NODE_STRUCT ? declared_type_c_name(node) : declared_type_c_name(node);
-    const char *tpl = NULL;
-    for (Instantiation *inst = ctx->instantiations; inst && !tpl; inst = inst->next)
-    {
-        if (inst->template_name && strcmp(inst->name, name) == 0)
-        {
-            tpl = inst->template_name;
-        }
-    }
+    Instantiation *inst = name ? find_instantiation(ctx, name) : NULL;
+    const char *tpl = inst ? inst->template_name : NULL;
     return check_impl(ctx, "Drop", name) || (tpl && check_impl(ctx, "Drop", tpl));
 }
 

@@ -1,0 +1,19 @@
+// language/features/embedding: an embed as an array of char, as a `const char*`, and as a slice of a
+// type with a long C name. The first two were written as a string literal inside the braces of an
+// initializer, and the third one cut off, so the C did not compile.
+struct Bytexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx {
+    b: u8;
+}
+
+test "embed as char[N], as const char* and as a slice of a long-named type" {
+    let arr = embed "tests/language/features/embedding/embed_data.txt" as char[5];
+    assert(arr[0] == 'H' && arr[4] == 'o', "the first five bytes");
+
+    let text = embed "tests/language/features/embedding/embed_data.txt" as const char*;
+    assert(text[0] == 'H' && text[6] == 'W', "the bytes as a string");
+
+    // The file's length depends on its line endings (a Windows checkout writes "\r\n").
+    let bytes = embed "tests/language/features/embedding/embed_data.txt" as u8[];
+    let slice = embed "tests/language/features/embedding/embed_data.txt" as Bytexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[];
+    assert(slice.len == bytes.len && slice.data[1].b == 'e', "every byte, one element each");
+}

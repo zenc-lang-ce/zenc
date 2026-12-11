@@ -106,6 +106,30 @@ static void check_patterns(TypeChecker *tc, ASTNode *match, int depth)
     }
 }
 
+FuncSig *find_method_sig(TypeChecker *tc, Type *receiver, const char *name, const char **owner_out)
+{
+    if (!receiver)
+    {
+        return NULL;
+    }
+    const char *base = type_impl_name(receiver->kind == TYPE_POINTER ? receiver->inner : receiver);
+    const char *owner = NULL;
+    char *method = NULL;
+    if (!base || !find_method_call_target(tc->pctx, base, name, &owner, &method))
+    {
+        return NULL;
+    }
+    char *mangled = mangle_method_symbol(owner, NULL, method);
+    FuncSig *sig = find_func(tc->pctx, mangled);
+    zfree(mangled);
+    zfree(method);
+    if (owner_out)
+    {
+        *owner_out = owner;
+    }
+    return sig;
+}
+
 // The method `member` names, by the rule codegen calls it by (find_method_call_target): the
 // type's own, one of a trait it implements, or one of a struct it mixes in. The member keeps it
 // (member.method). Its type becomes the method's when `replaces_field` (a call of `value.name`
@@ -114,19 +138,8 @@ static void check_patterns(TypeChecker *tc, ASTNode *match, int depth)
 void resolve_member_method(TypeChecker *tc, ASTNode *member, int replaces_field)
 {
     Type *receiver = member->member.target ? member->member.target->type_info : NULL;
-    if (!receiver)
-    {
-        return;
-    }
-    const char *base = type_impl_name(receiver->kind == TYPE_POINTER ? receiver->inner : receiver);
     const char *owner = NULL;
-    char *method = NULL;
-    if (!base || !find_method_call_target(tc->pctx, base, member->member.field, &owner, &method))
-    {
-        return;
-    }
-    char *mangled = mangle_method_symbol(owner, NULL, method);
-    FuncSig *sig = find_func(tc->pctx, mangled);
+    FuncSig *sig = find_method_sig(tc, receiver, member->member.field, &owner);
     if (sig)
     {
         member->member.method = sig;
@@ -136,8 +149,6 @@ void resolve_member_method(TypeChecker *tc, ASTNode *member, int replaces_field)
             member->type_info = sig->ret_type;
         }
     }
-    zfree(mangled);
-    zfree(method);
 }
 
 // Type of the `index`-th of `count` bindings of a match case, read from the
@@ -260,6 +271,24 @@ static Type *destructured_type(ParserContext *ctx, ASTNode *node, int i)
     return value && value->kind == TYPE_TUPLE && i < value->count ? value->args[i] : NULL;
 }
 
+// tcc can't make a packed struct more aligned: it honors @packed only through #pragma pack, which
+// caps a member's alignment at 1 (codegen_decl_struct.c). The C written for tcc then has another
+// layout than the source asks for, so say so.
+static void check_struct_layout_for_tcc(TypeChecker *tc, ASTNode *node)
+{
+    if (!node->strct.is_packed || node->strct.align <= 1 ||
+        !z_path_match_compiler(tc->pctx->config->cc, "tcc"))
+    {
+        return;
+    }
+    char msg[256];
+    snprintf(msg, sizeof(msg),
+             "tcc can't make a @packed struct more aligned: '%s' will have alignment 1, not %d, "
+             "when tcc compiles it",
+             node->strct.name ? node->strct.name : "(anonymous)", node->strct.align);
+    tc_warning(tc, node->token, msg);
+}
+
 void check_node(TypeChecker *tc, ASTNode *node, int depth)
 {
     if (!node || !tc)
@@ -270,6 +299,16 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
     if (depth > 1024)
     {
         tc_error(tc, node->token, "Expression too deep");
+        RECURSION_EXIT(tc->pctx);
+        return;
+    }
+
+    // --incremental: the code of a module that did not change was checked by the last build.
+    if (tc->pctx->skips_declaration &&
+        (node->kind == NODE_FUNCTION || node->kind == NODE_IMPL || node->kind == NODE_IMPL_TRAIT ||
+         node->kind == NODE_TEST) &&
+        tc->pctx->skips_declaration(tc->pctx, node))
+    {
         RECURSION_EXIT(tc->pctx);
         return;
     }
@@ -531,8 +570,8 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                                 {
                                     bt = type_new_ptr(bt);
                                 }
-                                ZenSymbol *sym =
-                                    tc_declare_local(tc, bname, bt, mcase->token, 0, NULL, 0);
+                                ZenSymbol *sym = tc_declare_local(
+                                    tc, bname, bt, mcase->match_case.binding_tokens[i], 0, NULL, 0);
                                 if (sym && !is_ref)
                                 {
                                     // Bound by value, the binding is a copy of the payload: the
@@ -635,6 +674,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         {
             misra_check_reserved_identifier(tc->pctx, declared_type_c_name(node), node->token);
             misra_check_struct_decl(tc->pctx, node);
+            check_struct_layout_for_tcc(tc, node);
             if (node->strct.is_union)
             {
                 misra_check_union(tc->pctx, node->token);
@@ -1259,7 +1299,13 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
     case NODE_COMPTIME:
     {
         // The body runs in the comptime interpreter, with its own rules (`+` joins strings) and
-        // its own errors; only the code it yields is program code to check.
+        // its own errors; only the code it yields is program code to check. The comptime blocks
+        // in that code go on with what this one left of the limits.
+        if (tc->pctx->comptime_nesting == 0)
+        {
+            tc->pctx->comptime_steps = 0;
+            tc->pctx->comptime_memory = 0;
+        }
         char *output =
             interpret_comptime(tc->pctx, node->comptime.body, tc->pctx->current_filename);
         if (!output)
@@ -1289,12 +1335,14 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
             }
 
             // Type-check generated nodes
+            tc->pctx->comptime_nesting++;
             ASTNode *gen = node->comptime.generated;
             while (gen)
             {
                 check_node(tc, gen, depth + 1);
                 gen = gen->next;
             }
+            tc->pctx->comptime_nesting--;
         }
         zfree(output);
         break;
@@ -1451,9 +1499,8 @@ static void check_implicit_std_imports(TypeChecker *tc)
 // The instances of generic functions and impls, which are not in the tree. Checking one can
 // instantiate more, which add_instantiated_func puts at the head of the list: what is checked is
 // always the list from `checked` on, and the new ones are those before it.
-static void check_instantiations(TypeChecker *tc)
+static void check_new_instantiations(TypeChecker *tc, ASTNode *checked)
 {
-    ASTNode *checked = NULL;
     while (tc->pctx->instantiated_funcs != checked)
     {
         ASTNode *newest = tc->pctx->instantiated_funcs;
@@ -1465,12 +1512,30 @@ static void check_instantiations(TypeChecker *tc)
     }
 }
 
+static void check_instantiations(TypeChecker *tc, ASTNode *checked, const char *file)
+{
+    check_new_instantiations(tc, checked);
+    // The instances whose body is in `file` are checked again even when they are below the mark:
+    // instantiate_function() reuses the copy a previous parse made, so a re-parsed file adds no
+    // new instance for the ones it already had.
+    ASTNode *after_new = tc->pctx->instantiated_funcs;
+    for (ASTNode *inst = checked; inst; inst = inst->next)
+    {
+        if (file && inst->token.file && strcmp(inst->token.file, file) == 0)
+        {
+            check_node(tc, inst, 0);
+        }
+    }
+    // Checking those can instantiate more.
+    check_new_instantiations(tc, after_new);
+}
+
 // ** Entry Point **
 
 int analyze_program(ParserContext *ctx, ASTNode *root)
 {
     propagate_drop_traits(ctx);
-    if (!validate_types(ctx) || !validate_function_definitions(ctx, root))
+    if (!validate_types(ctx) || !validate_definitions(ctx, root))
     {
         return -1;
     }
@@ -1483,6 +1548,12 @@ int analyze_program(ParserContext *ctx, ASTNode *root)
 }
 
 int check_program(ParserContext *ctx, ASTNode *root)
+{
+    return check_program_since(ctx, root, NULL, NULL);
+}
+
+int check_program_since(ParserContext *ctx, ASTNode *root, ASTNode *instantiations_checked,
+                        const char *file)
 {
     TypeChecker tc = {0};
     tc.pctx = ctx;
@@ -1499,7 +1570,7 @@ int check_program(ParserContext *ctx, ASTNode *root)
 
     check_node(&tc, root, 0);
     check_implicit_std_imports(&tc);
-    check_instantiations(&tc);
+    check_instantiations(&tc, instantiations_checked, file);
     check_uncalled_lambdas(&tc, NULL);
 
     if (ctx->move_state)

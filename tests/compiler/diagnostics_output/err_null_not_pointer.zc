@@ -1,0 +1,19 @@
+// ARGS: check
+// `null` is the null pointer: a value that is not a pointer, a string or a function pointer
+// cannot be null.
+
+struct Point {
+    x: int;
+}
+
+fn take(n: int) -> int {
+    return n;
+}
+
+fn main() {
+    let _count: int = null;
+    let _origin: Point = null;
+    let _total = take(null);
+    let done: bool = false;
+    done = null;
+}

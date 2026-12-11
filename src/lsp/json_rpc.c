@@ -12,14 +12,114 @@
 
 // The client shows work done progress (`window.workDoneProgress`), read at initialize.
 static int g_work_done_progress = 0;
+// The client registers file watchers the server asks for
+// (`workspace.didChangeWatchedFiles.dynamicRegistration`), read at initialize.
+static int g_watched_files_registration = 0;
 // Each progress gets its own token, which is also the id of the request that creates it.
 static int g_progress_count = 0;
 static char g_progress_token[32];
 // The last percentage sent, so that a report goes out only when it changes.
 static int g_progress_percentage = -1;
 
+// The document a request is about, while it is handled: what the positions of its response
+// count in, where the response names no other.
+static const char *g_request_uri = NULL;
+
+// A line of a document, kept from one position of a message to the next: most are in the same
+// document, in the order of their lines.
+typedef struct
+{
+    const char *uri;
+    const char *text;      // of the document `uri`; NULL when it cannot be read
+    const char *line_text; // line `line` of `text`; NULL when the text ends before it
+    int line;
+} DocumentLine;
+
+// Line `line` of the document `uri`, or NULL.
+static const char *document_line(DocumentLine *at, const char *uri, int line)
+{
+    if (!uri || line < 0)
+    {
+        return NULL;
+    }
+    if (!at->uri || strcmp(at->uri, uri) != 0)
+    {
+        at->uri = uri;
+        at->text = lsp_project_document_text(uri);
+        at->line_text = at->text;
+        at->line = 0;
+    }
+    if (line < at->line || !at->line_text)
+    {
+        at->line_text = at->text;
+        at->line = 0;
+    }
+    at->line_text = lsp_text_line(at->line_text, line - at->line);
+    at->line = line;
+    return at->line_text;
+}
+
+// The positions of `node` (`{"line":..,"character":..}`, wherever they are in it), from the bytes
+// the server counts columns in to the UTF-16 code units of the protocol. Each is counted in the
+// text of the document it is in: `uri`, until an object names another (`uri` of a Location or of
+// the diagnostics published, `targetUri` for the target ranges of a LocationLink, the keys of
+// the `changes` of a WorkspaceEdit).
+static void positions_to_client(cJSON *node, const char *uri, DocumentLine *at)
+{
+    if (cJSON_IsArray(node))
+    {
+        cJSON *item = NULL;
+        cJSON_ArrayForEach(item, node)
+        {
+            positions_to_client(item, uri, at);
+        }
+        return;
+    }
+    if (!cJSON_IsObject(node))
+    {
+        return;
+    }
+    cJSON *line = cJSON_GetObjectItem(node, "line");
+    cJSON *character = cJSON_GetObjectItem(node, "character");
+    if (cJSON_IsNumber(line) && cJSON_IsNumber(character))
+    {
+        int units = lsp_client_col(document_line(at, uri, line->valueint), character->valueint);
+        cJSON_SetNumberValue(character, units);
+        return;
+    }
+    cJSON *own = cJSON_GetObjectItem(node, "uri");
+    if (cJSON_IsString(own))
+    {
+        uri = own->valuestring;
+    }
+    cJSON *target = cJSON_GetObjectItem(node, "targetUri");
+    cJSON *child = NULL;
+    cJSON_ArrayForEach(child, node)
+    {
+        if (cJSON_IsObject(child) && child->string && strcmp(child->string, "changes") == 0)
+        {
+            cJSON *edits = NULL;
+            cJSON_ArrayForEach(edits, child)
+            {
+                positions_to_client(edits, edits->string, at);
+            }
+        }
+        else if (cJSON_IsString(target) && child->string &&
+                 strncmp(child->string, "target", 6) == 0)
+        {
+            positions_to_client(child, target->valuestring, at);
+        }
+        else
+        {
+            positions_to_client(child, uri, at);
+        }
+    }
+}
+
 void lsp_send_message(cJSON *message)
 {
+    DocumentLine at = {0};
+    positions_to_client(message, g_request_uri, &at);
     char *str = cJSON_PrintUnformatted(message);
     fprintf(stdout, "Content-Length: %zu\r\n\r\n%s", strlen(str), str);
     fflush(stdout);
@@ -165,6 +265,10 @@ static cJSON *initialize(const cJSON *params)
     g_lsp_definition_link_support = cJSON_IsTrue(cJSON_GetObjectItem(definition, "linkSupport"));
     g_work_done_progress = cJSON_IsTrue(
         cJSON_GetObjectItem(cJSON_GetObjectItem(capabilities, "window"), "workDoneProgress"));
+    cJSON *watched_files = cJSON_GetObjectItem(cJSON_GetObjectItem(capabilities, "workspace"),
+                                               "didChangeWatchedFiles");
+    g_watched_files_registration =
+        cJSON_IsTrue(cJSON_GetObjectItem(watched_files, "dynamicRegistration"));
     // The root: a path (rootPath, from before rootUri), or the URI of rootUri or of the first
     // workspace folder.
     cJSON *root_path = cJSON_GetObjectItem(params, "rootPath");
@@ -208,6 +312,59 @@ static cJSON *initialize(const cJSON *params)
         cJSON_GetObjectItem(cJSON_GetObjectItem(result, "capabilities"), "semanticTokensProvider");
     cJSON_AddItemToObject(semantic_tokens, "legend", lsp_semantic_tokens_legend());
     return result;
+}
+
+// Asks the client to report the changes on disk of the Zen C files
+// (workspace/didChangeWatchedFiles): the server reads the workspace once, and a file changed
+// outside the editor (another program, a branch checked out) would otherwise keep, for the
+// documents that import it, the text it had then. A directory deleted is reported as the directory
+// alone, not as each file in it, so every deletion is asked for too (WatchKind.Delete, 4). The
+// client answers the request; the answer has no method, so lsp_handle_message ignores it.
+static void register_file_watchers(void)
+{
+    if (!g_watched_files_registration)
+    {
+        return;
+    }
+    cJSON *request = cJSON_CreateObject();
+    cJSON_AddStringToObject(request, "jsonrpc", "2.0");
+    cJSON_AddStringToObject(request, "id", "zc-watch-files");
+    cJSON_AddStringToObject(request, "method", "client/registerCapability");
+    cJSON *registration = cJSON_CreateObject();
+    cJSON_AddStringToObject(registration, "id", "zc-watch-files");
+    cJSON_AddStringToObject(registration, "method", "workspace/didChangeWatchedFiles");
+    cJSON *options = cJSON_AddObjectToObject(registration, "registerOptions");
+    cJSON *watchers = cJSON_AddArrayToObject(options, "watchers");
+    cJSON *zen_files = cJSON_CreateObject();
+    cJSON_AddStringToObject(zen_files, "globPattern", "**/*.zc");
+    cJSON_AddItemToArray(watchers, zen_files);
+    cJSON *deletions = cJSON_CreateObject();
+    cJSON_AddStringToObject(deletions, "globPattern", "**/*");
+    cJSON_AddNumberToObject(deletions, "kind", 4);
+    cJSON_AddItemToArray(watchers, deletions);
+    cJSON *params = cJSON_AddObjectToObject(request, "params");
+    cJSON_AddItemToArray(cJSON_AddArrayToObject(params, "registrations"), registration);
+    lsp_send_message(request);
+}
+
+// workspace/didChangeWatchedFiles: each file created, changed or deleted, read again from disk. A
+// branch checked out adds many at once: the open documents are analyzed again once.
+static void watched_files_changed(const cJSON *params)
+{
+    int added = 0;
+    const cJSON *change = NULL;
+    cJSON_ArrayForEach(change, cJSON_GetObjectItem(params, "changes"))
+    {
+        const cJSON *changed = cJSON_GetObjectItem(change, "uri");
+        if (cJSON_IsString(changed) && lsp_file_changed_on_disk(changed->valuestring))
+        {
+            added = 1;
+        }
+    }
+    if (added)
+    {
+        lsp_check_open_documents();
+    }
 }
 
 // The result of textDocument/formatting: one edit that replaces the whole document with its
@@ -278,6 +435,10 @@ void lsp_handle_message(const char *json_str)
     char *uri = NULL;
     int line = 0, col = 0;
     get_params(json, &uri, &line, &col);
+    // The client counts a column in UTF-16 code units, the server in bytes (lsp_byte_col); what
+    // it answers is counted back when it is sent (positions_to_client).
+    col = lsp_byte_col(lsp_text_line(uri ? lsp_project_document_text(uri) : NULL, line), col);
+    g_request_uri = uri;
 
     cJSON *result = NULL;
     int implemented = 1;
@@ -289,6 +450,7 @@ void lsp_handle_message(const char *json_str)
     else if (strcmp(method, "initialized") == 0)
     {
         g_lsp_request_is_readonly = 0;
+        register_file_watchers();
         lsp_project_index_workspace();
     }
     else if (strcmp(method, "textDocument/didOpen") == 0 ||
@@ -306,6 +468,11 @@ void lsp_handle_message(const char *json_str)
         {
             lsp_change_file(uri, text->valuestring);
         }
+    }
+    else if (strcmp(method, "workspace/didChangeWatchedFiles") == 0)
+    {
+        g_lsp_request_is_readonly = 0;
+        watched_files_changed(params);
     }
     else if (strcmp(method, "textDocument/didClose") == 0)
     {
@@ -409,6 +576,7 @@ void lsp_handle_message(const char *json_str)
         cJSON_Delete(result);
     }
 
+    g_request_uri = NULL;
     zfree(uri);
     cJSON_Delete(json);
 }

@@ -1,0 +1,41 @@
+// An import whose @cfg does not hold is not read, so two files with the same declarations
+// (functions, generics, structs, globals, defs, raw blocks, includes) can each be imported
+// under its condition. Here the flag is defined, so the web file is the one read. test_cfg_import_default.zc is the same without the flag.
+//> define: CFG_IMPORT_WEB
+
+import "std/io.zc"
+
+@cfg(CFG_IMPORT_WEB)
+import "_cfg_import_web.zc"
+
+@cfg(not(CFG_IMPORT_WEB))
+import "_cfg_import_native.zc"
+
+// Never defined: the files are not read, in any form of the statement, and need not exist.
+@cfg(CFG_IMPORT_NEVER)
+import "_cfg_import_never.zc"
+@cfg(CFG_IMPORT_NEVER)
+import "_cfg_import_no_such_file.zc" as missing
+@cfg(all(CFG_IMPORT_NEVER, CFG_IMPORT_WEB))
+import { nothing, nothing_else as other } from "_cfg_import_no_such_file.zc"
+@cfg(any(CFG_IMPORT_NEVER))
+import "_cfg_import_no_such_file.zc" as *
+
+// The system zc runs on is defined without a flag.
+@cfg(any(linux, windows, macos))
+import "_cfg_import_host.zc"
+
+import "_cfg_import_user.zc"
+
+fn main() {
+    assert(cfg_platform_id() == 143, "the web file's function, raw block and include");
+    assert(cfg_platform_calls == 1, "the web file's global");
+    assert(CFG_PLATFORM_NAME[0] == 'w', "the web file's def");
+    assert(cfg_pick(1, 2) == 1, "the web file's generic");
+    let data = CfgPlatformData { handle: 6 };
+    assert(data.value() == 7, "the web file's struct");
+    assert(cfg_host_value() == 9, "the file imported under the system's name");
+    // A file imported under a @cfg in one place and plainly in another is always needed.
+    assert(cfg_user_value() == 42, "the shared file");
+    println("cfg import test passed");
+}

@@ -71,34 +71,6 @@ static ASTNode *read_var_value(ParserContext *ctx, Lexer *l, char **type_io, Typ
         ctx->cg.expected_init_type = NULL;
     }
 
-    if (init && type)
-    {
-        char *rhs_type = init->type_info ? type_mangle_spelling(init->type_info) : NULL;
-
-        if (rhs_type && strchr(type, '*') && strchr(rhs_type, '*'))
-        {
-            // Strip stars to get struct names
-            char target_struct[MAX_TYPE_NAME_LEN];
-            strcpy(target_struct, type);
-            target_struct[strlen(target_struct) - 1] = 0;
-            char source_struct[MAX_TYPE_NAME_LEN];
-            strcpy(source_struct, rhs_type);
-            source_struct[strlen(source_struct) - 1] = 0;
-
-            ASTNode *def = find_struct_def(ctx, source_struct);
-
-            if (def && def->strct.parent && strcmp(def->strct.parent, target_struct) == 0)
-            {
-                // Create Cast Node
-                ASTNode *cast = ast_create(NODE_EXPR_CAST);
-                cast->cast.expr = init;
-                cast->type_info = type_obj; // Inherit formal type
-
-                init = cast; // Replace init with cast
-            }
-        }
-    }
-
     // ** Type Inference Logic **
     if (!type && init)
     {
@@ -182,8 +154,6 @@ static int check_var_value(ParserContext *ctx, const char *name, Type *type_obj,
                 zpanic_at(init->token, "Type validation failed. Expected '%s', but got '%s'",
                           expected, got);
                 return 0;
-                zfree(expected);
-                zfree(got);
             }
         }
     }
@@ -224,7 +194,7 @@ void wait_for_global_value(ParserContext *ctx, ASTNode *node, char *type, Lexer 
     p->module_prefix = ctx->imports.current_module_prefix;
     p->filename = ctx->current_filename;
     p->symbol = symbol_lookup_local(ctx->current_scope ? ctx->current_scope : ctx->global_scope,
-                                    node->var_decl.name);
+                                    variable_c_name(node));
     p->next = ctx->pending_global_values;
     ctx->pending_global_values = p;
 }
@@ -244,9 +214,24 @@ void parse_pending_global_values(ParserContext *ctx)
     const char *saved_filename = ctx->current_filename;
     Scope *saved_scope = ctx->current_scope;
     ctx->current_scope = ctx->global_scope;
+    // The `def`s first: a value that names one reads it as its value.
+    for (PendingGlobalValue *p = in_order; p; p = p->next)
+    {
+        if (p->node->kind == NODE_CONST)
+        {
+            ctx->imports.current_module_prefix = p->module_prefix;
+            ctx->current_filename = p->filename;
+            Lexer l = p->start;
+            read_def_value(ctx, &l, p->node, p->symbol, 1);
+        }
+    }
     for (PendingGlobalValue *p = in_order; p; p = p->next)
     {
         ASTNode *node = p->node;
+        if (node->kind == NODE_CONST)
+        {
+            continue;
+        }
         ctx->imports.current_module_prefix = p->module_prefix;
         ctx->current_filename = p->filename;
         Lexer l = p->start;
@@ -544,10 +529,14 @@ ASTNode *parse_var_decl(ParserContext *ctx, Lexer *l, int is_export)
         return NULL;
     }
 
-    // Register in symbol table with actual token. `let _ = <value>` declares nothing.
+    // Register in symbol table with actual token. `let _ = <value>` declares nothing. A global
+    // of a module is registered by its C name, as its functions are (variable_c_name).
+    char *prefixed_name =
+        is_global ? module_prefixed_name(ctx, ctx->imports.current_module_prefix, name) : NULL;
     if (strcmp(name, "_") != 0)
     {
-        add_symbol_with_token(ctx, name, type_obj, name_tok, is_export);
+        add_symbol_with_token(ctx, prefixed_name ? prefixed_name : name, type_obj, name_tok,
+                              is_export);
     }
 
     if (!check_var_value(ctx, name, type_obj, init))
@@ -567,6 +556,8 @@ ASTNode *parse_var_decl(ParserContext *ctx, Lexer *l, int is_export)
     n->var_decl.name = name;
     n->var_decl.type_info = type_obj;
     n->type_info = type_obj;
+    n->var_decl.module_prefix = ctx->imports.current_module_prefix;
+    n->var_decl.is_module_prefixed = prefixed_name != NULL;
 
     n->var_decl.init_expr = init;
 
@@ -676,7 +667,11 @@ ASTNode *parse_var_decl(ParserContext *ctx, Lexer *l, int is_export)
                 return NULL;
             }
 
-            add_symbol_with_token(ctx, next_name, next_type_obj, next_name_tok, is_export);
+            char *next_prefixed =
+                is_global ? module_prefixed_name(ctx, ctx->imports.current_module_prefix, next_name)
+                          : NULL;
+            add_symbol_with_token(ctx, next_prefixed ? next_prefixed : next_name, next_type_obj,
+                                  next_name_tok, is_export);
             if (!check_var_value(ctx, next_name, next_type_obj, next_init))
             {
                 return NULL;
@@ -688,6 +683,8 @@ ASTNode *parse_var_decl(ParserContext *ctx, Lexer *l, int is_export)
             next_node->var_decl.type_info = next_type_obj;
             next_node->type_info = next_type_obj;
             next_node->var_decl.init_expr = next_init;
+            next_node->var_decl.module_prefix = ctx->imports.current_module_prefix;
+            next_node->var_decl.is_module_prefixed = next_prefixed != NULL;
 
             if (is_global)
             {

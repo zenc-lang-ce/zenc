@@ -171,6 +171,27 @@ quit')
         check ":vars lists session variables" 0
     fi
 
+    # :vars builds a program with one printf per variable; it wrote them into a buffer of 4 KB
+    # more than the session, and copied each name into 128 bytes: more variables, or a longer
+    # name, wrote past them (the REPL crashed).
+    long_x=$(printf 'x%.0s' $(seq 1 100))
+    long_y=$(printf 'y%.0s' $(seq 1 200))
+    session=""
+    for i in $(seq 10 39); do
+        session="${session}let v${i}_${long_x} = ${i};
+"
+    done
+    out=$(run_session "${session}let n${long_y} = 7;
+:vars
+quit")
+    if echo "$out" | grep -q "v10_${long_x} (i32): 10" &&
+        echo "$out" | grep -q "v39_${long_x} (i32): 39" &&
+        echo "$out" | grep -q "n${long_y} (i32): 7"; then
+        check ":vars lists many variables with long names" 1
+    else
+        check ":vars lists many variables with long names" 0
+    fi
+
     out=$(run_session "let x = 5;
 let y = 7;
 :save $SAVE_FILE
@@ -247,6 +268,16 @@ quit')
         check "struct definition + field access" 1
     else
         check "struct definition + field access" 0
+    fi
+
+    # Looping over an array brings in std/core.zc, which has thread-local storage (#531).
+    out=$(run_session 'let a = [1, 2, 3]
+for v in a { puts(f"v={v}") }
+quit')
+    if echo "$out" | grep -qx "v=3"; then
+        check "for over an array" 1
+    else
+        check "for over an array" 0
     fi
 
     out=$(run_session ':plot [1, 5, 3]

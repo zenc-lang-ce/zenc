@@ -1,0 +1,9 @@
+// ARGS: check
+// A comptime block whose values take more than 64 MiB is an error: one declaration of a large
+// array took gigabytes.
+comptime {
+    let _a: i64[50000000];
+}
+
+fn main() {
+}

@@ -5,66 +5,63 @@
 #include "zprep.h"
 #include "cmd.h"
 #include "platform/os.h"
+#include "utils/c_headers.h"
+#include "utils/depfile.h"
 #include <sys/stat.h>
 #include <stdarg.h>
 
 // ** Arena Implementation **
 #define ARENA_BLOCK_SIZE (1024 * 1024)
 
-static void *arena_alloc(zarena *a, size_t size)
-{
-    // We add a size_t header to support xrealloc's size lookup.
-    // To maintain alignment, we ensure the total header size is 16 bytes.
-    size_t total = size + 16;
-    void *ptr = zarena_alloc_align(a, total, 16);
-    if (!ptr)
-    {
-        return NULL;
-    }
-
-    *(size_t *)ptr = size;
-    return (char *)ptr + 16;
-}
-
-// Header stored 16 bytes before the returned pointer, used by xrealloc.
+// Every allocation of the compiler comes from the global arena g_arena, after a header of
+// XMALLOC_HDR_SIZE bytes (16, to keep the alignment) whose first word is its size, which xrealloc
+// reads.
 #define XMALLOC_HDR_SIZE 16
-
-// All compiler allocations come from the global arena g_arena.
-static void *arena_alloc_raw(size_t size)
-{
-    return arena_alloc(&g_arena, size);
-}
 
 #include <time.h>
 #include "platform/arch.h"
 #include "platform/os.h"
 
+// `size` bytes of the arena after their header, or NULL. A size above half of the address space
+// cannot be allocated, and is most likely a count that went below zero (`len - 1` of an empty
+// text): adding the header and the arena's own padding to it must not wrap around to a small one.
+static void *arena_alloc(size_t size)
+{
+    if (size > SIZE_MAX / 2)
+    {
+        return NULL;
+    }
+    size_t *header = zarena_alloc_align(&g_arena, size + XMALLOC_HDR_SIZE, 16);
+    if (!header)
+    {
+        return NULL;
+    }
+    header[0] = size;
+    header[1] = 0;
+    return (char *)header + XMALLOC_HDR_SIZE;
+}
+
 void *xmalloc(size_t size)
 {
-    void *ptr = arena_alloc_raw(size + XMALLOC_HDR_SIZE);
+    void *ptr = arena_alloc(size);
     if (!ptr)
     {
         zfatal("xmalloc: out of memory");
         exit(1); // whitelisted
     }
-    ((size_t *)ptr)[0] = size;
-    ((size_t *)ptr)[1] = 0;
-    return (char *)ptr + XMALLOC_HDR_SIZE;
+    return ptr;
 }
 
 void *xcalloc(size_t n, size_t size)
 {
-    size_t total = n * size;
-    void *ptr = arena_alloc_raw(total + XMALLOC_HDR_SIZE);
+    void *ptr = size && n > SIZE_MAX / size ? NULL : arena_alloc(n * size);
     if (!ptr)
     {
         zfatal("xcalloc: out of memory");
         exit(1); // whitelisted
     }
-    memset(ptr, 0, total + XMALLOC_HDR_SIZE);
-    ((size_t *)ptr)[0] = total;
-    ((size_t *)ptr)[1] = 0;
-    return (char *)ptr + XMALLOC_HDR_SIZE;
+    memset(ptr, 0, n * size);
+    return ptr;
 }
 
 void *xrealloc(void *ptr, size_t new_size)
@@ -426,32 +423,100 @@ char *load_file(const char *fn, const char *relative_to, CompilerConfig *cfg)
     }
     b[l] = 0;
     fclose(f);
+    depfile_note(cfg, resolved);
     return b;
 }
 
 // ** Global Memory Arena **
 zarena g_arena = {0};
 
-void append_flag(char *dest, size_t max_size, const char *prefix, const char *val)
+// Appends `prefix` and `val` (either may be NULL) after a space, as they are, cut to what
+// fits (with a warning) and never past `max_size`. (Once the buffer was exactly full, the
+// space it didn't add was still counted, and the rest was appended unbounded.)
+static void append_text(char *dest, size_t max_size, const char *prefix, const char *val)
 {
     size_t current_len = strlen(dest);
-
+    if (current_len + 1 >= max_size)
+    {
+        zwarn("Build flags exceed %zu bytes; '%s%s' left out", max_size - 1, prefix ? prefix : "",
+              val ? val : "");
+        return;
+    }
+    size_t room = max_size - 1 - current_len;
+    char *end = dest + current_len;
+    int cut = 0;
     if (current_len > 0 && dest[current_len - 1] != ' ')
     {
-        strncat(dest, " ", max_size - current_len - 1);
-        current_len++;
+        *end++ = ' ';
+        room--;
     }
-
-    if (prefix)
+    const char *parts[2] = {prefix, val};
+    for (int k = 0; k < 2; k++)
     {
-        strncat(dest, prefix, max_size - current_len - 1);
-        current_len = strlen(dest);
+        size_t len = parts[k] ? strlen(parts[k]) : 0;
+        if (len > room)
+        {
+            len = room;
+            cut = 1;
+        }
+        memcpy(end, parts[k] ? parts[k] : "", len);
+        end += len;
+        room -= len;
     }
-
-    if (val)
+    *end = '\0';
+    if (cut)
     {
-        strncat(dest, val, max_size - current_len - 1);
+        zwarn("Build flags exceed %zu bytes; '%s%s' cut short", max_size - 1, prefix ? prefix : "",
+              val ? val : "");
     }
+}
+
+// Appends `prefix` and `val` (either may be NULL) as one flag. arg_list_add_from_string splits
+// the flags at spaces later, so a flag with a space or a quote in it is written in quotes,
+// with `\"` for each quote: `-I"my dir"` reaches the C compiler as `-Imy dir`.
+void append_flag(char *dest, size_t max_size, const char *prefix, const char *val)
+{
+    const char *parts[2] = {prefix ? prefix : "", val ? val : ""};
+    size_t length = strlen(parts[0]) + strlen(parts[1]);
+    char *flag = xmalloc(length * 2 + 3);
+    char *end = flag;
+    int quoted = strpbrk(parts[0], " \t\n\v\f\r\"") || strpbrk(parts[1], " \t\n\v\f\r\"");
+    if (quoted)
+    {
+        *end++ = '"';
+    }
+    for (int k = 0; k < 2; k++)
+    {
+        for (const char *c = parts[k]; *c; c++)
+        {
+            if (*c == '"')
+            {
+                *end++ = '\\';
+            }
+            *end++ = *c;
+        }
+    }
+    if (quoted)
+    {
+        // Before the backslashes it ends with, if any: `\"` would be read as a quote.
+        char *close = end;
+        while (close > flag + 1 && close[-1] == '\\')
+        {
+            close--;
+        }
+        memmove(close + 1, close, (size_t)(end - close));
+        *close = '"';
+        end++;
+    }
+    *end = '\0';
+    append_text(dest, max_size, flag, NULL);
+}
+
+// Appends `flags`, which may hold several flags separated by spaces, as they are written:
+// the value of `//> cflags:` or `//> link:`, or what pkg-config prints.
+void append_flag_list(char *dest, size_t max_size, const char *flags)
+{
+    append_text(dest, max_size, flags, NULL);
 }
 
 void str_join(char *out, size_t size, const char *const *parts, const char *sep)
@@ -605,8 +670,9 @@ int resolve_build_directive(const char *raw, char *out, size_t out_size)
 
 int is_safe_pkg_config_spec(const char *libs)
 {
-    // Only a strict whitelist of characters is allowed: alphanumeric, spaces, and safe
-    // non-alphanumeric. This rejects characters like ;, &, |, $, `, (, ), <, >, etc.
+    // Only package names are allowed: words of alphanumeric characters and '-', '_', '.', '+',
+    // separated by spaces. A word that starts with '-' would be an option of pkg-config
+    // (`--define-variable=...`), not a package.
     if (!libs || !*libs)
     {
         return 0;
@@ -618,13 +684,64 @@ int is_safe_pkg_config_spec(const char *libs)
         {
             return 0;
         }
+        if (libs[i] == '-' && (i == 0 || libs[i - 1] == ' '))
+        {
+            return 0;
+        }
     }
     return 1;
 }
 
+const char *path_from_file_dir(const char *base_dir, const char *word, char *out, size_t out_size)
+{
+    struct stat st;
+    if (!base_dir || !base_dir[0] || z_is_abs_path(word) || word[0] == '-')
+    {
+        return word;
+    }
+    c_headers_join_path(base_dir, word, out, out_size);
+    return stat(out, &st) == 0 ? out : word;
+}
+
+// `value`, what a `//> link:` gives the linker, with each path in it from `base_dir`
+// (path_from_file_dir): `impl.c` beside the file, as one flag (append_flag) though the file's
+// directory may have a space in it. Flags, quoted words and spacing are as written.
+static void link_value_from_file_dir(const char *base_dir, const char *value, char *out,
+                                     size_t out_size)
+{
+    out[0] = '\0';
+    for (const char *p = value; *p;)
+    {
+        size_t len = 0;
+        while (p[len] && isspace((unsigned char)p[len]) == isspace((unsigned char)*p))
+        {
+            len++;
+        }
+        char word[MAX_PATH_LEN], joined[MAX_PATH_LEN * 2];
+        snprintf(word, sizeof(word), "%.*s", (int)len, p);
+        const char *path = word;
+        if (!isspace((unsigned char)*p) && !strpbrk(word, "\"'"))
+        {
+            path = path_from_file_dir(base_dir, word, joined, sizeof(joined));
+        }
+        if (path == joined)
+        {
+            append_flag(out, out_size, NULL, joined);
+        }
+        else
+        {
+            size_t used = strlen(out);
+            str_appendf(out, out_size, &used, "%s", word);
+        }
+        p += len;
+    }
+}
+
 // Appends `prefix` followed by each word of `value` (separated by spaces) to the flags in `dst`,
-// as `//> include:`, `lib:` and `framework:` do with -I, -L and -framework.
-static void append_prefixed_words(char *dst, size_t dst_size, const char *value, const char *prefix)
+// as `//> include:`, `lib:` and `framework:` do with -I, -L and -framework; a word is a path from
+// `base_dir` (path_from_file_dir).
+static void append_prefixed_words(char *dst, size_t dst_size, const char *value, const char *prefix,
+                                  const char *base_dir)
 {
     const char *dp = value;
     while (*dp)
@@ -650,14 +767,31 @@ static void append_prefixed_words(char *dst, size_t dst_size, const char *value,
         }
         word[len] = '\0';
 
+        char joined[MAX_PATH_LEN * 2];
+        if (path_from_file_dir(base_dir, word, joined, sizeof(joined)) == joined)
+        {
+            // One flag, though the file's directory may have a space in it.
+            append_flag(dst, dst_size, prefix, joined);
+            continue;
+        }
         char flag[MAX_PATH_LEN + 32];
         snprintf(flag, sizeof(flag), "%s%s", prefix, word);
-        append_flag(dst, dst_size, flag, NULL);
+        append_flag_list(dst, dst_size, flag);
     }
 }
 
 void scan_build_directives(ParserContext *ctx, const char *src)
 {
+    scan_file_build_directives(ctx, src, NULL);
+}
+
+void scan_file_build_directives(ParserContext *ctx, const char *src, const char *path)
+{
+    char base_dir[MAX_PATH_LEN] = "";
+    if (path)
+    {
+        c_headers_directory_of(path, base_dir, sizeof(base_dir));
+    }
     ZenCompiler *compiler = ctx->compiler;
     // Without a compiler (the language server) there is no build for the flags to go to.
     if (!compiler)
@@ -715,8 +849,9 @@ void scan_build_directives(ParserContext *ctx, const char *src)
                 {
                     directive_val++;
                 }
-                append_flag(compiler->link_flags, sizeof(compiler->link_flags), directive_val,
-                            NULL);
+                char link_value[MAX_PATH_LEN * 4];
+                link_value_from_file_dir(base_dir, directive_val, link_value, sizeof(link_value));
+                append_flag_list(compiler->link_flags, sizeof(compiler->link_flags), link_value);
             }
             else if (0 == strncmp(directive, "cflags:", 7))
             {
@@ -725,22 +860,22 @@ void scan_build_directives(ParserContext *ctx, const char *src)
                 {
                     directive_val++;
                 }
-                append_flag(compiler->cflags, sizeof(compiler->cflags), directive_val, NULL);
+                append_flag_list(compiler->cflags, sizeof(compiler->cflags), directive_val);
             }
             else if (0 == strncmp(directive, "include:", 8))
             {
                 append_prefixed_words(compiler->cflags, sizeof(compiler->cflags), directive + 8,
-                                      "-I");
+                                      "-I", base_dir);
             }
             else if (strncmp(directive, "lib:", 4) == 0)
             {
                 append_prefixed_words(compiler->link_flags, sizeof(compiler->link_flags),
-                                      directive + 4, "-L");
+                                      directive + 4, "-L", base_dir);
             }
             else if (strncmp(directive, "framework:", 10) == 0)
             {
                 append_prefixed_words(compiler->link_flags, sizeof(compiler->link_flags),
-                                      directive + 10, "-framework ");
+                                      directive + 10, "-framework ", NULL);
             }
             else if (strncmp(directive, "define:", 7) == 0)
             {
@@ -777,7 +912,10 @@ void scan_build_directives(ParserContext *ctx, const char *src)
                     }
                     *d = '\0';
 
-                    append_flag(compiler->cflags, sizeof(compiler->cflags), "-D", def_val);
+                    // As written: a quote in it is read by arg_list_add_from_string, as before.
+                    char define_flag[sizeof(def_val) + 2];
+                    snprintf(define_flag, sizeof(define_flag), "-D%s", def_val);
+                    append_flag_list(compiler->cflags, sizeof(compiler->cflags), define_flag);
 
                     char *name = xstrdup(def_val);
                     char *eq = (char *)strchr(name, '=');
@@ -816,11 +954,10 @@ void scan_build_directives(ParserContext *ctx, const char *src)
             {
                 char *libs = directive + 11;
 
-                // Security check for malicious pkg-config commands containing shell injections.
                 if (!is_safe_pkg_config_spec(libs))
                 {
-                    zwarn("Security Alert: Execution of 'pkg-config:' directive with invalid chars "
-                          "(%s) was BLOCKED.",
+                    zwarn("Security Alert: Execution of 'pkg-config:' directive (%s) was BLOCKED: "
+                          "it takes package names only.",
                           libs);
                 }
                 else
@@ -839,7 +976,7 @@ void scan_build_directives(ParserContext *ctx, const char *src)
                         {
                             buf[l - 1] = 0;
                         }
-                        append_flag(compiler->cflags, sizeof(compiler->cflags), buf, NULL);
+                        append_flag_list(compiler->cflags, sizeof(compiler->cflags), buf);
                     }
                     arg_list_free(&args);
 
@@ -855,7 +992,7 @@ void scan_build_directives(ParserContext *ctx, const char *src)
                         {
                             buf[l - 1] = 0;
                         }
-                        append_flag(compiler->link_flags, sizeof(compiler->link_flags), buf, NULL);
+                        append_flag_list(compiler->link_flags, sizeof(compiler->link_flags), buf);
                     }
                     arg_list_free(&args);
                 }

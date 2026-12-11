@@ -13,7 +13,7 @@ void parser_audit_preprocessor(ParserContext *ctx, Token tok)
 {
     CompilerConfig *cfg = &ctx->compiler->config;
     const char *p = tok.start;
-    while (isspace(*p) || *p == '#')
+    while (isspace((unsigned char)*p) || *p == '#')
     {
         p++;
     }
@@ -27,12 +27,12 @@ void parser_audit_preprocessor(ParserContext *ctx, Token tok)
                       "'def' instead.");
 
             const char *id_start = p + 6;
-            while (isspace(*id_start))
+            while (isspace((unsigned char)*id_start))
             {
                 id_start++;
             }
             const char *id_end = id_start;
-            while (isalnum(*id_end) || *id_end == '_')
+            while (isalnum((unsigned char)*id_end) || *id_end == '_')
             {
                 id_end++;
             }
@@ -65,7 +65,7 @@ void parser_audit_preprocessor(ParserContext *ctx, Token tok)
         char *content = xmalloc(tok.len + 1);
         strncpy(content, tok.start, tok.len);
         content[tok.len] = 0;
-        try_parse_macro_const(ctx, content);
+        try_parse_macro_const(ctx, content, 1);
         zfree(content);
     }
     else if (strncmp(p, "include", 7) == 0)
@@ -98,7 +98,7 @@ void parser_audit_preprocessor(ParserContext *ctx, Token tok)
             if (is_ifdef || is_ifndef)
             {
                 const char *expr_start = p + (is_ifdef ? 5 : 6);
-                while (isspace(*expr_start))
+                while (isspace((unsigned char)*expr_start))
                 {
                     expr_start++;
                 }
@@ -106,7 +106,7 @@ void parser_audit_preprocessor(ParserContext *ctx, Token tok)
             else
             {
                 const char *expr_start = p + (is_elif ? 4 : 2);
-                while (isspace(*expr_start))
+                while (isspace((unsigned char)*expr_start))
                 {
                     expr_start++;
                 }
@@ -160,12 +160,12 @@ void parser_audit_preprocessor(ParserContext *ctx, Token tok)
             if (is_undef)
             {
                 const char *id_start = p + 5;
-                while (isspace(*id_start))
+                while (isspace((unsigned char)*id_start))
                 {
                     id_start++;
                 }
                 const char *id_end = id_start;
-                while (isalnum(*id_end) || *id_end == '_')
+                while (isalnum((unsigned char)*id_end) || *id_end == '_')
                 {
                     id_end++;
                 }
@@ -197,7 +197,7 @@ void parser_audit_preprocessor(ParserContext *ctx, Token tok)
     }
 }
 
-void try_parse_macro_const(ParserContext *ctx, const char *content)
+void try_parse_macro_const(ParserContext *ctx, const char *content, int may_wait)
 {
     CompilerConfig *cfg = &ctx->compiler->config;
     Lexer l;
@@ -207,7 +207,7 @@ void try_parse_macro_const(ParserContext *ctx, const char *content)
     lexer_next(&l);
 
     const char *p = content;
-    while (isspace(*p))
+    while (isspace((unsigned char)*p))
     {
         p++;
     }
@@ -259,7 +259,7 @@ void try_parse_macro_const(ParserContext *ctx, const char *content)
         if (cfg->misra_mode)
         {
             const char *pm = name.start + name.len;
-            while (isspace(*pm))
+            while (isspace((unsigned char)*pm))
             {
                 pm++;
             }
@@ -269,11 +269,11 @@ void try_parse_macro_const(ParserContext *ctx, const char *content)
                 zvec_Text params = {0};
                 while (*pm && *pm != ')')
                 {
-                    while (isspace(*pm) || *pm == ',')
+                    while (isspace((unsigned char)*pm) || *pm == ',')
                     {
                         pm++;
                     }
-                    if (!isalpha(*pm) && *pm != '_')
+                    if (!isalpha((unsigned char)*pm) && *pm != '_')
                     {
                         break;
                     }
@@ -303,7 +303,7 @@ void try_parse_macro_const(ParserContext *ctx, const char *content)
                 const char *pb = pm;
                 while (*pb && *pb != '\n')
                 {
-                    while (isspace(*pb))
+                    while (isspace((unsigned char)*pb))
                     {
                         pb++;
                     }
@@ -316,11 +316,11 @@ void try_parse_macro_const(ParserContext *ctx, const char *content)
                     {
                         int is_concat = (pb[1] == '#');
                         pb += (is_concat ? 2 : 1);
-                        while (isspace(*pb))
+                        while (isspace((unsigned char)*pb))
                         {
                             pb++;
                         }
-                        if (isalpha(*pb) || *pb == '_')
+                        if (isalpha((unsigned char)*pb) || *pb == '_')
                         {
                             const char *id_start = pb;
                             while (is_ident_char(*pb))
@@ -337,7 +337,7 @@ void try_parse_macro_const(ParserContext *ctx, const char *content)
                                     if (!is_concat)
                                     {
                                         const char *pafter = pb;
-                                        while (isspace(*pafter))
+                                        while (isspace((unsigned char)*pafter))
                                         {
                                             pafter++;
                                         }
@@ -352,7 +352,7 @@ void try_parse_macro_const(ParserContext *ctx, const char *content)
                             }
                         }
                     }
-                    else if (isalpha(*pb) || *pb == '_')
+                    else if (isalpha((unsigned char)*pb) || *pb == '_')
                     {
                         const char *id_start = pb;
                         while (is_ident_char(*pb))
@@ -361,7 +361,7 @@ void try_parse_macro_const(ParserContext *ctx, const char *content)
                         }
                         ptrdiff_t id_len = pb - id_start;
                         const char *pafter = pb;
-                        while (isspace(*pafter))
+                        while (isspace((unsigned char)*pafter))
                         {
                             pafter++;
                         }
@@ -475,32 +475,40 @@ void try_parse_macro_const(ParserContext *ctx, const char *content)
         return;
     }
 
+    Lexer value_start = l;
     ASTNode *expr = parse_constant_expression(ctx, &l);
     if (!expr)
     {
         return;
     }
 
+    // A value that names a constant without a value yet (a `def` read further down, or whose own
+    // value waits) is computed once every declaration is read (resolve_pending_constants).
     long long val;
     if (eval_const_int_expr(expr, ctx, &val))
     {
-        char *n = token_strdup(name);
+        define_macro_constant(ctx, name, val);
+    }
+    else if (may_wait && !ctx->declarations_read)
+    {
+        wait_for_constant(ctx, expr, NULL, NULL, name, &value_start)->is_macro = 1;
+    }
+}
 
-        ZenSymbol *existing = find_symbol_entry(ctx, n);
-        if (!existing)
-        {
-            add_symbol_with_token(ctx, n, type_new(TYPE_I32), name, 0);
-            ZenSymbol *sym = find_symbol_entry(ctx, n);
-            if (sym)
-            {
-                sym->is_const_value = 1;
-                sym->const_int_val = val;
-                sym->is_def = 1;
-            }
-        }
-        else
-        {
-            zfree(n);
-        }
+void define_macro_constant(ParserContext *ctx, Token name, long long value)
+{
+    char *n = token_strdup(name);
+    if (find_symbol_entry(ctx, n))
+    {
+        zfree(n);
+        return;
+    }
+    add_symbol_with_token(ctx, n, type_new(TYPE_I32), name, 0);
+    ZenSymbol *sym = find_symbol_entry(ctx, n);
+    if (sym)
+    {
+        sym->is_const_value = 1;
+        sym->const_int_val = value;
+        sym->is_def = 1;
     }
 }
