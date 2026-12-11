@@ -8,9 +8,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-ASTNode *parse_expression(ParserContext *ctx, Lexer *l)
+// A whole expression, which ends at a ternary's `:` (`in_then`) or does not: one inside brackets,
+// an argument, a statement.
+static ASTNode *parse_whole_expression(ParserContext *ctx, Lexer *l, int in_then)
 {
+    int saved = ctx->in_ternary_then;
+    ctx->in_ternary_then = in_then;
     ASTNode *n = parse_expr_prec(ctx, l, PREC_NONE);
+    ctx->in_ternary_then = saved;
     // Return a safe sentinel instead of NULL — eliminates null-deref crashes
     // across all ~150 call sites without needing individual NULL checks.
     if (!n)
@@ -19,6 +24,16 @@ ASTNode *parse_expression(ParserContext *ctx, Lexer *l)
         n->token = lexer_peek(l);
     }
     return n;
+}
+
+ASTNode *parse_expression(ParserContext *ctx, Lexer *l)
+{
+    return parse_whole_expression(ctx, l, 0);
+}
+
+ASTNode *parse_ternary_then(ParserContext *ctx, Lexer *l)
+{
+    return parse_whole_expression(ctx, l, 1);
 }
 
 ASTNode *parse_constant_expression(ParserContext *ctx, Lexer *l)
