@@ -17,6 +17,14 @@
 #include "utils/c_headers.h"
 #include "utils/depfile.h"
 
+// A header C finds among the system's: the reader reads it with those of the preamble
+// (read_system_headers), and a name it does not know may still be one of its.
+static void note_system_header(ParserContext *ctx, const char *path)
+{
+    ctx->has_external_includes = 1;
+    string_list_add(&ctx->c_system_includes, path);
+}
+
 // Registers what a C header included with `include "x.h"` declares, so the program can use
 // it: its functions and variables, its struct and union tags (`struct tag` in C), the names
 // its typedefs give a struct or union, its constants, and the headers it includes with "...".
@@ -29,7 +37,14 @@ static void scan_c_header_contents(ParserContext *ctx, const char *path, int dep
     mark_file_imported(ctx, path);
 
     char *resolved = z_resolve_path(path, ctx->current_filename, ctx->config);
-    CHeaderFile *header = resolved ? c_headers_get(resolved) : NULL;
+    if (!resolved)
+    {
+        // Not beside the file nor in the include paths: C looks for it among the system's
+        // headers, so it is one, as with `include <x.h>`.
+        note_system_header(ctx, path);
+        return;
+    }
+    CHeaderFile *header = c_headers_get(resolved);
     if (!header || !header->text)
     {
         return;
@@ -161,8 +176,7 @@ ASTNode *parse_include(ParserContext *ctx, Lexer *l, int is_skipped)
 
     if (is_system)
     {
-        ctx->has_external_includes = 1;
-        string_list_add(&ctx->c_system_includes, path);
+        note_system_header(ctx, path);
     }
 
     ASTNode *n = ast_create(NODE_INCLUDE);
