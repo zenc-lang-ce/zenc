@@ -27,6 +27,27 @@ test "an array literal as the argument of a pointer parameter" {
     assert(pick<int>([5, 6], 1) == 6, "a generic function should take the literal for a T* parameter");
 }
 
+fn last_byte(a: [u8; 2]) -> int {
+    return (int)a[1];
+}
+
+fn slice_byte(s: [u8]) -> int {
+    return (int)s[1];
+}
+
+test "a ternary's array literals take the type expected" {
+    let s = Scale{k: 2};
+    let yes = true;
+    let no = false;
+    assert(s.second(yes ? [3, 4] : [5, 6]) == 8, "the then literal should be read as u8");
+    assert(s.second(no ? [3, 4] : [5, 6]) == 12, "the else literal should be read as u8");
+    assert(s.second(no ? [3, 4] : no ? [5, 6] : [7, 8]) == 16, "a nested literal should be read as u8");
+    assert(last_byte(yes ? [3, 4] : [5, 6]) == 4, "a [u8; 2] argument should be read as u8");
+    assert(slice_byte(no ? [3, 4] : [5, 6]) == 6, "a slice of u8 should be read as u8");
+    let local: [u8; 2] = yes ? [3, 4] : [5, 6];
+    assert(local[1] == 4, "a [u8; 2] local should hold the then literal");
+}
+
 test "a pointer into an array that a variable holds" {
     let n = 3;
     let kept = [n, 7];

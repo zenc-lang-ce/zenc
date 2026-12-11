@@ -1,6 +1,7 @@
 // ARGS: check
 // An array literal where a pointer is expected is an error anywhere but as an argument of a
-// call: in a declaration, a struct's field, an assignment, a return, and for a void pointer.
+// call: in a declaration, a struct's field, an assignment, a return, and for a void pointer, also
+// as a branch of a ternary.
 
 struct Holder {
     p: int*;
@@ -23,6 +24,10 @@ fn main() -> int {
     let h = Holder{p: [n, 7]};
     q = [n, 8];
     let v: void* = [n, 9];
-    let fine: int* = &kept[0];
-    return second([n, 7]) + q[1] + h.p[1] + fine[1] + make()[1] + SHARED[1] + (v == NULL ? 1 : 0);
+    let c = n > 2;
+    let both: int* = c ? [n, 1] : [1, 2];
+    let one: int* = c ? &kept[0] : [1, 2];
+    let nested: int* = c ? &kept[0] : c ? &kept[1] : [1, 2];
+    let fine: int* = c ? &kept[0] : &kept[1];
+    return second([n, 7]) + second(c ? [n, 7] : [1, 2]) + both[0] + one[0] + nested[0] + q[1] + h.p[1] + fine[1] + make()[1] + SHARED[1] + (v == NULL ? 1 : 0);
 }
