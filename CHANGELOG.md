@@ -5,6 +5,7 @@ The most significant changes of each release. Every change is listed in the [ful
 ## 0.5.3 (WIP)
 
 ### Fixes
+- A ternary whose then branch is an array literal is read as one: `c ? [a, b] : d`, also with the literal indexed (`c ? [a, b][i] : d`). It was the error "Unexpected token ':' while parsing expression": a `?` before a `[` was always the unwrap of `r?[i]`, which still reads as before. Inside the then branch of another ternary, write the inner ternary in parentheses. [#625](https://github.com/zenc-lang-ce/zenc/issues/625)
 - Standard library:
   - A write to a socket whose peer has closed returns an error. `TcpStream::write` ended the program with `SIGPIPE` (exit status 141), so a server built on `std/net` stopped when one client disconnected while it was answering. The new `TcpStream::write_all` writes until every byte is written or a write fails. `WebSocket::send` and `WebSocket::handshake` write the whole frame or response and return the error of a write that fails, where they returned `Ok`; after a failed `send`, the connection is over and `recv` and `send` return "Closed". The HTTP `Server` and `fetch` write the whole response and request, and `fetch` returns a response with status 0 when the request cannot be written [#540](https://github.com/zenc-lang-ce/zenc/issues/540).
 
