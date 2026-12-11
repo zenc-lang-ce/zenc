@@ -2,7 +2,8 @@
 // A method that keeps what it is given in its receiver is checked as an assignment to it: what
 // lives at least as long as the receiver may be kept there, whatever the receiver is written as.
 // A value read through `*p` of a local holding a global pointer is not a pointer to that local.
-// A method whose body only reads what it is given (`contains`, `remove`) keeps nothing.
+// A method whose body only reads what it is given (`contains`, `remove`), or stores only a value
+// computed from it (`self.same_last = self.value == v`), keeps nothing.
 import "std/vec.zc"
 import "std/set.zc"
 
@@ -26,12 +27,17 @@ impl<T> Cell<T> {
 
 struct Wrapper<T> {
     inner: Cell<T>;
+    last: bool;
 }
 
 impl<T> Wrapper<T> {
     fn has(self, v: T) -> bool {
         let w = v;
         return self.inner.same(w);
+    }
+
+    fn note(self, v: T) {
+        self.last = self.inner.same(v);
     }
 
     fn count(self, v: T) -> usize {
@@ -94,6 +100,7 @@ fn only_read(v: Vec<int*>*, s: Set<int*>*, c: Cell<int*>*, w: Wrapper<int*>*) ->
     let a = v.contains(&x);
     let b = s.contains(&x) || s.remove(&x);
     let d = c.same(&x) || w.has(&x);
+    w.note(&x);
     return a || b || d || w.count(&x) == 0;
 }
 

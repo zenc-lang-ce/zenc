@@ -2,10 +2,11 @@
 // A method that keeps what it is given in its receiver stores it there, as an assignment to a
 // field of the receiver does: a pointer to a local must not be kept in a receiver that outlives
 // it, whatever the receiver is written as and whether or not it is read back. A method keeps a
-// value when its body stores it in `self`, also through a local copy or another method that keeps
-// it. The valid cases at the end must not be reported.
+// value when its body stores it in `self`, as it is or in a value that holds it, also through a
+// local copy or another method that keeps it. The valid cases at the end must not be reported.
 import "std/vec.zc"
 import "std/map.zc"
+import "std/option.zc"
 
 struct Cell<T> {
     value: T;
@@ -35,6 +36,26 @@ struct Wrapper<T> {
 impl<T> Wrapper<T> {
     fn put(self, v: T) {
         self.inner.set(v);
+    }
+}
+
+struct Holders<T> {
+    opt: Option<T>;
+    cell: Cell<T>;
+    pair: T[2];
+}
+
+impl<T> Holders<T> {
+    fn keep_some(self, v: T) {
+        self.opt = Option<T>::Some(v);
+    }
+
+    fn keep_in_struct(self, v: T) {
+        self.cell = Cell<T>{ value: v };
+    }
+
+    fn keep_in_array(self, v: T) {
+        self.pair = [v, v];
     }
 }
 
@@ -101,6 +122,13 @@ fn kept_by_the_body(c: Cell<int*>*, w: Wrapper<int*>*, v: Vec<int*>*, m: Map<int
     v << &x;
     v.insert(0, &x);
     m.put("key", &x);
+}
+
+fn kept_in_a_value(h: Holders<int*>*) {
+    let x = 21;
+    h.keep_some(&x);
+    h.keep_in_struct(&x);
+    h.keep_in_array(&x);
 }
 
 fn valid_cases(c: Cell<int*>*, arg: int*) -> int {
