@@ -24,7 +24,9 @@ static const char ZC_EXT_SO[] = ".so";
      strcmp(ext, ZC_EXT_MM) == 0 || strcmp(ext, ZC_EXT_O) == 0 || strcmp(ext, ZC_EXT_A) == 0 ||    \
      strcmp(ext, ZC_EXT_DYLIB) == 0 || strcmp(ext, ZC_EXT_SO) == 0)
 
-/* Centralized string definition for codegen emission */
+/* Centralized string definition for codegen emission.
+   tcc has no __auto_type: the comma in ZC_AUTO_INIT gives an array the pointer type that
+   __auto_type gives it, and unlike `?:` it leaves a char or a bool its own type. */
 #define ZC_TCC_COMPAT_STR                                                                          \
     "#ifdef __TINYC__\n"                                                                           \
     "/* glibc's <sys/cdefs.h> defines __attribute__ away for a compiler without __GNUC__. */\n"    \
@@ -32,7 +34,7 @@ static const char ZC_EXT_SO[] = ".so";
     "#undef ZC_AUTO\n"                                                                             \
     "#define ZC_AUTO __auto_type\n"                                                                \
     "#undef ZC_AUTO_INIT\n"                                                                        \
-    "#define ZC_AUTO_INIT(var, init) __typeof__((init)) var = (init)\n"                            \
+    "#define ZC_AUTO_INIT(var, init) __typeof__((0, (init))) var = (init)\n"                       \
     "\n"                                                                                           \
     "#ifndef __builtin_expect\n"                                                                   \
     "#define __builtin_expect(x, v) (x)\n"                                                         \

@@ -212,7 +212,7 @@ void emit_enum_protos(ParserContext *ctx, ASTNode *node)
                         {
                             EMIT(ctx, "%s%s %s(", header_definition_prefix(ctx), final_name,
                                  mangle_variant_symbol(final_name, v->variant.name));
-                            emit_c_decl(ctx, v->variant.payload, "v");
+                            emit_variant_constructor_param(ctx, v->variant.payload, "v");
                             EMIT(ctx, ");\n");
                         }
                     }

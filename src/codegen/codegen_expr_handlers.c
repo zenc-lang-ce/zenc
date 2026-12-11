@@ -567,6 +567,8 @@ static char *owned_temp_drop_type(ParserContext *ctx, ASTNode *arg)
     return value_drop_struct(ctx, arg->unary.operand);
 }
 
+static void emit_call(ParserContext *ctx, ASTNode *node);
+
 // Emits a call that borrows temporaries with Drop (e.g. `a + make()` on an overloaded
 // operator): each temporary gets a name, and is dropped once the call has returned.
 static int emit_call_dropping_temporaries(ParserContext *ctx, ASTNode *node)
@@ -609,7 +611,7 @@ static int emit_call_dropping_temporaries(ParserContext *ctx, ASTNode *node)
     {
         EMIT(ctx, "ZC_AUTO_INIT(_z_result_%d, ", result_id);
     }
-    handle_expr_call(ctx, node);
+    emit_call(ctx, node);
     EMIT(ctx, "%s", returns_value ? "); " : "; ");
 
     arg = node->call.args;
@@ -631,7 +633,48 @@ static int emit_call_dropping_temporaries(ParserContext *ctx, ASTNode *node)
     return 1;
 }
 
+// Whether `arg`, given to the constructor of a variant, is an array of values that need dropping
+// in a variable or a field: the variant takes them. A function only borrows such an array.
+static int variant_takes_array(ParserContext *ctx, ASTNode *arg)
+{
+    Type *t = resolve_alias(arg->type_info);
+    return t && t->kind == TYPE_ARRAY && type_needs_drop(ctx, t) &&
+           (arg->kind == NODE_EXPR_VAR || arg->kind == NODE_EXPR_MEMBER);
+}
+
 void handle_expr_call(ParserContext *ctx, ASTNode *node)
+{
+    ASTNode *callee = node->call.callee;
+    int takes_array = 0;
+    if (callee->kind == NODE_EXPR_VAR && callee->var_ref.variant.member)
+    {
+        for (ASTNode *arg = node->call.args; arg; arg = arg->next)
+        {
+            takes_array |= variant_takes_array(ctx, arg);
+        }
+    }
+    if (!takes_array)
+    {
+        emit_call(ctx, node);
+        return;
+    }
+    // The constructor copies the array from where it is, so it is marked as moved out after.
+    EMIT(ctx, "({ ");
+    emit_c_decl(ctx, node->type_info, "_z_made");
+    EMIT(ctx, " = ");
+    emit_call(ctx, node);
+    EMIT(ctx, "; ");
+    for (ASTNode *arg = node->call.args; arg; arg = arg->next)
+    {
+        if (variant_takes_array(ctx, arg) && emit_moved_out(ctx, arg))
+        {
+            EMIT(ctx, "; ");
+        }
+    }
+    EMIT(ctx, "_z_made; })");
+}
+
+static void emit_call(ParserContext *ctx, ASTNode *node)
 {
     if (emit_call_dropping_temporaries(ctx, node))
     {

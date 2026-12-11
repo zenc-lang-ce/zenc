@@ -63,6 +63,54 @@ void emit_simple_enum(ParserContext *ctx, ASTNode *node)
 // #pragma pack and _Alignas on a member, which lay the struct out as the attributes do in gcc and
 // clang too. tcc can't combine them: inside the pack, a member's alignment is capped at 1, so a
 // struct both @packed and @align(N) gets alignment 1 there (the typechecker warns of it).
+static int is_array_type(Type *t)
+{
+    Type *resolved = resolve_alias(t);
+    return resolved && resolved->kind == TYPE_ARRAY;
+}
+
+// Whether a variant's payload, or one of the values of a tuple payload, is an array: its
+// constructor receives a pointer for it, and cannot initialize the member from that.
+static int payload_holds_array(Type *payload)
+{
+    if (payload->kind != TYPE_TUPLE)
+    {
+        return is_array_type(payload);
+    }
+    for (int i = 0; i < payload->count; i++)
+    {
+        if (is_array_type(payload->args[i]))
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// In a variant's constructor, stores a parameter in `_res`: the payload itself (`index` < 0,
+// parameter `v`) or the value `index` of a tuple payload (parameter `_<index>`). An array is
+// copied, as C assigns none.
+static void emit_payload_store(ParserContext *ctx, Type *t, const char *variant, int index)
+{
+    const char *name = c_name(ctx, variant);
+    char value[16] = "";
+    char param[16] = "v";
+    if (index >= 0)
+    {
+        snprintf(value, sizeof(value), ".v%d", index);
+        snprintf(param, sizeof(param), "_%d", index);
+    }
+    if (is_array_type(t))
+    {
+        EMIT(ctx, "memcpy(_res.data.%s%s, %s, sizeof(_res.data.%s%s)); ", name, value, param, name,
+             value);
+    }
+    else
+    {
+        EMIT(ctx, "_res.data.%s%s = %s; ", name, value, param);
+    }
+}
+
 static int needs_tcc_layout(ParserContext *ctx, ASTNode *node)
 {
     return (node->strct.is_packed || node->strct.align > 1) &&
@@ -335,8 +383,17 @@ static void emit_struct_defs_internal(ParserContext *ctx, ASTNode *node, Visited
                             EMIT(ctx, "%s _res = {}; _res.tag = %s_Tag; ", final_name, vsym);
                             for (int j = 0; j < i; j++)
                             {
-                                EMIT(ctx, "_res.data.%s.v%d = _%d; ", c_name(ctx, v->variant.name),
-                                     j, j);
+                                emit_payload_store(ctx, pt->args[j], v->variant.name, j);
+                            }
+                            emitter_dedent(&ctx->cg.emitter);
+                            EMIT(ctx, "return _res; }\n");
+                        }
+                        else if (payload_holds_array(pt))
+                        {
+                            EMIT(ctx, "%s _res = {0}; _res.tag = %s_Tag; ", final_name, vsym);
+                            for (int j = 0; j < i; j++)
+                            {
+                                emit_payload_store(ctx, pt->args[j], v->variant.name, j);
                             }
                             emitter_dedent(&ctx->cg.emitter);
                             EMIT(ctx, "return _res; }\n");
@@ -356,8 +413,15 @@ static void emit_struct_defs_internal(ParserContext *ctx, ASTNode *node, Visited
                     else
                     {
                         EMIT(ctx, "%s%s %s(", header_definition_prefix(ctx), final_name, vsym);
-                        emit_c_decl(ctx, pt, "v");
-                        if (ctx->config->use_cpp)
+                        emit_variant_constructor_param(ctx, pt, "v");
+                        if (payload_holds_array(pt))
+                        {
+                            EMIT(ctx, ") { %s _res = {%s}; _res.tag=%s_Tag; ", final_name,
+                                 ctx->config->use_cpp ? "" : "0", vsym);
+                            emit_payload_store(ctx, pt, v->variant.name, -1);
+                            EMIT(ctx, "return _res; }\n");
+                        }
+                        else if (ctx->config->use_cpp)
                         {
                             EMIT(ctx,
                                  ") { %s _res = {}; _res.tag=%s_Tag; "
