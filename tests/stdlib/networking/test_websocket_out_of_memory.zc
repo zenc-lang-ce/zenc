@@ -1,0 +1,120 @@
+// stdlib/networking: WebSocket::recv answers a frame whose payload cannot be allocated with a close 1011 and the error "Out of memory", and ends the connection
+import "std/net/websocket.zc"
+import "std/thread.zc"
+
+// Makes the allocations fail by limiting the address space to what is mapped
+// now plus `extra` bytes. Only on Linux, where the size mapped is read from
+// /proc; elsewhere it returns 0 and the tests check nothing.
+raw {
+#ifdef __linux__
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/resource.h>
+    int _ws_test_limit_memory(size_t extra) {
+        FILE *f = fopen("/proc/self/statm", "r");
+        if (!f) return 0;
+        unsigned long pages = 0;
+        int ok = fscanf(f, "%lu", &pages) == 1;
+        fclose(f);
+        struct rlimit rl;
+        if (!ok || getrlimit(RLIMIT_AS, &rl) != 0) return 0;
+        rl.rlim_cur = (rlim_t)pages * (rlim_t)sysconf(_SC_PAGESIZE) + extra;
+        return setrlimit(RLIMIT_AS, &rl) == 0;
+    }
+    void _ws_test_unlimit_memory(void) {
+        struct rlimit rl;
+        if (getrlimit(RLIMIT_AS, &rl) == 0) {
+            rl.rlim_cur = rl.rlim_max;
+            setrlimit(RLIMIT_AS, &rl);
+        }
+    }
+#else
+    int _ws_test_limit_memory(size_t extra) { (void)extra; return 0; }
+    void _ws_test_unlimit_memory(void) {}
+#endif
+}
+extern fn _ws_test_limit_memory(extra: usize) -> int;
+extern fn _ws_test_unlimit_memory();
+
+def BIG: usize = 16777216;
+
+// A masked frame with a 64-bit length and a zero mask, so its payload is `len`
+// zero bytes. `b0` holds FIN and the opcode.
+fn put_frame(out: u8*, b0: u8, len: usize) -> usize {
+    out[0] = b0;
+    out[1] = 0x80 | 127;
+    for (let i = 0; i < 8; i = i + 1) {
+        out[2 + i] = (u8)(((u64)len >> ((7 - i) * 8)) & 0xFF);
+    }
+    for (let i = 0; i < 4; i = i + 1) {
+        out[10 + i] = 0;
+    }
+    return 14 + len;
+}
+
+// The client sends `first` (a text frame "hi" without FIN when it is set),
+// then a frame of BIG bytes, and returns the status code of the close it gets
+// back, or -1 when it gets none. Its frames are allocated before it connects, so before the
+// server limits the memory, and in the client's thread.
+fn client(port: int, first: bool) -> int {
+    let frames = alloc_n<u8>(2 * 14 + 2 + BIG);
+    let len: usize = 0;
+    if (first) {
+        len = put_frame(frames, 0x01, 2);
+        frames[len - 2] = 'h';
+        frames[len - 1] = 'i';
+    }
+    len = len + put_frame(frames + len, first ? (u8)0x80 : (u8)0x81, BIG);
+
+    let c = TcpStream::connect("127.0.0.1", port).unwrap();
+    let req = "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    c.write_all((u8*)req, strlen(req)).unwrap();
+    let reply: char[1024];
+    c.read(&reply[0], 1024);
+    c.write_all(frames, len);
+
+    let close: u8[4];
+    let code = -1;
+    if (c.read_exact((char*)&close[0], 4).is_ok() && close[0] == 0x88 && close[1] == 2) {
+        code = ((int)close[2] << 8) | (int)close[3];
+    }
+    c.close();
+    dealloc<u8>(frames);
+    return code;
+}
+
+// Runs the server in this thread, so that its allocation comes from the arena
+// the limit applies to. Returns false only when a check fails.
+fn out_of_memory(port: int, first: bool) -> bool {
+    let l = TcpListener::bind("127.0.0.1", port).unwrap();
+    let code = 0;
+    let code_p = &code;
+    let t = Thread::spawn(fn() { *code_p = client(port, first); }).unwrap();
+    let stream = l.accept().unwrap();
+    let req: char[1024];
+    stream.read(&req[0], 1024);
+    let ws = WebSocket::handshake(stream, String::new("dGhlIHNhbXBsZSBub25jZQ==")).unwrap();
+
+    let ok = true;
+    let limited = _ws_test_limit_memory((usize)4 << 20) != 0;
+    if (limited) {
+        let r = ws.recv();
+        _ws_test_unlimit_memory();
+        ok = r.is_err() && strcmp(r.err, "Out of memory") == 0;
+        let again = ws.recv();
+        ok = ok && again.is_err() && strcmp(again.err, "Closed") == 0;
+    }
+    // Lets the client stop waiting for a close that was not sent.
+    ws.stream.close();
+    t.join();
+    l.close();
+    return !limited || (ok && code == 1011);
+}
+
+test "a frame whose payload cannot be allocated is answered with a close 1011" {
+    assert(out_of_memory(9301, false), "a 16 MiB text frame without memory should give Out of memory and a close 1011");
+}
+
+test "a fragment whose payload cannot be allocated is answered with a close 1011" {
+    assert(out_of_memory(9302, true), "a 16 MiB continuation without memory should give Out of memory and a close 1011");
+}
