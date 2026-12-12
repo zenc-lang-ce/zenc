@@ -23,6 +23,7 @@ def _WS_CLOSE_PROTOCOL_ERROR: u16 = 1002;
 def _WS_CLOSE_UNSUPPORTED_DATA: u16 = 1003;
 def _WS_CLOSE_INVALID_DATA: u16 = 1007;
 def _WS_CLOSE_TOO_BIG: u16 = 1009;
+def _WS_CLOSE_INTERNAL_ERROR: u16 = 1011;
 
 // Whether a close may carry the status code `code`: the codes of RFC 6455,
 // 7.4.1 and of the IANA registry that an endpoint can send (1000 to 1003, 1007
@@ -167,7 +168,8 @@ impl WebSocket {
     // frame from a client is), and a control frame (close, ping, pong) longer
     // than 125 bytes or without FIN, or a close with a 1-byte payload (5.5).
     // A frame larger than `_WS_MAX_PAYLOAD` is answered with a close 1009 and
-    // not read.
+    // not read. A frame whose payload cannot be allocated is skipped and
+    // answered with a close 1011.
     fn _read_frame(self) -> Result<_WsFrame> {
         let head: u8[2];
         if (self.stream.read_exact((char*)&head[0], 2).is_err()) {
@@ -219,6 +221,13 @@ impl WebSocket {
 
         let len = (usize)len64;
         let buf = alloc_n<u8>(len + 1);
+        if (buf == NULL) {
+            if (self._skip(len64).is_err()) {
+                return Result<_WsFrame>::Err("Read failed");
+            }
+            self._send_close(_WS_CLOSE_INTERNAL_ERROR);
+            return Result<_WsFrame>::Err("Out of memory");
+        }
         if (self.stream.read_exact((char*)buf, len).is_err()) {
             dealloc<u8>(buf);
             return Result<_WsFrame>::Err("Read failed");
@@ -237,7 +246,7 @@ impl WebSocket {
     // connection: `recv` answers it with a close when there is one to send
     // (1002 for a frame that breaks the protocol, 1003 for a binary message,
     // 1007 for text that is not UTF-8, 1009 for a frame or message larger than
-    // 16 MiB), and later calls to `recv` and `send` return "Closed" without
+    // 16 MiB, 1011 for a frame whose payload cannot be allocated), and later calls to `recv` and `send` return "Closed" without
     // touching the stream.
     fn recv(self) -> Result<String> {
         if (self.closed) {
