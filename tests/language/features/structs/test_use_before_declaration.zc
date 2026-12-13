@@ -3,6 +3,8 @@
 // declarations: in a chain, among the struct's own fields, through a generic instance, in a
 // generic struct named before it is read, and with `@derive`, which reads the fields.
 
+import "std/test.zc"
+
 struct Outer {
     use Inner;
     z: int;

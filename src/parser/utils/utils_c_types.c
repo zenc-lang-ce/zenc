@@ -416,6 +416,25 @@ int c_headers_declare_function(ParserContext *ctx, const char *name)
     return c_declaration(ctx, C_SYMBOL_FUNCTION, name) != NULL;
 }
 
+int c_name_is_null_pointer(ParserContext *ctx, const char *name)
+{
+    if (ctx->config->misra_mode || ctx->config->is_freestanding)
+    {
+        return 0;
+    }
+    // The header reader writes a null pointer constant as the name `null` (macro_alias).
+    for (int depth = 0; name && depth < MAX_TYPEDEF_DEPTH; depth++)
+    {
+        const char *alias = c_declaration(ctx, C_SYMBOL_CONSTANT, name);
+        if (alias && strcmp(alias, "null") == 0)
+        {
+            return 1;
+        }
+        name = (alias && strcmp(alias, name) != 0) ? alias : NULL;
+    }
+    return 0;
+}
+
 Type *c_variable_type(ParserContext *ctx, const char *name)
 {
     if (ctx->config->misra_mode || ctx->config->is_freestanding)

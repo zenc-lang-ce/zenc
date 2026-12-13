@@ -1,6 +1,7 @@
 // @link_name attribute: override the generated C identifier
 
 import "std/core.zc"
+import "std/test.zc"
 
 @link_name("my_custom_name")
 fn original_name() -> int {

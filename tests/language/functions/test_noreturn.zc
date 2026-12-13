@@ -1,6 +1,7 @@
 // @noreturn attribute: function does not return (calls exit/abort)
 
 import "std/core.zc"
+import "std/test.zc"
 
 @noreturn
 fn exit_program() {

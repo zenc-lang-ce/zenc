@@ -1,5 +1,6 @@
 // comptime inside a function body emits statements, not top-level declarations
 import "std/io.zc"
+import "std/test.zc"
 fn bump(n: int) -> int {
     let x = n;
     comptime {

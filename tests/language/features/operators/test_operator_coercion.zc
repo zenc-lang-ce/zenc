@@ -1,5 +1,7 @@
 // language/features/operators: implicit type coercion in binary ops
 
+import "std/test.zc"
+
 test "coerce_int_to_float" {
     let a: f64 = 3.0;
     let b: int = 2;

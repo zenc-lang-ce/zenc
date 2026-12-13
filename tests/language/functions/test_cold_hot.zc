@@ -1,6 +1,7 @@
 // @cold and @hot attributes: branch prediction hints
 
 import "std/core.zc"
+import "std/test.zc"
 
 @cold
 fn error_handler(msg: string) {

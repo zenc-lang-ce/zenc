@@ -3,6 +3,7 @@
 // after it count on from that value. What names such a variant (another `def`, another enum,
 // an array size, a `match`) reads the value it ends up with. A `#define` can name a `def` too.
 import "_variant_values_mod.zc" as levels;
+import "std/test.zc";
 
 def BASE = 10;
 

@@ -3,6 +3,7 @@
 // dereference, a parenthesized expression), and a generic when it can.
 
 import "std/vec.zc"
+import "std/test.zc"
 
 struct Pair<A, B> {
     first: A;

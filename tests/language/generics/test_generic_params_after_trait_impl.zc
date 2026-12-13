@@ -1,6 +1,8 @@
 // language/generics: the generic parameters in scope are restored after an impl, also when the
 // `T` of `impl<T> A for Cell<T>` is named twice in its header. The count went below zero, and the
 // next method of an impl on a generic struct read it as a length (it crashed the compiler).
+import "std/test.zc"
+
 trait A {
     fn a(self) -> int;
 }

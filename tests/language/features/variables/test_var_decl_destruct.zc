@@ -1,5 +1,7 @@
 // language/features/variables: struct destructuring declaration edge cases
 
+import "std/test.zc"
+
 struct Point {
     x: int;
     y: int;

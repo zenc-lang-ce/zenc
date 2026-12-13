@@ -1,6 +1,8 @@
 // features/closures: assigning a closure to a variable that holds one drops the old closure, and
 // what it captured by value, before it takes the new one; each value is dropped once.
 
+import "std/test.zc"
+
 struct Tracked {
     id: int;
 }

@@ -3,6 +3,8 @@
 // expression, which the compiler computes itself: the size of an array and
 // the value of another variant may name it alone. A variable, a parameter or
 // a function with the name of a variant is not the variant.
+import "std/test.zc"
+
 enum Size { Small = 2, Big = 4 }
 
 enum Level { Low = 1, High = Low + 4 }

@@ -2,6 +2,8 @@
 // An alias named before it is declared, also when it names another alias declared later, and in
 // a tuple that is the same as another one once the alias is known.
 
+import "std/test.zc"
+
 struct Reading {
     value: Celsius;
 }

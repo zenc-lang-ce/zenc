@@ -5,6 +5,7 @@
 
 import "./redefinition/_left.zc"
 import "./redefinition/_right.zc"
+import "std/test.zc"
 
 fn later() -> int;
 
