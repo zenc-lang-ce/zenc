@@ -1,0 +1,27 @@
+// ARGS: check
+// In the file that defines it, an opaque alias of a struct has the fields of the struct, with
+// their types: a field used where its type does not fit is an error, and so is a member the
+// struct does not have.
+import "std/slice.zc"
+
+opaque alias Text = Slice<char>;
+
+impl Text {
+    fn from(s: char*) -> Text {
+        return Text { data: s, len: strlen(s) };
+    }
+
+    fn size(self) -> usize {
+        let _label: string = self.len;
+        return self.len;
+    }
+
+    fn count(self) -> usize {
+        return self.length;
+    }
+}
+
+fn main() {
+    let t = Text::from("abc");
+    let _n = t.size();
+}

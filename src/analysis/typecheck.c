@@ -841,12 +841,14 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                                        "'?.' on a pointer to a pointer is not supported", hints);
                 }
             }
-            Type *target_type = get_inner_type(node->member.target->type_info);
+            // An opaque alias shows its fields in the file that defines it.
+            const char *file = node->token.file;
+            Type *target_type = type_seen_from(node->member.target->type_info, file);
             // `p.field` reads through the pointer (deref_to_one_pointer left at most one).
             int through_pointer = target_type->kind == TYPE_POINTER && target_type->inner;
             if (through_pointer)
             {
-                target_type = get_inner_type(target_type->inner);
+                target_type = type_seen_from(target_type->inner, file);
             }
             Type *tuple = tuple_of(node->member.target->type_info);
             Type *element = tuple ? tuple_element_type(tuple, node->member.field) : NULL;
@@ -919,7 +921,13 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                 // A call reports the method it does not find (report_call_of_no_method).
                 if (!node->member.method && !is_callee && has_all_members_known(tc, target_type))
                 {
-                    char *t_str = zen_c_type_spelling(tc->pctx, target_type);
+                    // As written: an opaque alias by its name, not the type it stands for.
+                    Type *written = get_inner_type(node->member.target->type_info);
+                    if (written->kind == TYPE_POINTER && written->inner)
+                    {
+                        written = get_inner_type(written->inner);
+                    }
+                    char *t_str = zen_c_type_spelling(tc->pctx, written);
                     char msg[MAX_SHORT_MSG_LEN];
                     snprintf(msg, sizeof(msg), "'%s' has no field or method '%s'", t_str,
                              node->member.field);
