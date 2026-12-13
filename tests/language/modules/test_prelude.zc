@@ -2,6 +2,8 @@
 // Drop, Copy and Clone come from std/prelude.zc, which every program reads before its own: they
 // need no import, and nothing else of the standard library comes with them.
 
+import "std/test.zc"
+
 static let drops = 0;
 
 struct Handle {

@@ -1,6 +1,8 @@
 // arrays-slices/copy: copying a fixed-size array with `let` or `=` gives an independent array;
 // an array of values with Drop is moved instead, and each value is dropped once.
 
+import "std/test.zc"
+
 struct Grid {
     cells: int[3];
 }

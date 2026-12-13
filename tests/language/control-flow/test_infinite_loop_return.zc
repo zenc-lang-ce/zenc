@@ -1,5 +1,7 @@
 // language/control-flow: an infinite `loop` with a conditional return satisfies the
 // always-returns analysis (it can only leave via `return`, never by falling through)
+import "std/test.zc"
+
 fn next_pow2(n: int) -> int {
     let x = 1;
     loop {

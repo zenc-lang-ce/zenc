@@ -4,6 +4,7 @@
 // capture, an `if` and a `match` value, an enum payload, a trait method, a destructuring, a
 // `return` with a `defer`, and a slice.
 import "std/io.zc"
+import "std/test.zc"
 
 alias IntFn = fn*(int) -> int;
 alias Maker = fn*(int) -> IntFn;

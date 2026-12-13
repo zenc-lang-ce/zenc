@@ -1,5 +1,7 @@
 // language/features/operators: shift operators
 
+import "std/test.zc"
+
 test "shift_left_simple" {
     let x = 1;
     let y = x << 4;

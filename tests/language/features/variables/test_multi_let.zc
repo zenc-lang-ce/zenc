@@ -1,6 +1,7 @@
 // language/features/variables: multi-let declarations with comma syntax
 
 import "std/io.zc"
+import "std/test.zc"
 test "multi_let_basic" {
     let a = 10, b = 20;
     expect_eq(a, 10, "multi-let first var should be 10");

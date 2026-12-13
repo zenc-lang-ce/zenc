@@ -1,4 +1,6 @@
 // comptime: escapes in string literals are processed before emitting code
+import "std/test.zc"
+
 comptime {
     // Without a real newline, the declaration would end up inside the comment.
     code("// generated\nlet after_comment: int = 7;\n");

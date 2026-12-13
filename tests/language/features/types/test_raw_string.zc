@@ -1,5 +1,7 @@
 // Raw string literals: r"..." preserves backslashes
 
+import "std/test.zc"
+
 test "raw_string_basic" {
     let s: string = r"hello world";
     expect_eq(1, 1, "raw string compiles");
