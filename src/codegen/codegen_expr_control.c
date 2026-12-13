@@ -28,20 +28,7 @@ void handle_if_expr(ParserContext *ctx, ASTNode *node)
 {
     EMIT(ctx, "({ ");
 
-    ASTNode *then_result = NULL;
-    if (node->if_stmt.then_body && node->if_stmt.then_body->kind == NODE_BLOCK)
-    {
-        ASTNode *stmt = node->if_stmt.then_body->block.statements;
-        while (stmt && stmt->next)
-        {
-            stmt = stmt->next;
-        }
-        then_result = stmt;
-    }
-    else
-    {
-        then_result = node->if_stmt.then_body;
-    }
+    ASTNode *then_result = branch_value(node->if_stmt.then_body);
 
     // By its type when it is known: __typeof__ of a string literal is an array, not assignable
     if (then_result && has_c_spelling(then_result->type_info))

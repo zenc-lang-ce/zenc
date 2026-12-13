@@ -57,3 +57,17 @@ test "else_if_expression_with_string_branches" {
     assert(strcmp(part_of_day(9), "morning") == 0, "returned else if expression, first branch");
     assert(strcmp(part_of_day(23), "night") == 0, "returned else if expression, last branch");
 }
+
+test "if_expression_has_the_type_of_its_value" {
+    let big = true;
+    // Without a declared type, the value of the branches gives it.
+    let n = if big { 10 } else { 20 };
+    let m: int = n;
+    assert(m == 10, "an if value of integers should be an int");
+
+    // With one, the literals of both branches take it.
+    let wide: i64 = if big { 5000000000 } else { 0 };
+    assert(wide == 5000000000, "the branches should take the declared i64");
+    let byte: u8 = if big { 255 } else { 0 };
+    assert(byte == 255, "the branches should take the declared u8");
+}
