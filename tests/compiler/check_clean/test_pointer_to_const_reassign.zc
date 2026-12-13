@@ -1,0 +1,33 @@
+// compiler/check_clean: `zc check` must accept this file with no errors.
+// A pointer to const can be given another address, moved and compared; what it points to is
+// only read (#644).
+
+struct Item {
+    id: int;
+}
+
+fn length(p: const char*) -> int {
+    let n = 0;
+    while *p != 0 {
+        p = p + 1;
+        n++;
+    }
+    return n;
+}
+
+fn main() -> int {
+    let s: const char* = "a";
+    s = "bc";
+    let items: [Item; 2] = [Item{id: 1}, Item{id: 2}];
+    let it: const Item* = &items[0];
+    it += 1;
+    let end: const Item* = &items[1];
+    let same = it == end;
+    let pp: const char** = &s;
+    *pp = "de";
+    pp[0] = "fg";
+    let names: [const char*; 2] = ["x", "y"];
+    names[1] = s;
+    let total = length(s) + it.id + (same ? 1 : 0) + length(names[1]);
+    return total == 7 ? 0 : 1;
+}

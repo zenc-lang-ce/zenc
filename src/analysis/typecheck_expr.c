@@ -339,6 +339,62 @@ static int is_null_literal(ASTNode *e)
             (e->literal.kind == LITERAL_INT && e->literal.int_val == 0));
 }
 
+// The pointer to const that the place `e` is written through, or NULL: an element (`p[0]`), a
+// field (`p.x`) or `*p` of a pointer whose pointee is const, at any depth (`s.p[0]`, `*q.p`).
+static ASTNode *pointer_to_const_written_through(ASTNode *e)
+{
+    while (e)
+    {
+        ASTNode *through = NULL;
+        if (e->kind == NODE_EXPR_INDEX)
+        {
+            through = e->index.array;
+        }
+        else if (e->kind == NODE_EXPR_MEMBER)
+        {
+            through = e->member.target;
+        }
+        else if (e->kind == NODE_EXPR_UNARY && e->unary.op == OP_DEREF)
+        {
+            through = e->unary.operand;
+        }
+        else
+        {
+            return NULL;
+        }
+        Type *t = through ? resolve_alias(through->type_info) : NULL;
+        Type *pointee = t && t->kind == TYPE_POINTER ? resolve_alias(t->inner) : NULL;
+        if (pointee && (pointee->is_const || t->inner->is_const))
+        {
+            return through;
+        }
+        e = through;
+    }
+    return NULL;
+}
+
+// What a pointer to const points to is not written through it (`const char* p; p[0] = c`); the
+// pointer itself can be assigned.
+static void check_not_through_pointer_to_const(TypeChecker *tc, ASTNode *place)
+{
+    ASTNode *pointer = pointer_to_const_written_through(place);
+    if (!pointer)
+    {
+        return;
+    }
+    char msg[MAX_SHORT_MSG_LEN];
+    if (pointer->kind == NODE_EXPR_VAR && pointer->token.start && pointer->token.len <= 60)
+    {
+        snprintf(msg, sizeof(msg), "Cannot assign through '%.*s', a pointer to const",
+                 (int)pointer->token.len, pointer->token.start);
+    }
+    else
+    {
+        snprintf(msg, sizeof(msg), "Cannot assign through a pointer to const");
+    }
+    tc_error(tc, place->token, msg);
+}
+
 void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
 {
     OperatorKind binop = node->binary.op;
@@ -496,6 +552,10 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
                          "element or '*p' can be assigned");
             }
             tc_error(tc, assigned->token, msg);
+        }
+        else
+        {
+            check_not_through_pointer_to_const(tc, assigned);
         }
         // Check type compatibility for assignment
         if (left_type && right_type)
