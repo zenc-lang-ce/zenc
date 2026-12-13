@@ -76,13 +76,11 @@ void check_block(TypeChecker *tc, ASTNode *block, int depth)
 }
 
 // The initial value `*value` of a declaration whose type is `declared` (NULL when it is inferred).
-// The value is checked expecting the declared type (expected_type), and a lambda takes the
-// declared function type (adopt_context_type); then the value's type is compared with the
-// declared one, where a constant without a suffix takes it (check_type_compatibility).
+// The value is checked expecting the declared type (expected_type); then its type is compared
+// with the declared one, where a constant without a suffix takes it (check_type_compatibility).
 static void check_initial_value(TypeChecker *tc, Type *declared, ASTNode **value, Token t,
                                 int depth)
 {
-    adopt_context_type(*value, declared);
     int old_stmt_ctx = tc->is_stmt_context;
     tc->is_stmt_context = 0;
     tc->expected_type = declared;

@@ -991,6 +991,9 @@ int type_is_instance_of(Type *t, const char *tpl);
  * any other type (`uint32_t` for `impl Meters` with `alias Meters = u32`).
  */
 char *type_impl_name(Type *t);
+// Whether the type `t` is known in full: it names no generic parameter and no type still
+// unknown, at any depth (`Vec<T>*` and a function type with an unknown parameter are not).
+int type_is_concrete(Type *t);
 /** @brief Whether `t` is the generic parameter `param` (`T`). */
 int type_is_generic_param(Type *t, const char *param);
 /** @brief Whether `t` names the generic parameter `param` anywhere: `T`, `T*`, `Vec<T>`. */

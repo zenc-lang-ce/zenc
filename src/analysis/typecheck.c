@@ -335,33 +335,129 @@ static void check_struct_layout_for_tcc(TypeChecker *tc, ASTNode *node)
     tc_warning(tc, node->token, msg);
 }
 
-// The type of `if` used as a value, and the values of its branches checked against it: the
-// type the context expects (`expected`: a declared `let`, a `return`), or else that of the first
-// branch that gives one.
+// A part of a value made of parts, `part` (a branch of an `if` or an arm of a `match` used as
+// values, an element of an array literal), against the type of the whole, `*type`: the type the
+// context expects, or else that of the first part that has one. Every other part must fit it,
+// and a constant takes it. Only the type is compared here: the whole points where its deepest
+// part points (pointing_as_deep_as), and whether that outlives the place that stores it is
+// checked there, once.
+static void check_part(TypeChecker *tc, Type **type, ASTNode *part)
+{
+    Type *t = part ? part->type_info : NULL;
+    if (!t || t->kind == TYPE_VOID || t->kind == TYPE_UNKNOWN)
+    {
+        return;
+    }
+    if (!*type)
+    {
+        *type = t;
+        return;
+    }
+    Type *place = *type;
+    Type *resolved = resolve_alias(place);
+    if (resolved->kind == TYPE_POINTER || resolved->kind == TYPE_ARRAY)
+    {
+        place = type_clone(resolved);
+        place->lifetime_depth = resolve_alias(t)->lifetime_depth;
+    }
+    check_type_compatibility(tc, place, t, part->token, part, 0);
+}
+
+// The deepest scope any of the parts checked so far points into: `deepest`, or `part`'s.
+static int deeper_of(int deepest, ASTNode *part)
+{
+    Type *t = part ? part->type_info : NULL;
+    return t && t->lifetime_depth > deepest ? t->lifetime_depth : deepest;
+}
+
+// `type`, pointing into the scope at `depth` (a value made of parts points where its deepest
+// part does). A copy when that changes it: the type may be the context's or a part's.
+static Type *pointing_as_deep_as(Type *type, int depth)
+{
+    if (!type || depth <= type->lifetime_depth)
+    {
+        return type;
+    }
+    Type *copy = type_clone(type);
+    copy->lifetime_depth = depth;
+    return copy;
+}
+
+// The type of `if` used as a value, made of the values of its two branches (check_part).
 static void check_if_value(TypeChecker *tc, ASTNode *node, Type *expected)
 {
-    if (expected)
-    {
-        node->type_info = expected;
-    }
     ASTNode *values[] = {branch_value(node->if_stmt.then_body),
                          branch_value(node->if_stmt.else_body)};
+    Type *type = type_is_concrete(expected) ? expected : NULL;
+    int deepest = 0;
     for (int i = 0; i < 2; i++)
     {
-        Type *t = values[i] ? values[i]->type_info : NULL;
-        if (!t || t->kind == TYPE_VOID || t->kind == TYPE_UNKNOWN)
-        {
-            continue;
-        }
-        if (!node->type_info)
-        {
-            node->type_info = t;
-        }
-        else
-        {
-            check_type_compatibility(tc, node->type_info, t, values[i]->token, values[i], 0);
-        }
+        check_part(tc, &type, values[i]);
+        deepest = deeper_of(deepest, values[i]);
     }
+    node->type_info = pointing_as_deep_as(type, deepest);
+}
+
+// The type of `match` used as a value, made of the values of its arms (check_part). An arm that
+// leaves with `return`, or is a block of statements, gives none.
+static void check_match_value(TypeChecker *tc, ASTNode *node, Type *expected)
+{
+    Type *type = type_is_concrete(expected) ? expected : NULL;
+    int deepest = 0;
+    for (ASTNode *mcase = node->match_stmt.cases; mcase; mcase = mcase->next)
+    {
+        ASTNode *value = branch_value(mcase->match_case.body);
+        check_part(tc, &type, value);
+        deepest = deeper_of(deepest, value);
+    }
+    node->type_info = pointing_as_deep_as(type, deepest);
+}
+
+// The type the elements of an array literal are expected to have, where the literal is expected
+// to be of type `expected`: an array's elements, a slice's, or what a pointer points to.
+static Type *expected_element(Type *expected)
+{
+    Type *resolved = resolve_alias(expected);
+    if (!type_is_concrete(resolved))
+    {
+        return NULL;
+    }
+    if (resolved->kind == TYPE_ARRAY)
+    {
+        return resolved->inner;
+    }
+    Type *element = slice_element(resolved);
+    if (!element)
+    {
+        element = pointee_of(resolved);
+    }
+    return element && resolve_alias(element)->kind != TYPE_VOID ? element : NULL;
+}
+
+// An array literal: each element checked expecting the element type of the array the context
+// expects, and the literal an array of that type (check_part); without one, of the type of its
+// first element.
+static void check_array_literal(TypeChecker *tc, ASTNode *node, Type *expected, int depth)
+{
+    misra_check_initializer_side_effects(tc->pctx, node);
+    Type *element = expected_element(expected);
+    int count = 0;
+    for (ASTNode *elem = node->array_literal.elements; elem; elem = elem->next)
+    {
+        tc->expected_type = element;
+        check_node(tc, elem, depth + 1);
+        check_move_for_rvalue(tc, elem);
+        count++;
+    }
+    Type *type = element;
+    int deepest = 0;
+    for (ASTNode *elem = node->array_literal.elements; elem; elem = elem->next)
+    {
+        check_part(tc, &type, elem);
+        deepest = deeper_of(deepest, elem);
+    }
+    node->type_info = type_new_array(type ? type : type_new(TYPE_UNKNOWN), count);
+    node->type_info->lifetime_depth = deepest;
 }
 
 void check_node(TypeChecker *tc, ASTNode *node, int depth)
@@ -469,7 +565,6 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                 const char *ret_name = NULL;
                 Type *ret_type = NULL;
                 return_target(tc->pctx, tc->returns_from, &ret_name, &ret_type);
-                adopt_context_type(node->ret.value, ret_type);
                 tc->expected_type = ret_type;
             }
             check_node(tc, node->ret.value, depth + 1);
@@ -608,6 +703,8 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         break;
     }
     case NODE_MATCH:
+    {
+        int match_is_value = !tc->is_stmt_context;
         check_node(tc, node->match_stmt.expr, depth + 1);
         check_patterns(tc, node, depth);
         misra_check_match_stmt(tc->pctx, node);
@@ -745,18 +842,26 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
 
             tc->is_unreachable = all_unreachable;
         }
-        // Used as a value, a match has the type of its first arm that gives one (an arm can
-        // also leave with `return`, or be a block of statements).
-        for (ASTNode *mcase = node->match_stmt.cases; mcase && !node->type_info;
-             mcase = mcase->next)
+        if (match_is_value)
         {
-            Type *arm = mcase->match_case.body ? mcase->match_case.body->type_info : NULL;
-            if (arm && arm->kind != TYPE_VOID && arm->kind != TYPE_UNKNOWN)
+            check_match_value(tc, node, expected);
+        }
+        else
+        {
+            // As a statement it still has the type of its first arm that gives one: it may be the
+            // last statement of a block whose value is read (a branch of an `if` with a value).
+            for (ASTNode *mcase = node->match_stmt.cases; mcase && !node->type_info;
+                 mcase = mcase->next)
             {
-                node->type_info = arm;
+                Type *arm = mcase->match_case.body ? mcase->match_case.body->type_info : NULL;
+                if (arm && arm->kind != TYPE_VOID && arm->kind != TYPE_UNKNOWN)
+                {
+                    node->type_info = arm;
+                }
             }
         }
         break;
+    }
     case NODE_STRUCT:
     case NODE_ENUM:
     case NODE_TYPE_ALIAS:
@@ -1084,7 +1189,12 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         check_node(tc, node->conversion.expr, depth + 1);
         break;
     case NODE_EXPR_CAST:
-        // Check the expression being cast
+        // An array viewed as a slice (view_array_as_slice) is expected to be of the slice's
+        // elements, as it was where the slice was expected, so a second check gives the same type.
+        if (node->type_info && slice_element(resolve_alias(node->type_info)))
+        {
+            tc->expected_type = node->type_info;
+        }
         check_node(tc, node->cast.expr, depth + 1);
         // Could add cast safety checks here (e.g., narrowing, pointer-to-int)
         if (node->cast.expr && node->cast.expr->type_info && node->type_info)
@@ -1127,41 +1237,8 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         }
         break;
     case NODE_EXPR_ARRAY_LITERAL:
-    {
-        misra_check_initializer_side_effects(tc->pctx, node);
-        ASTNode *elem = node->array_literal.elements;
-        Type *elem_type = NULL;
-        int count = 0;
-        while (elem)
-        {
-            check_node(tc, elem, depth + 1);
-            check_move_for_rvalue(tc, elem);
-            if (!elem_type && elem->type_info && elem->type_info->kind != TYPE_UNKNOWN)
-            {
-                elem_type = elem->type_info;
-            }
-            count++;
-            elem = elem->next;
-        }
-        if (elem_type)
-        {
-            node->type_info = type_new_array(elem_type, count);
-        }
-        else
-        {
-            node->type_info = type_new_array(type_new(TYPE_UNKNOWN), count);
-        }
-        // An array points where the deepest of its elements points.
-        for (elem = node->array_literal.elements; elem; elem = elem->next)
-        {
-            if (elem->type_info &&
-                elem->type_info->lifetime_depth > node->type_info->lifetime_depth)
-            {
-                node->type_info->lifetime_depth = elem->type_info->lifetime_depth;
-            }
-        }
-    }
-    break;
+        check_array_literal(tc, node, expected, depth);
+        break;
     case NODE_EXPR_TUPLE_LITERAL:
     {
         misra_check_initializer_side_effects(tc->pctx, node);
@@ -1292,6 +1369,12 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         }
         break;
     case NODE_LAMBDA:
+        // A lambda takes the function type its context expects before it is checked:
+        // check_expr_lambda reads the types of its parameters from it.
+        if (expected && get_inner_type(expected)->kind == TYPE_FUNCTION)
+        {
+            node->type_info = expected;
+        }
         check_expr_lambda(tc, node, depth + 1);
         break;
     case NODE_EXPR_SIZEOF:
