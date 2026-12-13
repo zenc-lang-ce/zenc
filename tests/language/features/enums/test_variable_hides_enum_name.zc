@@ -2,6 +2,8 @@
 // A variable or parameter hides an enum variant, or an enum, with the same
 // name: inside the function the name is the variable. `Shape::lines` still
 // names the variant.
+import "std/test.zc"
+
 enum Shape { points, lines }
 
 enum total { low, high }

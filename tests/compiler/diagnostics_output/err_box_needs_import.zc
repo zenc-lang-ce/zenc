@@ -1,0 +1,15 @@
+// ARGS: check
+// Implementing Drop no longer imports std/mem.zc: the trait comes from the prelude, and Box,
+// which std/mem.zc defines, needs its import.
+
+struct File {
+    fd: int;
+}
+
+impl Drop for File {
+    fn drop(self) {}
+}
+
+fn main() {
+    let b = Box<int>::new(1);
+}

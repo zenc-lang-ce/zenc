@@ -1,0 +1,40 @@
+   Compiling tests/compiler/diagnostics_output/err_member_does_not_exist.zc...
+error: 'Point' has no field or method 'y'
+  --> tests/compiler/diagnostics_output/err_member_does_not_exist.zc:37:21
+   |
+37 |     let _y: int = p.y;
+   |                     ^ here
+   |
+error: 'Point' has no field or method 'z'
+  --> tests/compiler/diagnostics_output/err_member_does_not_exist.zc:39:8
+   |
+39 |     at.z = 3;
+   |        ^ here
+   |
+error: 'Pair<i32>' has no field or method 'second'
+  --> tests/compiler/diagnostics_output/err_member_does_not_exist.zc:41:24
+   |
+41 |     let _second = pair.second;
+   |                        ^ here
+   |
+error: 'Number' has no field or method 'd'
+  --> tests/compiler/diagnostics_output/err_member_does_not_exist.zc:43:16
+   |
+43 |     let _d = n.d;
+   |                ^ here
+   |
+error: 'Shape' has no field or method 'area'
+  --> tests/compiler/diagnostics_output/err_member_does_not_exist.zc:47:19
+   |
+47 |     let _area = s.area;
+   |                   ^ here
+   |
+error: 'Color' has no field or method 'data'
+  --> tests/compiler/diagnostics_output/err_member_does_not_exist.zc:49:22
+   |
+49 |     let _payload = c.data;
+   |                      ^ here
+   |
+     error: semantic analysis found 6 errors
+       Check failed with 6 errors
+[exit 1]

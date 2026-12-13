@@ -1,0 +1,16 @@
+// The prelude: the traits the compiler gives a meaning to. Every program reads this file once,
+// before its own, so they need no import. Keep it to those: anything else a program uses comes
+// from an import it writes.
+
+// Runs when a value goes out of scope.
+trait Drop {
+    fn drop(self);
+}
+
+// A value copied when it is assigned or passed, instead of moved.
+trait Copy {}
+
+// A value with an explicit copy.
+trait Clone {
+    fn clone(self) -> Self;
+}

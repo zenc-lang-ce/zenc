@@ -2,6 +2,7 @@
 // variables, also on every variable of a multi-let.
 
 import "std/thread.zc"
+import "std/test.zc"
 
 static let s_first = 1, s_second = 2;
 @thread_local let t_plain = 0;

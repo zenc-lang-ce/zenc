@@ -3,6 +3,7 @@
 // declare one with the same name.
 import "./test_modules/_globals_first.zc" as first;
 import "./test_modules/_globals_second.zc" as second;
+import "std/test.zc";
 
 let count: int = 7;
 def LIMIT = 11;

@@ -5,6 +5,7 @@
 import { Cell, twice, make_cell as build, same, COUNTER, LIMIT } from "./test_modules/_selective_functions.zc";
 import "./test_modules/_selective_functions.zc" as cells;
 import "./test_modules/_wildcard_functions.zc" as *;
+import "std/test.zc";
 
 fn hidden() -> int {
     let twice = 5;

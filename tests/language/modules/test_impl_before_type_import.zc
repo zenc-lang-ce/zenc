@@ -2,6 +2,7 @@
 // In a module imported with an alias, an impl written before the type it is for names the
 // module's type, generic or not, as one written after it does.
 import "./test_modules/_impl_before_type.zc" as shapes;
+import "std/test.zc";
 
 test "impls before their types in an imported module" {
     let c = shapes::Cell<int> { v: 3 };

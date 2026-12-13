@@ -61,17 +61,10 @@ static void report_call_of_no_method(TypeChecker *tc, ASTNode *callee)
     {
         return;
     }
-    if (t->kind == TYPE_STRUCT || t->kind == TYPE_ENUM)
+    // A value of a trait calls through its table; a generic one is named for each instance.
+    if ((t->kind == TYPE_STRUCT || t->kind == TYPE_ENUM) && !has_all_members_known(tc, t))
     {
-        // A value of a trait calls through its table; a generic one is named for each instance.
-        const char *name = t->name ? type_def_name(t) : NULL;
-        ASTNode *def = name ? find_struct_def(tc->pctx, name) : NULL;
-        if (!def || is_trait(tc->pctx, name) ||
-            (def->kind == NODE_STRUCT && def->strct.is_template) ||
-            (def->kind == NODE_ENUM && def->enm.is_template))
-        {
-            return;
-        }
+        return;
     }
     Type *field = callee->type_info;
     int has_field = field && field->kind != TYPE_UNKNOWN;
@@ -741,7 +734,8 @@ static int receiver_storage_depth(TypeChecker *tc, ASTNode *receiver)
 void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
 {
     int prev_callee = tc->is_callee;
-    tc->is_callee = node->call.callee && node->call.callee->kind == NODE_EXPR_VAR;
+    tc->is_callee = node->call.callee && (node->call.callee->kind == NODE_EXPR_VAR ||
+                                          node->call.callee->kind == NODE_EXPR_MEMBER);
     check_node(tc, node->call.callee, depth + 1);
     tc->is_callee = prev_callee;
 

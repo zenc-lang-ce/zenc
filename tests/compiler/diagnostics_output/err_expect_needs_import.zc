@@ -1,0 +1,11 @@
+// ARGS: check
+// A `test` block no longer imports std/test.zc: `assert` is part of the language, and
+// `expect_eq` and the other functions of std/test.zc need its import.
+
+test "assert needs no import" {
+    assert(1 + 1 == 2, "assert is built in");
+}
+
+test "expect_eq needs std/test.zc" {
+    expect_eq(1 + 1, 2, "math");
+}

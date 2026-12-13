@@ -2,6 +2,8 @@
 // A variant of an enum without payloads is a constant: it can be the value of a global, of a
 // `def` and of the elements of a global array, written with or without `()`, and with the enum
 // declared before or after.
+import "std/test.zc"
+
 enum Rate { Normal, Double }
 
 let START: Rate = Rate::Double;

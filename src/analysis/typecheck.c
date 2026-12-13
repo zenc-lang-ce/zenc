@@ -130,6 +130,28 @@ FuncSig *find_method_sig(TypeChecker *tc, Type *receiver, const char *name, cons
     return sig;
 }
 
+int has_all_members_known(TypeChecker *tc, Type *t)
+{
+    t = t ? get_inner_type(t) : NULL;
+    if (!t || (t->kind != TYPE_STRUCT && t->kind != TYPE_ENUM) || !t->name ||
+        type_is_generic_dependent(tc->pctx, t))
+    {
+        return 0;
+    }
+    const char *name = type_def_name(t);
+    ASTNode *def = find_struct_def(tc->pctx, name);
+    if (!def || is_trait(tc->pctx, name))
+    {
+        return 0;
+    }
+    if (def->kind == NODE_ENUM)
+    {
+        return !def->enm.is_template;
+    }
+    return def->kind == NODE_STRUCT && !def->strct.is_template && !def->strct.is_incomplete &&
+           !def->strct.crepr_c_type;
+}
+
 // The method `member` names, by the rule codegen calls it by (find_method_call_target): the
 // type's own, one of a trait it implements, or one of a struct it mixes in. The member keeps it
 // (member.method). Its type becomes the method's when `replaces_field` (a call of `value.name`
@@ -809,6 +831,9 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         }
         break;
     case NODE_EXPR_MEMBER:
+    {
+        int is_callee = tc->is_callee;
+        tc->is_callee = 0; // Its target is not what the call calls.
         if (node->member.field && strcmp(node->member.field, "forget") == 0)
         {
             // .forget() is a consuming operation: it is valid on a value that
@@ -844,12 +869,14 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                                        "'?.' on a pointer to a pointer is not supported", hints);
                 }
             }
-            Type *target_type = get_inner_type(node->member.target->type_info);
+            // An opaque alias shows its fields in the file that defines it.
+            const char *file = node->token.file;
+            Type *target_type = type_seen_from(node->member.target->type_info, file);
             // `p.field` reads through the pointer (deref_to_one_pointer left at most one).
             int through_pointer = target_type->kind == TYPE_POINTER && target_type->inner;
             if (through_pointer)
             {
-                target_type = get_inner_type(target_type->inner);
+                target_type = type_seen_from(target_type->inner, file);
             }
             Type *tuple = tuple_of(node->member.target->type_info);
             Type *element = tuple ? tuple_element_type(tuple, node->member.field) : NULL;
@@ -879,6 +906,13 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                     {
                         is_field = 1;
                         node->type_info = type_new(TYPE_C_INT);
+                    }
+                    // With a payload, its C struct has the union of the payloads too: `data`,
+                    // one member per variant (`r.data.Some`). It has no Zen C type.
+                    else if (strcmp(node->member.field, "data") == 0 &&
+                             !is_simple_enum(tc->pctx, type_def_name(target_type)))
+                    {
+                        is_field = 1;
                     }
                 }
                 else if (struct_def)
@@ -912,6 +946,22 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
             if (!is_field)
             {
                 resolve_member_method(tc, node, 0);
+                // A call reports the method it does not find (report_call_of_no_method).
+                if (!node->member.method && !is_callee && has_all_members_known(tc, target_type))
+                {
+                    // As written: an opaque alias by its name, not the type it stands for.
+                    Type *written = get_inner_type(node->member.target->type_info);
+                    if (written->kind == TYPE_POINTER && written->inner)
+                    {
+                        written = get_inner_type(written->inner);
+                    }
+                    char *t_str = zen_c_type_spelling(tc->pctx, written);
+                    char msg[MAX_SHORT_MSG_LEN];
+                    snprintf(msg, sizeof(msg), "'%s' has no field or method '%s'", t_str,
+                             node->member.field);
+                    // The C compiler would reject the member too: a build stops here.
+                    tc_error_stopping_build(tc, node->token, msg, NULL, NULL);
+                }
             }
         }
         if (!node->type_info)
@@ -925,6 +975,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
             check_use_validity(tc, node);
         }
         break;
+    }
     case NODE_TRY:
         check_node(tc, node->try_stmt.expr, depth + 1);
         if (!node->type_info && node->try_stmt.expr)
