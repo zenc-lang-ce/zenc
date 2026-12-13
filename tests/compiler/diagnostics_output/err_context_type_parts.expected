@@ -1,0 +1,52 @@
+   Compiling tests/compiler/diagnostics_output/err_context_type_parts.zc...
+error: Type mismatch: expected 'i32', but found 'f64'
+  --> tests/compiler/diagnostics_output/err_context_type_parts.zc:13:16
+   |
+13 |     return [1, 2.5];
+   |                ^ here
+   |
+   = help: Check if you need an explicit cast
+   = help: Ensure the types match exactly (no implicit conversions for strict types)
+error: Type mismatch: expected 'i32', but found 'f64'
+  --> tests/compiler/diagnostics_output/err_context_type_parts.zc:17:32
+   |
+17 |     let declared: int[2] = [1, 2.5];
+   |                                ^ here
+   |
+   = help: Check if you need an explicit cast
+   = help: Ensure the types match exactly (no implicit conversions for strict types)
+error: Type mismatch: expected 'i32', but found 'f64'
+  --> tests/compiler/diagnostics_output/err_context_type_parts.zc:19:20
+   |
+19 |     assigned = [3, 4.5];
+   |                    ^ here
+   |
+   = help: Check if you need an explicit cast
+   = help: Ensure the types match exactly (no implicit conversions for strict types)
+error: Type mismatch: expected 'i32', but found 'f64'
+  --> tests/compiler/diagnostics_output/err_context_type_parts.zc:20:29
+   |
+20 |     let _passed = takes([1, 7.5]);
+   |                             ^ here
+   |
+   = help: Check if you need an explicit cast
+   = help: Ensure the types match exactly (no implicit conversions for strict types)
+error: Type mismatch: expected 'i32', but found 'string'
+  --> tests/compiler/diagnostics_output/err_context_type_parts.zc:21:22
+   |
+21 |     let _mixed = [1, "two"];
+   |                      ^ here
+   |
+   = help: Check if you need an explicit cast
+   = help: Ensure the types match exactly (no implicit conversions for strict types)
+error: Type mismatch: expected 'u8', but found 'string'
+  --> tests/compiler/diagnostics_output/err_context_type_parts.zc:24:14
+   |
+24 |         _ => "none",
+   |              ^ here
+   |
+   = help: Check if you need an explicit cast
+   = help: Ensure the types match exactly (no implicit conversions for strict types)
+     error: semantic analysis found 6 errors
+       Check failed with 6 errors
+[exit 1]
