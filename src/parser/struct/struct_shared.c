@@ -21,6 +21,9 @@ void load_std_module(ParserContext *ctx, const char *path)
     {
         return; // Could not find the module
     }
+    // The file the program starts in keeps the name the command gave it, as for an `import`:
+    // compiling std/mem.zc itself, the module is the file being read.
+    resolved = xstrdup(known_file_name(ctx, resolved));
     record_file_dependency(ctx, ctx->current_filename, resolved);
     // Check if already imported or currently being parsed
     if (is_file_imported(ctx, resolved))
