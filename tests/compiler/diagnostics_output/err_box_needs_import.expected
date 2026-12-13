@@ -1,0 +1,8 @@
+   Compiling tests/compiler/diagnostics_output/err_box_needs_import.zc...
+error: Unknown generic Box
+  --> tests/compiler/diagnostics_output/err_box_needs_import.zc:14:13
+   |
+14 |     let b = Box<int>::new(1);
+   |             ^ here
+   |
+[exit 1]
