@@ -1,0 +1,28 @@
+   Compiling tests/compiler/diagnostics_output/err_if_value_branch_types.zc...
+error: Type mismatch: expected 'i32', but found 'string'
+  --> tests/compiler/diagnostics_output/err_if_value_branch_types.zc:8:38
+   |
+8  |     let _mixed = if big { 1 } else { "one" };
+   |                                      ^ here
+   |
+   = help: Check if you need an explicit cast
+   = help: Ensure the types match exactly (no implicit conversions for strict types)
+error: Type mismatch: expected 'string', but found 'i32'
+  --> tests/compiler/diagnostics_output/err_if_value_branch_types.zc:9:51
+   |
+9  |     let _declared: string = if big { "a" } else { 2 };
+   |                                                   ^ here
+   |
+   = help: Check if you need an explicit cast
+   = help: Ensure the types match exactly (no implicit conversions for strict types)
+error: Type mismatch: expected 'string', but found 'i32'
+  --> tests/compiler/diagnostics_output/err_if_value_branch_types.zc:11:9
+   |
+11 |     let _name: string = count;
+   |         ^ here
+   |
+   = help: Check if you need an explicit cast
+   = help: Ensure the types match exactly (no implicit conversions for strict types)
+     error: semantic analysis found 3 errors
+       Check failed with 3 errors
+[exit 1]

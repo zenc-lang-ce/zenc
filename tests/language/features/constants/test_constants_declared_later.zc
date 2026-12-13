@@ -2,6 +2,7 @@
 // An array size and the value of a `def` can name a constant declared further down: a `def` or
 // a global `let`, through another `def` or an alias, also in a module imported with an alias.
 import "_constants_later_mod.zc" as later;
+import "std/test.zc";
 
 struct Buffer {
     data: int[SIZE];

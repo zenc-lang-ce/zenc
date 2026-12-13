@@ -3,6 +3,8 @@
 // declaration is read: the value of a variant can name the ones before it, and what is written
 // above the enum can name its variants and call its constructors.
 
+import "std/test.zc"
+
 fn area(shape: Shape) -> int {
     match shape {
         Shape::Circle(radius) => { return radius; },

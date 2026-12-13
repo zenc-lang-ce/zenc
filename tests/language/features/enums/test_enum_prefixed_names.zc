@@ -3,6 +3,8 @@
 // its own name: `Color_max` was emitted as `Color__max`, as if it were the
 // 0.5.1 spelling of a variant, and the C did not compile.
 
+import "std/test.zc"
+
 enum Color {
     Red,
     Green,

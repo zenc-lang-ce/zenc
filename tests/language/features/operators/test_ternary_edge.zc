@@ -1,5 +1,7 @@
 // language/features/operators: ternary operator edge cases
 
+import "std/test.zc"
+
 test "ternary_basic" {
     let x = 10;
     let y = x > 5 ? 1 : 0;

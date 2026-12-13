@@ -1,5 +1,7 @@
 // language/features/operators: compound assignment operators (+= -= *= /= %= |= &= ^= <<= >>= **=)
 
+import "std/test.zc"
+
 test "compound_add_int" {
     let x = 10;
     x += 5;

@@ -1,0 +1,18 @@
+   Compiling tests/compiler/diagnostics_output/err_opaque_alias_field_types.zc...
+error: Type mismatch: expected 'string', but found 'usize'
+  --> tests/compiler/diagnostics_output/err_opaque_alias_field_types.zc:15:13
+   |
+15 |         let _label: string = self.len;
+   |             ^ here
+   |
+   = help: Check if you need an explicit cast
+   = help: Ensure the types match exactly (no implicit conversions for strict types)
+error: 'Text' has no field or method 'length'
+  --> tests/compiler/diagnostics_output/err_opaque_alias_field_types.zc:20:21
+   |
+20 |         return self.length;
+   |                     ^ here
+   |
+     error: semantic analysis found 2 errors
+       Check failed with 2 errors
+[exit 1]

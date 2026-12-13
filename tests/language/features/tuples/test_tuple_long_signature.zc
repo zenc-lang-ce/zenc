@@ -1,6 +1,8 @@
 // language/features/tuples: a tuple whose signature (its element types joined) is longer than a
 // fixed buffer: the compiler used to crash writing it past the end.
 
+import "std/test.zc"
+
 struct VeryLongStructureNameForTheFirstTupleElement { a: int; }
 struct VeryLongStructureNameForTheSecondTupleElement { b: int; }
 struct VeryLongStructureNameForTheThirdTupleElement { c: int; }

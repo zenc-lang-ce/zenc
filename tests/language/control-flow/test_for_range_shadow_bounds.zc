@@ -1,6 +1,8 @@
 // language/control-flow: the bounds and the step of a `for` range read the variable the loop
 // variable shadows, in C too, where the loop variable is in scope in its own `for` header.
 
+import "std/test.zc"
+
 // Every loop stops after 20 iterations, so a range that reads the loop variable does not hang.
 let LIMIT = 20;
 
