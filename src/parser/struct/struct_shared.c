@@ -67,10 +67,4 @@ void load_std_module(ParserContext *ctx, const char *path)
     mark_file_imported(ctx, resolved);
     zfree(resolved);
 }
-
-// Convenience wrapper kept for the struct_impl call site.
-void auto_import_std_mem(ParserContext *ctx)
-{
-    load_std_module(ctx, "std/mem.zc");
-}
 // Trait Parsing

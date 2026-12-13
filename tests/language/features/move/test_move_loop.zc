@@ -1,5 +1,7 @@
 // EXPECT: FAIL
 // language/features/move: test_move_loop  --  should fail compilation
+import "std/io.zc"
+
 struct Mover {
     val: int
 }

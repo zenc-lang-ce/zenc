@@ -1781,7 +1781,6 @@ void replace_it_with_var(ASTNode *node, char *var_name);
 
 // struct/ declarations
 void load_std_module(ParserContext *ctx, const char *path);
-void auto_import_std_mem(ParserContext *ctx);
 Type *parse_type_obj(ParserContext *ctx, Lexer *l);
 
 // expr/ declarations
