@@ -254,7 +254,7 @@ impl WebSocket {
         let msg = String::new("");
         let in_message = false;
 
-        while (true) {
+        loop {
             let fr = self._read_frame();
             if (fr.is_err()) {
                 return Result<String>::Err(fr.err);

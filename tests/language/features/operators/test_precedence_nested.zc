@@ -1,5 +1,7 @@
 // language/features/operators: complex operator precedence
 
+import "std/test.zc"
+
 test "precedence_mul_before_add" {
     let x = 2 + 3 * 4;
     expect_eq(x, 14, "2 + 3 * 4 should be 14 (not 20)");

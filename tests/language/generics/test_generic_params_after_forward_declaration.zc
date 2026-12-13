@@ -1,5 +1,7 @@
 // language/generics: the generic parameters of a forward declaration (`struct Node<T>;`) end with
 // it. They stayed known, and a type `T` declared after it was read as the parameter.
+import "std/test.zc"
+
 struct Node<T>;
 
 alias T = int;

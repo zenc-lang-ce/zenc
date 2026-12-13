@@ -127,11 +127,11 @@ void check_var_decl(TypeChecker *tc, ASTNode *node, int depth)
     mark_type_as_used(tc, node->var_decl.type_info);
 
     // Escape analysis: where a local variable points (one in a function or in a `test` block, as
-    // the depth its symbol gets says; 0 is global). A variable with a value points where the
-    // value points (below); one without a value is taken to point here. An assignment makes it
-    // point as deep as what it assigns (check_expr_binary); in a loop, the second pass reads
-    // what the end of the body assigned.
-    int in_local_scope = tc->current_depth > 0;
+    // the depth its symbol gets says; 0 is global, and a `static` local lives as a global does).
+    // A variable with a value points where the value points (below); one without a value is
+    // taken to point here. An assignment makes it point as deep as what it assigns
+    // (check_expr_binary); in a loop, the second pass reads what the end of the body assigned.
+    int in_local_scope = tc->current_depth > 0 && !node->var_decl.is_static;
     if (node->var_decl.type_info && !node->var_decl.init_expr && in_local_scope)
     {
         node->var_decl.type_info->lifetime_depth = tc->current_depth;
@@ -197,6 +197,10 @@ void check_var_decl(TypeChecker *tc, ASTNode *node, int depth)
     if (new_sym)
     {
         new_sym->is_static = node->var_decl.is_static;
+        if (!in_local_scope)
+        {
+            new_sym->scope_depth = 0;
+        }
         mark_symbol_valid(tc->pctx, new_sym, node);
     }
 

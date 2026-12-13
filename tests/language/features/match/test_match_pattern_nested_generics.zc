@@ -2,6 +2,7 @@
 // themselves generic, closed by `>>` (or `>>>`) as well as by `> >`; a `>>` in an array size
 // closes none.
 import "std/option.zc"
+import "std/test.zc"
 
 struct Cell<T> {
     v: T;

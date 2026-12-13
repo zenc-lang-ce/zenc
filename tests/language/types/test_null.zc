@@ -64,3 +64,12 @@ impl Maker {
         return Maker{a: 0};
     }
 }
+
+test "NULL of C is null" {
+    let p: int* = NULL;
+    let s: string = NULL;
+    let f: fn*(int) -> int = NULL;
+    assert(p == NULL && s == NULL && f == NULL, "NULL as the value of each kind of pointer");
+    assert(first(NULL) == -1, "NULL passed for an int*");
+    assert(p == null && NULL == p, "NULL and null are the same pointer");
+}

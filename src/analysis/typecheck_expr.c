@@ -1271,11 +1271,17 @@ static int check_compatibility(TypeChecker *tc, Type *target, Type *value, Token
         resolved_target->kind != TYPE_UNKNOWN)
     {
         char *t_str = zen_c_type_spelling(tc->pctx, target);
+        // As written: `null`, or a macro of C that stands for it (`NULL`).
+        int written_length = (int)value_node->token.len;
+        const char *written = value_node->token.start;
         char msg[MAX_SHORT_MSG_LEN];
-        snprintf(msg, sizeof(msg), "'null' is not a value of '%s'", t_str);
-        const char *hints[] = {
-            "'null' is the null pointer: only a pointer, a string or a function pointer holds it",
-            NULL};
+        snprintf(msg, sizeof(msg), "'%.*s' is not a value of '%s'", written_length, written, t_str);
+        char hint[MAX_SHORT_MSG_LEN];
+        snprintf(hint, sizeof(hint),
+                 "'%.*s' is the null pointer: only a pointer, a string or a function pointer "
+                 "holds it",
+                 written_length, written);
+        const char *hints[] = {hint, NULL};
         tc_error_with_hints(tc, t, msg, hints);
         zfree(t_str);
         return 0;
@@ -1594,7 +1600,14 @@ void check_expr_var(TypeChecker *tc, ASTNode *node)
             // included header): a variable has the type its header declares.
             int is_c_name = should_suppress_undef_warning(tc->pctx, node->var_ref.name);
             Type *c_type = is_c_name ? c_variable_type(tc->pctx, node->var_ref.name) : NULL;
-            if (c_type)
+            if (is_c_name && !c_type && c_name_is_null_pointer(tc->pctx, node->var_ref.name))
+            {
+                // `NULL` is C's `null`: the same literal, with the same rules.
+                ast_turn_into(node, NODE_EXPR_LITERAL);
+                node->literal.kind = LITERAL_NULL;
+                node->type_info = type_new_ptr(type_new(TYPE_VOID));
+            }
+            else if (c_type)
             {
                 node->type_info = c_type;
             }

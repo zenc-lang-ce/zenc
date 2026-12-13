@@ -1,0 +1,12 @@
+// ARGS: check
+// An `if` used as a value has the type the context expects, or else that of its first branch that
+// gives one: a branch whose value is of another type is an error, and so is using the value where
+// its type does not fit.
+
+fn main() {
+    let big = true;
+    let _mixed = if big { 1 } else { "one" };
+    let _declared: string = if big { "a" } else { 2 };
+    let count = if big { 10 } else { 20 };
+    let _name: string = count;
+}

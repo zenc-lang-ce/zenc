@@ -1,5 +1,7 @@
 // REQUIRE: CHECK
 // EXPECT: FAIL
+import "std/io.zc"
+
 struct Mover {
     val: int
 }

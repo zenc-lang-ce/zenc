@@ -1029,6 +1029,12 @@ ASTNode *written_expr(ASTNode *node);
 ASTNode *ast_turn_into(ASTNode *node, NodeType kind);
 
 /**
+ * @brief The value a branch of an `if` used as a value gives: the last statement of its block,
+ *        or the branch itself when it is not a block. NULL for an empty block or no branch.
+ */
+ASTNode *branch_value(ASTNode *body);
+
+/**
  * @brief Whether `t` is a pointer: a `T*`, or a `string`, which is a `char*`.
  */
 int is_pointer_type(Type *t);

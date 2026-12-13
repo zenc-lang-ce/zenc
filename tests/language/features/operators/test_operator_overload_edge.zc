@@ -1,5 +1,7 @@
 // language/features/operators: operator overloading edge cases
 
+import "std/test.zc"
+
 struct Pair {
     x: int;
     y: int;

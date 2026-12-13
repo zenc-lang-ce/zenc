@@ -1,0 +1,50 @@
+// ARGS: check
+// A member of a struct, union or enum written in Zen C that is neither one of its fields nor a
+// method is an error, read or written, directly or through a pointer. A field mixed in with `use`
+// and the `tag` and `data` of an enum with a payload are members.
+
+struct Base {
+    id: int;
+}
+
+struct Point {
+    use Base;
+    x: int;
+}
+
+struct Pair<T> {
+    first: T;
+}
+
+union Number {
+    i: int;
+    f: float;
+}
+
+enum Shape {
+    Circle(int),
+    Empty,
+}
+
+enum Color {
+    Red,
+    Green,
+}
+
+fn main() {
+    let p = Point { id: 1, x: 2 };
+    let _id = p.id;
+    let _y: int = p.y;
+    let at = &p;
+    at.z = 3;
+    let pair = Pair<int> { first: 1 };
+    let _second = pair.second;
+    let n = Number { i: 1 };
+    let _d = n.d;
+    let s = Shape::Circle(2);
+    let _tag = s.tag;
+    let _radius = s.data.Circle;
+    let _area = s.area;
+    let c = Color::Red;
+    let _payload = c.data;
+}

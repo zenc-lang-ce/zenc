@@ -74,7 +74,8 @@ typedef struct
     CTagKind tag;     ///< For a struct, union or enum tag: its keyword.
     char *c_type;     ///< For a function, its return type; for a variable, its type; for a
                       ///< typedef of neither a function nor an array, the type it names (C text);
-                      ///< for a macro that is only another name, that name (`__stdinp`).
+                      ///< for a macro that is only another name, that name (`__stdinp`), and
+                      ///< for one that is a null pointer constant, `null`.
 } CHeaderEntry;
 
 typedef struct

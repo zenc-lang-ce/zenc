@@ -3,8 +3,7 @@ import "./core.zc"
 // --- MISRA static arena ---
 // A fixed-size arena used as the allocation backend in MISRA mode (where
 // malloc/calloc/free are disallowed). It lives here rather than in arena.zc so
-// that mem.zc does not import arena.zc: arena.zc implements Drop (which
-// auto-imports mem.zc), so a mem.zc -> arena.zc edge would form an import cycle.
+// that mem.zc does not import arena.zc.
 
 struct StaticArena {
     data: byte*;
@@ -196,17 +195,7 @@ fn zalloc_bytes(size: usize) -> void* {
     return _z_internal_zalloc_bytes(size);
 }
 
-// --- Box and Traits ---
-
-trait Drop {
-    fn drop(self);
-}
-
-trait Copy {}
-
-trait Clone {
-    fn clone(self) -> Self;
-}
+// --- Box ---
 
 struct Box<T> {
     ptr: T*;

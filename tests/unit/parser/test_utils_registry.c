@@ -215,6 +215,12 @@ UTEST(parsed_lists, adding_many_globals_takes_linear_time)
     {
         GLOBAL_COUNT = 30000
     };
+    // An empty program already lists the declarations of the prelude.
+    int before = 0;
+    for (StructRef *r = ctx->parsed_globals_list; r; r = r->next)
+    {
+        before++;
+    }
     clock_t start = clock();
     for (int i = 0; i < GLOBAL_COUNT; i++)
     {
@@ -226,7 +232,7 @@ UTEST(parsed_lists, adding_many_globals_takes_linear_time)
     {
         count++;
     }
-    ASSERT_EQ(count, GLOBAL_COUNT);
+    ASSERT_EQ(count - before, GLOBAL_COUNT);
     ASSERT_LT(seconds, 1.0);
 }
 

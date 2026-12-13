@@ -3,6 +3,8 @@
 // is: a trait impl naming the type with or without its parameter, an `impl Drop`, an inherent
 // `impl Cell<T>`, and an instance named before them all.
 
+import "std/test.zc"
+
 fn shown(c: Cell<int>) -> int {
     return c.show();
 }
