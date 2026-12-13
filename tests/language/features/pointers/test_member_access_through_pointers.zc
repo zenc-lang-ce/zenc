@@ -4,6 +4,8 @@
 // In a generic, the extra level can come from the type parameter: `x: T*` with
 // `T = P*`.
 
+import "std/test.zc"
+
 struct Inner {
     n: int;
 }

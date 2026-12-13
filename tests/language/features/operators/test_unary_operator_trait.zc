@@ -2,6 +2,8 @@
 // trait impl. The parser only looked for a method of the type itself, so -v on a value
 // whose neg came from `impl Trait for V` was emitted as C negation of a struct.
 
+import "std/test.zc"
+
 @derive(Copy)
 struct V { x: int; }
 

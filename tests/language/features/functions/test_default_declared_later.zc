@@ -3,6 +3,7 @@
 // function, a `def` and a generic struct with two parameters, also in a module imported with
 // an alias.
 import "_default_later_mod.zc" as later;
+import "std/test.zc";
 
 fn scaled(amount: int, rate: Rate = Rate::Double()) -> int {
     if rate == Rate::Double {

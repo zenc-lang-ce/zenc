@@ -2,6 +2,8 @@
 // `@derive(Clone)` clones a field whose type implements `clone` through `impl Clone for X`, for a
 // concrete type and for a generic one, as it does for one from `impl X`.
 
+import "std/test.zc"
+
 struct Inner {
     n: int;
 }

@@ -1,6 +1,8 @@
 // language/control-flow: the initializer of a C-style `for` reads the variable its loop variable
 // shadows, in C too, where the loop variable is in scope in its own initializer.
 
+import "std/test.zc"
+
 // Every loop stops after 20 iterations, so an initializer that reads garbage does not hang.
 let LIMIT = 20;
 

@@ -1,5 +1,7 @@
 // language/features/variables: const qualifier on variable declarations
 
+import "std/test.zc"
+
 test "const_var_basic" {
     let x: const int = 42;
     expect_eq(x, 42, "const int should hold value 42");

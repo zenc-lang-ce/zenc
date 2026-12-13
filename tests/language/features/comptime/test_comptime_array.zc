@@ -1,4 +1,6 @@
 // comptime: array computation and code emission
+import "std/test.zc"
+
 comptime {
     let n = 6;
     let fib: int[6];

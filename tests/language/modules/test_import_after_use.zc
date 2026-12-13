@@ -2,6 +2,8 @@
 // A type of a module imported further down in the file, by its own name or through the
 // module's alias, is that module's type.
 
+import "std/test.zc";
+
 struct Segment {
     start: Point;
     end: geo::Point;

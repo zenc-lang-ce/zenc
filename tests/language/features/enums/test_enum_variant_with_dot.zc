@@ -4,6 +4,7 @@
 // instance of a generic enum. A variable called like the enum hides it: then
 // `.` reads one of the variable's fields.
 import "_enum_dot_colors.zc"
+import "std/test.zc"
 
 enum Color { Red, Green }
 

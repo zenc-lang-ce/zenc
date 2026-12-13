@@ -2,6 +2,7 @@
 // A struct in an imported module that uses a struct declared after it, and derives `Eq`: the
 // derived code waits for the fields and is read in the module, under its names.
 import "./test_modules/_use_later.zc" as shapes;
+import "std/test.zc";
 
 test "use and derive of a later struct in an imported module" {
     let s = shapes::Square { len: 4 };

@@ -1,5 +1,7 @@
 // language/features/structs: a struct can define both `_add` and `add` with
 // different signatures without their mangled symbols colliding
+import "std/test.zc"
+
 struct Calc {
     base: int;
 }

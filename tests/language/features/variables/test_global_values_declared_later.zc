@@ -3,6 +3,7 @@
 // array whose elements are `def`s, also when one `let` declares several globals, and in a module
 // imported with an alias.
 import "_global_values_later_mod.zc" as later;
+import "std/test.zc";
 
 let CORNER: Pair<int, int> = Pair<int, int> { a: 1, b: 2 };
 let NEXT: int = LIMIT + 1;

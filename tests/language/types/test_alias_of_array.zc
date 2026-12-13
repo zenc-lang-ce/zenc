@@ -1,5 +1,7 @@
 // language/types: an alias of an array type is declared with the alias where a declaration puts
 // its name (`typedef int32_t Row[3];`), not after the whole type (`typedef int32_t[3] Row;`).
+import "std/test.zc"
+
 alias Row = int[3];
 alias Grid = int[2][3];
 alias Ptrs = int*[3];
