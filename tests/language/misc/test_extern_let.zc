@@ -1,4 +1,6 @@
 // extern let: a global defined in C, typed for Zen C, with nothing emitted
+import "std/test.zc"
+
 struct Point { x: int; y: int; }
 impl Point {
     fn sum(self) -> int { return self.x + self.y; }

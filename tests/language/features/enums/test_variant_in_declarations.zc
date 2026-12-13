@@ -2,6 +2,8 @@
 // A declaration can name a variant where it needs a constant: the size of an array and the
 // value of a variant of another enum, with the enum written above or below.
 
+import "std/test.zc"
+
 struct Before {
     cells: int[Size::Large];
     pairs: [int; Size::Small];

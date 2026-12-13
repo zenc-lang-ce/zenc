@@ -1,5 +1,7 @@
 // language/features/functions: functions: test_default_args_names
 // A default value can name globals and functions; a call sees the same values the function does.
+import "std/test.zc"
+
 let base: int = 5;
 
 fn twice(x: int) -> int {

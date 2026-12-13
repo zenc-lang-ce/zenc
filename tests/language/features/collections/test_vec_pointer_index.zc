@@ -3,6 +3,7 @@
 // indexing. Regression: it used to desugar to Vec::index(...), and taking the
 // address of that call result is not an lvalue ("lvalue required as unary '&'").
 import "std.zc"
+import "std/test.zc"
 
 struct Grid {
     rows: Vec<Vec<int>>;

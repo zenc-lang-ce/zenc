@@ -1,0 +1,54 @@
+// language/modules: test_prelude
+// Drop, Copy and Clone come from std/prelude.zc, which every program reads before its own: they
+// need no import, and nothing else of the standard library comes with them.
+
+import "std/test.zc"
+
+static let drops = 0;
+
+struct Handle {
+    id: int;
+}
+
+impl Drop for Handle {
+    fn drop(self) {
+        drops = drops + self.id;
+    }
+}
+
+struct Point {
+    x: int;
+    y: int;
+}
+
+impl Copy for Point {}
+
+struct Counter {
+    n: int;
+}
+
+impl Clone for Counter {
+    fn clone(self) -> Counter {
+        return Counter { n: self.n + 1 };
+    }
+}
+
+fn open_and_close() {
+    let h = Handle { id: 5 };
+}
+
+test "Drop needs no import" {
+    open_and_close();
+    expect_eq(drops, 5, "the handle is dropped at the end of its scope");
+}
+
+test "Copy needs no import" {
+    let a = Point { x: 1, y: 2 };
+    let b = a;
+    expect_eq(a.x + b.y, 3, "a is copied, not moved");
+}
+
+test "Clone needs no import" {
+    let c = Counter { n: 1 };
+    expect_eq(c.clone().n, 2, "the Clone impl is called");
+}

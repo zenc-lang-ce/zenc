@@ -168,11 +168,6 @@ static int defer_impl(ParserContext *ctx, Lexer *l, ASTNode **node)
                               : ast_create(NODE_IMPL);
     push_pending_declaration(ctx, pending);
 
-    // Implementing Drop, Copy or Clone imports std/mem.zc, where it is written.
-    if (for_trait && (is_word(trait, "Drop") || is_word(trait, "Copy") || is_word(trait, "Clone")))
-    {
-        auto_import_std_mem(ctx);
-    }
     *l = scan;
     skip_braced_block(l);
     *node = pending->impl;
@@ -286,12 +281,6 @@ ASTNode *parse_impl(ParserContext *ctx, Lexer *l)
                       "<Trait> for <Struct>'",
                       name2, name1);
             return NULL;
-        }
-
-        // Auto-import std/mem.zc if implementing Drop, Copy, or Clone traits
-        if (strcmp(name1, "Drop") == 0 || strcmp(name1, "Copy") == 0 || strcmp(name1, "Clone") == 0)
-        {
-            auto_import_std_mem(ctx);
         }
 
         ctx->current_impl_target = target;

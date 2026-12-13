@@ -800,6 +800,9 @@ ASTNode *parse_program(ParserContext *ctx, Lexer *l)
     ctx->pending_default_values_tail = NULL;
     ctx->body_copies = NULL;
 
+    // The traits the compiler gives a meaning to, read once before the program.
+    load_std_module(ctx, "std/prelude.zc");
+
     ASTNode *r = ast_create(NODE_ROOT);
     skip_comments(l);
     ATTACH_DOC_COMMENT(ctx, r);

@@ -1173,11 +1173,76 @@ static int is_function_body(const Statement *statement)
     return 0;
 }
 
+// Whether nothing but blanks and a comment is left of a macro body from `p` to `end`.
+static int is_body_end(const char *p, const char *end)
+{
+    p = c_headers_skip_blanks(p);
+    return p >= end || *p == '\n' || strncmp(p, "/*", 2) == 0 || strncmp(p, "//", 2) == 0;
+}
+
+// Where the word `word` at `p` ends, or NULL when `p` does not start with it.
+static const char *after_word(const char *p, const char *end, const char *word)
+{
+    size_t length = strlen(word);
+    if ((size_t)(end - p) < length || strncmp(p, word, length) != 0 ||
+        (p + length < end && c_headers_is_identifier_char(p[length])))
+    {
+        return NULL;
+    }
+    return p + length;
+}
+
+// Where the punctuation `c` at `p`, after blanks, ends, or NULL.
+static const char *after_char(const char *p, const char *end, char c)
+{
+    p = c_headers_skip_blanks(p);
+    return p < end && *p == c ? p + 1 : NULL;
+}
+
+// Whether a macro body from `body` to `end` is a null pointer constant of C or of the C++ of
+// the compilers, in any number of parentheses: `((void*)0)`, `__null` or `nullptr`. A plain
+// `0` is not one: it is the value of many macros that are numbers.
+static int is_null_pointer_body(const char *body, const char *end)
+{
+    const char *p = c_headers_skip_blanks(body);
+    int parentheses = 0;
+    const char *q;
+    while ((q = after_char(p, end, '(')) != NULL &&
+           !after_word(c_headers_skip_blanks(q), end, "void"))
+    {
+        parentheses++;
+        p = c_headers_skip_blanks(q);
+    }
+    const char *word = after_word(p, end, "__null");
+    if (!word)
+    {
+        word = after_word(p, end, "nullptr");
+    }
+    if (!word && (q = after_char(p, end, '(')) != NULL)
+    {
+        // `(void*)0`, `(void *) 0`.
+        q = after_word(c_headers_skip_blanks(q), end, "void");
+        q = q ? after_char(q, end, '*') : NULL;
+        q = q ? after_char(q, end, ')') : NULL;
+        q = q ? c_headers_skip_blanks(q) : NULL;
+        word = q ? after_word(q, end, "0") : NULL;
+    }
+    for (int i = 0; word && i < parentheses; i++)
+    {
+        word = after_char(word, end, ')');
+    }
+    return word && is_body_end(word, end);
+}
+
 // The name a macro body from `body` to `end` stands for, when it is only that name, maybe in
-// parentheses (`__stdinp` in `#define stdin __stdinp`, `stdin` in `#define stdin (stdin)`):
-// a libc string, or NULL.
+// parentheses (`__stdinp` in `#define stdin __stdinp`, `stdin` in `#define stdin (stdin)`), or
+// `null` when it is a null pointer constant (`#define NULL ((void*)0)`): a libc string, or NULL.
 static char *macro_alias(const char *body, const char *end)
 {
+    if (is_null_pointer_body(body, end))
+    {
+        return c_headers_copy_text("null", 4);
+    }
     const char *p = c_headers_skip_blanks(body);
     int parenthesized = p < end && *p == '(';
     if (parenthesized)

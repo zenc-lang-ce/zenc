@@ -1,6 +1,7 @@
 // language/control-flow: a match binding that hides a local of its function reads the payload,
 // and the local is the same after the match
 import "std/io.zc"
+import "std/test.zc"
 
 enum Shape {
     Circle(int),

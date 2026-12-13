@@ -1,0 +1,19 @@
+// ARGS: check
+// `NULL`, the macro of C, is the null pointer `null`: a value that is not a pointer, a string or
+// a function pointer cannot be `NULL`. C rejects them too, or warns and stores 0.
+
+struct Point {
+    x: int;
+}
+
+fn take(n: int) -> int {
+    return n;
+}
+
+fn main() {
+    let _count: int = NULL;
+    let _origin: Point = NULL;
+    let _total = take(NULL);
+    let done: bool = false;
+    done = NULL;
+}

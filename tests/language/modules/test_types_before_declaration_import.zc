@@ -3,6 +3,7 @@
 // further down: an alias (also of another alias, opaque, or of a generic instance), and a
 // generic struct, as fields, parameters, results, payloads and function pointers.
 import "./test_modules/_types_declared_later.zc" as later;
+import "std/test.zc";
 
 test "types declared further down in an imported module" {
     let h = later::make_holder(3);

@@ -1,6 +1,7 @@
 // try operator (?): propagates errors from Result types
 
 import "std/result.zc"
+import "std/test.zc"
 
 fn try_ok() -> Result<int> {
     return Result<int>::Ok(42);

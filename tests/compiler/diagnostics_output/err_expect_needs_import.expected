@@ -1,0 +1,11 @@
+   Compiling tests/compiler/diagnostics_output/err_expect_needs_import.zc...
+error: Undefined function 'expect_eq'
+  --> tests/compiler/diagnostics_output/err_expect_needs_import.zc:10:5
+   |
+10 |     expect_eq(1 + 1, 2, "math");
+   |     ^ here
+   |
+   = help: Check if the function is defined or imported
+     error: semantic analysis found 1 error
+       Check failed with 1 errors
+[exit 1]
