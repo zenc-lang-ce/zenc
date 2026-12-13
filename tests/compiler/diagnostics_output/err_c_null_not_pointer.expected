@@ -1,0 +1,32 @@
+   Compiling tests/compiler/diagnostics_output/err_c_null_not_pointer.zc...
+error: 'NULL' is not a value of 'i32'
+  --> tests/compiler/diagnostics_output/err_c_null_not_pointer.zc:14:9
+   |
+14 |     let _count: int = NULL;
+   |         ^ here
+   |
+   = help: 'NULL' is the null pointer: only a pointer, a string or a function pointer holds it
+error: 'NULL' is not a value of 'Point'
+  --> tests/compiler/diagnostics_output/err_c_null_not_pointer.zc:15:9
+   |
+15 |     let _origin: Point = NULL;
+   |         ^ here
+   |
+   = help: 'NULL' is the null pointer: only a pointer, a string or a function pointer holds it
+error: 'NULL' is not a value of 'i32'
+  --> tests/compiler/diagnostics_output/err_c_null_not_pointer.zc:16:23
+   |
+16 |     let _total = take(NULL);
+   |                       ^ here
+   |
+   = help: 'NULL' is the null pointer: only a pointer, a string or a function pointer holds it
+error: 'NULL' is not a value of 'bool'
+  --> tests/compiler/diagnostics_output/err_c_null_not_pointer.zc:18:12
+   |
+18 |     done = NULL;
+   |            ^ here
+   |
+   = help: 'NULL' is the null pointer: only a pointer, a string or a function pointer holds it
+     error: semantic analysis found 4 errors
+       Check failed with 4 errors
+[exit 1]

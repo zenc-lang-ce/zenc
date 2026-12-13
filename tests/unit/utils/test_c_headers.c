@@ -151,6 +151,29 @@ UTEST(c_headers, macros_that_stand_for_a_name)
     ASSERT_TRUE(entry_named(header, "pair")->c_type == NULL);
 }
 
+UTEST(c_headers, macros_that_are_a_null_pointer_stand_for_null)
+{
+    CHeaderFile *header = header_from("/tmp/zc_unit_c_headers_null.h",
+                                      "#define NULL ((void*)0)\n"
+                                      "#define NULL_SPACED ( ( void * ) 0 ) /* glibc */\n"
+                                      "#define NULL_GNU __null\n"
+                                      "#define NULL_CPP nullptr\n"
+                                      "#define NULL_ZERO 0\n"
+                                      "#define NULL_ONE ((void*)1)\n"
+                                      "#define NULL_CHAR ((char*)0)\n"
+                                      "#define NULL_UNCLOSED ((void*)0\n");
+    ASSERT_TRUE(header != NULL);
+    ASSERT_STREQ("null", entry_named(header, "NULL")->c_type);
+    ASSERT_STREQ("null", entry_named(header, "NULL_SPACED")->c_type);
+    ASSERT_STREQ("null", entry_named(header, "NULL_GNU")->c_type);
+    ASSERT_STREQ("null", entry_named(header, "NULL_CPP")->c_type);
+    // A plain 0 is also the value of macros that are numbers.
+    ASSERT_TRUE(entry_named(header, "NULL_ZERO")->c_type == NULL);
+    ASSERT_TRUE(entry_named(header, "NULL_ONE")->c_type == NULL);
+    ASSERT_TRUE(entry_named(header, "NULL_CHAR")->c_type == NULL);
+    ASSERT_TRUE(entry_named(header, "NULL_UNCLOSED")->c_type == NULL);
+}
+
 UTEST(c_headers, tags_record_their_keyword)
 {
     CHeaderFile *header =

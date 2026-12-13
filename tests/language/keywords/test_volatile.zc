@@ -1,5 +1,7 @@
 // volatile keyword: used in asm volatile blocks
 
+import "std/test.zc"
+
 fn read_cycle_count() -> int {
     let result: int;
     asm volatile {

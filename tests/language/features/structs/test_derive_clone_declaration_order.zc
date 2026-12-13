@@ -2,6 +2,8 @@
 // `@derive(Clone)` clones a field whose type has `clone`, whatever the order of the
 // declarations: an impl written further down, or a type that derives Clone further down.
 
+import "std/test.zc"
+
 @derive(Clone)
 struct Outer {
     inner: Middle;

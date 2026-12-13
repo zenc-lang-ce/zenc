@@ -255,7 +255,7 @@ fn _json_parse_array(data: char*, pos: usize*, depth: usize) -> JsonValue* {
         return arr;
     }
 
-    while (true) {
+    loop {
         _json_skip_ws(data, pos);
         let val = _json_parse_value(data, pos, depth);
         if (val == NULL) return _json_discard(arr);
@@ -283,7 +283,7 @@ fn _json_parse_object(data: char*, pos: usize*, depth: usize) -> JsonValue* {
         return obj;
     }
 
-    while (true) {
+    loop {
         _json_skip_ws(data, pos);
         let key = _json_parse_string(data, pos);
         if (key == NULL) return _json_discard(obj);

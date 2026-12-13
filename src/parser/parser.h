@@ -1578,6 +1578,9 @@ int c_headers_declare_function(ParserContext *ctx, const char *name);
 /// The type of the C variable `name` its header declares (`stdin`, through a macro such as
 /// `#define stdin __stdinp`), or NULL.
 Type *c_variable_type(ParserContext *ctx, const char *name);
+/// Whether the C name `name` is a macro its header defines as a null pointer constant
+/// (`#define NULL ((void*)0)`), maybe through other macros: it is `null`.
+int c_name_is_null_pointer(ParserContext *ctx, const char *name);
 /// Reads the headers of the hosted preamble again into the cache on disk (`zc cache
 /// c-headers`): how many headers it holds, or -1 when it could not be written.
 int refresh_c_header_cache(const CompilerConfig *config);
@@ -1778,7 +1781,6 @@ void replace_it_with_var(ASTNode *node, char *var_name);
 
 // struct/ declarations
 void load_std_module(ParserContext *ctx, const char *path);
-void auto_import_std_mem(ParserContext *ctx);
 Type *parse_type_obj(ParserContext *ctx, Lexer *l);
 
 // expr/ declarations

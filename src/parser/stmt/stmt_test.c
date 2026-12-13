@@ -17,19 +17,8 @@
 
 Type *curr_func_ret = NULL;
 
-static void auto_import_std_test(ParserContext *ctx)
-{
-    if (find_func(ctx, "expect_eq"))
-    {
-        return; // test module already loaded
-    }
-    load_std_module(ctx, "std/test.zc");
-}
-
 ASTNode *parse_test(ParserContext *ctx, Lexer *l)
 {
-    auto_import_std_test(ctx);
-
     lexer_next(l);
     Token t = lexer_next(l);
     if (t.kind != TOK_STRING && t.kind != TOK_RAW_STRING)
