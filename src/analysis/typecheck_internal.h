@@ -67,6 +67,13 @@ void check_called_lambdas(TypeChecker *tc);
 // The method `name` called on a value of type `receiver` (or a pointer to one), and in
 // `*owner_out` the type that declares it. NULL when it has none.
 FuncSig *find_method_sig(TypeChecker *tc, Type *receiver, const char *name, const char **owner_out);
+/**
+ * @brief Whether `t` is a struct or enum written in Zen C that declares every member it has, so
+ *        a name that is neither one of its fields nor a method is an error. Not a generic template
+ *        or a type that depends on one, a trait, a forward declaration or a type a C header
+ *        defines (`@crepr`).
+ */
+int has_all_members_known(TypeChecker *tc, Type *t);
 void resolve_member_method(TypeChecker *tc, ASTNode *member, int replaces_field);
 void check_uncalled_lambdas(TypeChecker *tc, ASTNode *func);
 int check_type_compatibility(TypeChecker *tc, Type *target, Type *value, Token t,
