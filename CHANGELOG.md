@@ -23,6 +23,7 @@ This new release brings breaking changes to the language:
 - The branches of an `if` returned as a value take the return type, as they take the type of a declared `let`: `return if high { 200 } else { 10 };` in a function that returns a `u8` no longer warns of narrowing.
 - A value made of parts (an array literal, an `if` or a `match` used as a value) has the type its place expects: a declared `let`, a `return`, an argument, an assignment, a struct field or an element of an array. Every part must fit it, as a value on its own does: `let f: int[2] = [1, 2.5];` is an error, in any of those places, instead of truncating `2.5` (#634), and so is an arm of a `match` that does not fit. Without a place that expects a type, the parts must fit the first one (`[1, "two"]`). Constants take the expected type there too: `takes(if c { 200 } else { 10 })` with a `u8` parameter no longer warns of narrowing.
 - `zc build` and `zc run` stop on the errors of the typechecker, as `zc check` does: a type mismatch, an undefined name, a `match` that is not exhaustive, a `return &self;`... In 0.5 they are warnings with the note "`zc check` rejects this; `zc build` will too from 0.6". With `--misra`, a build also runs the whole-program MISRA audits that only `zc check` ran. In `--json` diagnostics, the field `check_rejects` is gone.
+- An error inside a loop is reported once. "No method", "Too few arguments" and "Cannot move out of an index expression" appeared twice, once per check of the loop's body.
 
 ## 0.5.3 (WIP)
 
