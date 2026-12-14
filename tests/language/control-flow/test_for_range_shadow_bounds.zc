@@ -121,7 +121,9 @@ test "a bound that names the loop variable has the type it has without the shado
         plain = plain + 1;
         if plain == 1000 { break; }
     }
-    expect_eq(plain, 260, "0..k + 10 should run 260 times when k is a u8 of 250");
+    // k + 10 is a u8, as in `let x = k + 10;`: 4. The bounds are read once (0.6), so the loop
+    // no longer sees the int that C makes of it in its condition.
+    expect_eq(plain, 4, "0..k + 10 should run 4 times when k is a u8 of 250");
     expect_eq(shadowed, plain, "0..i + 10 should run as many times as the same range without the shadow");
 }
 
@@ -138,12 +140,12 @@ test "bounds that name the loop variable are evaluated as any others" {
     for m in logged(1)..logged(n) {
         if m > LIMIT { break; }
     }
-    expect_eq(calls, 1333, "logged(1)..logged(n) should evaluate the start once, then the end before each of its 3 checks");
+    expect_eq(calls, 13, "logged(1)..logged(n) should evaluate the start once, then the end once");
     calls = 0;
     for n in logged(1)..logged(n) {
         if n > LIMIT { break; }
     }
-    expect_eq(calls, 1333, "an end that names the loop variable should be evaluated as any other end");
+    expect_eq(calls, 13, "an end that names the loop variable should be evaluated as any other end");
 }
 
 fn three() -> int {

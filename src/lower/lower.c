@@ -556,6 +556,23 @@ static void lower_loop_condition(Lowering *l, ASTNode *loop)
     loop->while_stmt.condition = always;
 }
 
+// Lowers the expression in `*slot` and makes it read once, before the statement: into a variable,
+// unless it is a literal or lowering already put it into one.
+static void read_once(Lowering *l, ASTNode **slot, Statements *before)
+{
+    if (!*slot)
+    {
+        return;
+    }
+    ASTNode *written = *slot;
+    lower_expression(l, slot, before);
+    if (*slot == written && written->kind != NODE_EXPR_LITERAL &&
+        is_known_value_type(written->type_info))
+    {
+        hold_in_variable(l, slot, before);
+    }
+}
+
 // Lowers the statement `stmt`. The statements its values need go into `before`.
 static void lower_statement(Lowering *l, ASTNode *stmt, Statements *before)
 {
@@ -641,8 +658,24 @@ static void lower_statement(Lowering *l, ASTNode *stmt, Statements *before)
         lower_block(l, stmt->for_stmt.body);
         break;
     case NODE_FOR_RANGE:
+    {
+        // The bounds and the step are read once, before the loop, in the order they are
+        // written (as comptime runs it): the body may change what they read. A negated step
+        // keeps its `-`, which says the loop counts down (for_range_counts_down).
+        ASTNode *step = stmt->for_range.step;
+        read_once(l, &stmt->for_range.start, before);
+        read_once(l, &stmt->for_range.end, before);
+        if (step && step->kind == NODE_EXPR_UNARY && step->unary.op == OP_NEG)
+        {
+            read_once(l, &step->unary.operand, before);
+        }
+        else
+        {
+            read_once(l, &stmt->for_range.step, before);
+        }
         lower_block(l, stmt->for_range.body);
         break;
+    }
     case NODE_LOOP:
         lower_block(l, stmt->loop_stmt.body);
         break;
