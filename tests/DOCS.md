@@ -214,6 +214,7 @@ make test          # Run all language/compiler/stdlib tests (C mode)
 make test-misra    # Run MISRA compliance suite
 make test-lsp      # Run LSP protocol tests
 make test-unit     # Run the C unit tests (also part of make test)
+make test-value-matrix  # Generated value matrix (see CONTRIBUTING.md)
 
 # Filter by name pattern:
 ZC_TEST_FILTER="string" make test    # Only tests with "string" in the path

@@ -124,6 +124,18 @@ jobs:
     - name: Check every test twice
       run: make test-check-twice
 
+  value-matrix:
+    name: Value matrix (where a value comes from, where it goes, its type)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install Dependencies
+      run: sudo apt-get update && sudo apt-get install -y libtcc-dev clang
+    - name: Build Compiler
+      run: make -j$(nproc) ZC_HAS_JIT=1
+    - name: Run the matrix
+      run: ZC_TEST_JOBS=$(nproc) make test-value-matrix
+
   test:
     name: Test (${{ matrix.name }})
     runs-on: ${{ matrix.os }}

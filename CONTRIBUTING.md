@@ -172,8 +172,8 @@ Which checks a change needs, besides its tests (each one is explained below):
 | The change touches | Run |
 | --- | --- |
 | Anything in `src/` | `make test`, `compare_compilers.sh` and `measure_all.sh` against `main` |
-| Codegen (`src/codegen/`) | also `cpp_cmp.sh` |
-| The typechecker (`src/analysis/`) | also `make test-check-vs-run` and `make test-check-twice`, and add the program to `check_clean` |
+| Codegen (`src/codegen/`) | also `cpp_cmp.sh` and `make test-value-matrix` |
+| The typechecker (`src/analysis/`) | also `make test-check-vs-run`, `make test-check-twice` and `make test-value-matrix`, and add the program to `check_clean` |
 | Any C file, before pushing | `validate_gcc14.sh` with the files you changed |
 | Code you believe is dead, before removing it | `trace_all.sh` |
 
@@ -208,6 +208,17 @@ temporary directory instead. Each script's header explains its arguments.
   (`scripts/check_twice.sh -v`) checks every test twice and lists those whose
   tree or C changes: the typechecker must be able to read what it wrote, and
   keep no state between runs. There are none either, and the CI checks it.
+- **Typechecker and codegen changes:** `make test-value-matrix`
+  (`tests/scripts/run_value_matrix.py`) generates about 1,400 small programs
+  that cross how a value is made (literal, `if`, `match`, a variable...),
+  where it goes (`let`, argument, `return`, struct field...) and its type,
+  and checks that each one is checked, built and run with the right value,
+  and that a value with Drop is dropped once. The cells that do not pass
+  today are listed in `tests/compiler/value_matrix.expected`; the run fails
+  when any cell differs from it, also when one starts to pass. A fix that
+  makes cells pass removes them in the same change:
+  `UPDATE=1 tests/scripts/run_value_matrix.py`, then review the diff. It
+  takes some minutes (`--jobs`, or `ZC_TEST_JOBS`), and the CI runs it.
 - **Run the CI's Linux checks before pushing a change in C.** macOS's clang
   misses warnings that fail the CI (`-Wformat-truncation`,
   `-Wsuggest-attribute=const`, `-Wnull-dereference`, the static analyzer).

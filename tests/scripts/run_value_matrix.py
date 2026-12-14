@@ -25,13 +25,26 @@ the number is the expected one. For each cell:
   HANG      it runs past the time limit
   ZC-CRASH  `zc` itself dies
 
+tests/compiler/value_matrix.expected lists every cell that is not ok, with its
+status: the cells that fail today are expected to fail until their bug is fixed,
+and every cell it does not list must be ok. The run is compared with it, and the
+exit code is 1 when any cell differs, in either direction: a cell that broke is
+a regression, and a cell that now passes, or fails in another way, must leave
+the file in the same change. After an intended change, rewrite the file and
+review its diff:
+
+  UPDATE=1 tests/scripts/run_value_matrix.py
+  git diff tests/compiler/value_matrix.expected
+
+The expected statuses are those of clang, the default of --cc: another C
+compiler accepts or rejects other C.
+
 Usage (from the repository root):
-  tests/scripts/run_value_matrix.py [--zc ZC] [--jobs N] [--keep DIR]
+  tests/scripts/run_value_matrix.py [--zc ZC] [--cc CC] [--jobs N] [--keep DIR]
                                     [--markdown FILE] [--only TEXT]
 
 --keep writes the program of every failing cell into DIR. --only runs the cells
-whose name (type/construction/position) contains TEXT. The exit code is 1 when
-any cell is C-FAIL, SPLIT, WRONG, DROPS, CRASH, HANG or ZC-CRASH.
+whose name (type/construction/position) contains TEXT, and compares only those.
 """
 
 import argparse
@@ -338,7 +351,7 @@ def run(cmd, cwd, timeout):
         return None, "timeout"
 
 
-def classify(zc, work, name, source):
+def classify(zc, cc, work, name, source):
     d = os.path.join(work, name.replace("/", "__"))
     os.makedirs(d, exist_ok=True)
     src = os.path.join(d, "cell.zc")
@@ -346,7 +359,8 @@ def classify(zc, work, name, source):
         f.write(source)
     try:
         crc, cout = run([zc, "check", src], d, 60)
-        brc, bout = run([zc, "build", "-w", src, "-o", os.path.join(d, "cell")], d, 120)
+        brc, bout = run([zc, "build", "-w", "--cc", cc, src, "-o", os.path.join(d, "cell")],
+                        d, 120)
         for rc, out in ((crc, cout), (brc, bout)):
             if rc is None or rc < 0 or rc >= 128:
                 return "ZC-CRASH", first_error(out)
@@ -373,11 +387,65 @@ def classify(zc, work, name, source):
 SYMBOL = {"ok": ".", "rejected": "r", "C-FAIL": "C", "SPLIT": "S", "WRONG": "W",
           "DROPS": "D", "CRASH": "X", "HANG": "H", "ZC-CRASH": "Z"}
 FAILING = {"C-FAIL", "SPLIT", "WRONG", "DROPS", "CRASH", "HANG", "ZC-CRASH"}
+EXPECTED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "compiler",
+                        "value_matrix.expected")
+EXPECTED_HEADER = """\
+# The cells of tests/scripts/run_value_matrix.py that are not ok, with their status.
+# Every cell not listed here must be ok. Rewrite with:
+#   UPDATE=1 tests/scripts/run_value_matrix.py
+"""
+
+
+def read_expected(path):
+    expected = {}
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#"):
+                status, name = line.split()
+                expected[name] = status
+    return expected
+
+
+def write_expected(path, results):
+    with open(path, "w") as f:
+        f.write(EXPECTED_HEADER)
+        for name in sorted(results):
+            if results[name][0] != "ok":
+                f.write(f"{results[name][0]} {name}\n")
+
+
+def compare(results, expected):
+    """The lines that say how the run differs from the expected statuses."""
+    broke, fixed, changed = [], [], []
+    for name in sorted(results):
+        now = results[name][0]
+        was = expected.get(name, "ok")
+        if now == was:
+            continue
+        line = f"- `{name}` {was} -> {now} {results[name][1]}".rstrip()
+        if was == "ok":
+            broke.append(line)
+        elif now == "ok":
+            fixed.append(line)
+        else:
+            changed.append(line)
+    out = []
+    for title, lines in (("Cells that broke", broke),
+                         ("Cells that now pass: remove them from the expected file", fixed),
+                         ("Cells whose status changed", changed)):
+        if lines:
+            out += ["", f"## {title}", ""] + lines
+    if out:
+        out += ["", "To accept the run as the new expectation: "
+                "UPDATE=1 tests/scripts/run_value_matrix.py"]
+    return out
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--zc", default="./zc")
+    ap.add_argument("--cc", default="clang", help="the C compiler (default clang)")
     ap.add_argument("--jobs", type=int, default=int(os.environ.get("ZC_TEST_JOBS", 8)))
     ap.add_argument("--keep", help="write the program of each failing cell here")
     ap.add_argument("--markdown", help="write the tables and failures here")
@@ -400,7 +468,7 @@ def main():
     results = {}
     try:
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-            futures = {pool.submit(classify, zc, work, n, s): n for n, s in cells}
+            futures = {pool.submit(classify, zc, args.cc, work, n, s): n for n, s in cells}
             for fut in concurrent.futures.as_completed(futures):
                 results[futures[fut]] = fut.result()
     finally:
@@ -447,12 +515,22 @@ def main():
         out.append("")
         for name, (status, detail) in failing:
             out.append(f"- `{name}` {status}: {detail}")
+    differences = []
+    if os.environ.get("UPDATE") == "1":
+        if args.only:
+            print("UPDATE=1 rewrites the whole file: run it without --only", file=sys.stderr)
+            return 2
+        write_expected(EXPECTED, results)
+        out += ["", f"Wrote {os.path.relpath(EXPECTED)}"]
+    else:
+        differences = compare(results, read_expected(EXPECTED))
+        out += differences or ["", "Every cell has its expected status."]
     text = "\n".join(out) + "\n"
     print(text, end="")
     if args.markdown:
         with open(args.markdown, "w") as f:
             f.write(text)
-    return 1 if failing else 0
+    return 1 if differences else 0
 
 
 if __name__ == "__main__":
