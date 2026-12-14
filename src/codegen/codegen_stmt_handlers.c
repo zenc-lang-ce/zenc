@@ -25,7 +25,7 @@ void handle_node_ast_comment(ParserContext *ctx, ASTNode *node)
 
 void handle_node_match(ParserContext *ctx, ASTNode *node)
 {
-    codegen_match_internal(ctx, node, 0);
+    codegen_match_internal(ctx, node);
     EMIT(ctx, ";\n");
 }
 

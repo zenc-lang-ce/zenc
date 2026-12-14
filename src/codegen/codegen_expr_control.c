@@ -14,86 +14,11 @@
 #include "zprep_plugin.h"
 #include "codegen_internal.h"
 
-void handle_block(ParserContext *ctx, ASTNode *node)
+void handle_unlowered_value(ParserContext *ctx, ASTNode *node)
 {
-    int saved = ctx->cg.defer_count;
-    EMIT(ctx, "({ ");
-    codegen_walker(ctx, node->block.statements);
-    emit_defers_down_to(ctx, saved);
-    ctx->cg.defer_count = saved;
-    EMIT(ctx, " })");
-}
-
-void handle_if_expr(ParserContext *ctx, ASTNode *node)
-{
-    EMIT(ctx, "({ ");
-
-    ASTNode *then_result = branch_value(node->if_stmt.then_body);
-
-    // By its type when it is known: __typeof__ of a string literal is an array, not assignable
-    if (then_result && has_c_spelling(then_result->type_info))
-    {
-        emit_c_decl(ctx, then_result->type_info, "_ifval");
-        EMIT(ctx, "; ");
-    }
-    else if (then_result)
-    {
-        EMIT(ctx, "__typeof__(");
-        codegen_expression(ctx, then_result);
-        EMIT(ctx, ") _ifval; ");
-    }
-    else
-    {
-        EMIT(ctx, "int _ifval; ");
-    }
-
-    EMIT(ctx, "if (");
-    codegen_expression(ctx, node->if_stmt.condition);
-    EMIT(ctx, ") { ");
-    if (node->if_stmt.then_body && node->if_stmt.then_body->kind == NODE_BLOCK)
-    {
-        ASTNode *stmt = node->if_stmt.then_body->block.statements;
-        while (stmt && stmt->next)
-        {
-            codegen_node_single(ctx, stmt);
-            stmt = stmt->next;
-        }
-        if (stmt)
-        {
-            EMIT(ctx, "_ifval = ");
-            codegen_expression(ctx, stmt);
-            EMIT(ctx, "; ");
-        }
-    }
-    else if (node->if_stmt.then_body)
-    {
-        EMIT(ctx, "_ifval = ");
-        codegen_expression(ctx, node->if_stmt.then_body);
-        EMIT(ctx, "; ");
-    }
-    EMIT(ctx, "} else { ");
-    if (node->if_stmt.else_body && node->if_stmt.else_body->kind == NODE_BLOCK)
-    {
-        ASTNode *stmt = node->if_stmt.else_body->block.statements;
-        while (stmt && stmt->next)
-        {
-            codegen_node_single(ctx, stmt);
-            stmt = stmt->next;
-        }
-        if (stmt)
-        {
-            EMIT(ctx, "_ifval = ");
-            codegen_expression(ctx, stmt);
-            EMIT(ctx, "; ");
-        }
-    }
-    else if (node->if_stmt.else_body)
-    {
-        EMIT(ctx, "_ifval = ");
-        codegen_expression(ctx, node->if_stmt.else_body);
-        EMIT(ctx, "; ");
-    }
-    EMIT(ctx, "} _ifval; })");
+    (void)ctx;
+    zpanic_at(node->token, "internal error: an `if`, `match` or block with a value reached code "
+                           "generation without being lowered");
 }
 
 static int type_is_enum(ParserContext *ctx, const char *name)

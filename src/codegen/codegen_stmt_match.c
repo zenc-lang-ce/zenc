@@ -101,21 +101,10 @@ static int case_is_wildcard(ASTNode *c)
     return p && p->kind == PATTERN_WILDCARD && !p->next;
 }
 
-void codegen_match_internal(ParserContext *ctx, ASTNode *node, int use_result)
+void codegen_match_internal(ParserContext *ctx, ASTNode *node)
 {
     int id = ctx->cg.tmp_counter++;
-
-    int is_expr =
-        use_result && has_c_spelling(node->type_info) && node->type_info->kind != TYPE_VOID;
-
-    if (is_expr)
-    {
-        EMIT(ctx, "({ ");
-    }
-    else
-    {
-        EMIT(ctx, "{ ");
-    }
+    EMIT(ctx, "{ ");
 
     // Check if any case uses ref binding - only take address if needed
     int has_ref_binding = 0;
@@ -181,14 +170,6 @@ void codegen_match_internal(ParserContext *ctx, ASTNode *node, int use_result)
         emit_auto_declaration(ctx, node->match_stmt.expr, m);
         EMIT(ctx, " = ");
         codegen_expression(ctx, node->match_stmt.expr);
-        EMIT(ctx, "; ");
-    }
-
-    if (is_expr)
-    {
-        char result[32];
-        snprintf(result, sizeof(result), "_r_%d", id);
-        emit_c_decl(ctx, node->type_info, result);
         EMIT(ctx, "; ");
     }
 
@@ -362,67 +343,18 @@ void codegen_match_internal(ParserContext *ctx, ASTNode *node, int use_result)
             }
         }
 
-        ASTNode *body = c->match_case.body;
-
-        int gives_no_value =
-            (body->kind == NODE_RETURN || body->kind == NODE_ASSERT || body->kind == NODE_EXPECT);
-        if (is_expr && gives_no_value)
-        {
-            // An arm that returns, asserts or expects has no value to assign.
-            codegen_node_single(ctx, body);
-        }
-        else if (is_expr)
-        {
-            EMIT(ctx, "_r_%d = ", id);
-            if (body->kind == NODE_BLOCK)
-            {
-                int saved = ctx->cg.defer_count;
-                EMIT(ctx, "({ ");
-                ASTNode *stmt = body->block.statements;
-                while (stmt)
-                {
-                    emit_source_mapping(ctx, stmt);
-                    codegen_node_single(ctx, stmt);
-                    stmt = stmt->next;
-                }
-                emit_defers_down_to(ctx, saved);
-                ctx->cg.defer_count = saved;
-                EMIT(ctx, " })");
-            }
-            else
-            {
-                // The value form: a nested match or if gives a value and a
-                // string literal is not printed.
-                codegen_expression(ctx, body);
-            }
-            EMIT(ctx, ";");
-        }
-        else
-        {
-            // A string literal here (RFC 0001) is an error of the typechecker
-            // (report_printing_match_arms), which stops the build before codegen.
-            codegen_node_single(ctx, body);
-        }
+        // A string literal here (RFC 0001) is an error of the typechecker
+        // (report_printing_match_arms), which stops the build before codegen.
+        codegen_node_single(ctx, c->match_case.body);
 
         EMIT(ctx, " }");
         first = 0;
         c = c->next;
     }
 
-    if (is_expr)
+    if (ctx->config->misra_mode && !has_wildcard)
     {
-        if (ctx->config->misra_mode && !has_wildcard)
-        {
-            EMIT(ctx, " else { } /* MISRA 15.7 */ ");
-        }
-        EMIT(ctx, " _r_%d; })", id);
+        EMIT(ctx, " else { } /* MISRA 15.7 */ ");
     }
-    else
-    {
-        if (ctx->config->misra_mode && !has_wildcard)
-        {
-            EMIT(ctx, " else { } /* MISRA 15.7 */ ");
-        }
-        EMIT(ctx, " }");
-    }
+    EMIT(ctx, " }");
 }

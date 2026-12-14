@@ -60,9 +60,10 @@ void codegen_expression(ParserContext *ctx, ASTNode *node);
 void codegen_expression_bare(ParserContext *ctx, ASTNode *node);
 
 /**
- * @brief Internal handler for match statements.
+ * @brief Emits a match statement. A match with a value never reaches codegen: lower turns it
+ *        into a statement that assigns the value in each arm (src/lower/).
  */
-void codegen_match_internal(ParserContext *ctx, ASTNode *node, int use_result);
+void codegen_match_internal(ParserContext *ctx, ASTNode *node);
 
 // Utility functions (codegen_utils.c + codegen_shared.c).
 #include "codegen_shared.h"

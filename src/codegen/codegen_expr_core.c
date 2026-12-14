@@ -299,7 +299,12 @@ static void codegen_lambda_expr(ParserContext *ctx, ASTNode *node)
 
 void handle_expr_match(ParserContext *ctx, ASTNode *node)
 {
-    codegen_match_internal(ctx, node, 1);
+    if (has_c_spelling(node->type_info) && node->type_info->kind != TYPE_VOID)
+    {
+        handle_unlowered_value(ctx, node);
+        return;
+    }
+    codegen_match_internal(ctx, node);
 }
 
 void handle_expr_var(ParserContext *ctx, ASTNode *node)

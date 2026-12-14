@@ -78,13 +78,17 @@ void handle_expr_tuple_literal(ParserContext *ctx, ASTNode *node);
 void handle_expr_member(ParserContext *ctx, ASTNode *node);
 void handle_expr_index(ParserContext *ctx, ASTNode *node);
 void handle_expr_slice(ParserContext *ctx, ASTNode *node);
-void handle_if_expr(ParserContext *ctx, ASTNode *node);
 void handle_try_expr(ParserContext *ctx, ASTNode *node);
 void handle_plugin(ParserContext *ctx, ASTNode *node);
 void handle_expr_struct_init(ParserContext *ctx, ASTNode *node);
 void handle_expr_binary(ParserContext *ctx, ASTNode *node);
 void handle_expr_call(ParserContext *ctx, ASTNode *node);
-void handle_block(ParserContext *ctx, ASTNode *node);
+/**
+ * @brief An `if`, a `match` or a block with a value never reaches codegen: lower turns it into
+ *        statements (src/lower/). One that does is an internal error, or a value outside a
+ *        function, which lower cannot reach (a global's, #676).
+ */
+void handle_unlowered_value(ParserContext *ctx, ASTNode *node);
 void handle_reflection(ParserContext *ctx, ASTNode *node);
 
 // From codegen_stmt.c
