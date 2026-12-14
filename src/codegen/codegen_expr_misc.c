@@ -14,6 +14,25 @@
 #include "zprep_plugin.h"
 #include "codegen_internal.h"
 
+// Declares `__tmp`, an array with the elements of an array literal.
+static void emit_slice_elements(ParserContext *ctx, ASTNode *literal, Type *elem)
+{
+    int copies = !is_array_initializer(literal);
+    char name[32] = "__tmp[]";
+    if (copies)
+    {
+        snprintf(name, sizeof(name), "__tmp[%d]", literal->array_literal.count);
+    }
+    char *array = c_declaration(ctx, elem, name);
+    EMIT(ctx, copies ? "%s; memcpy(__tmp, " : "%s = ", array);
+    zfree(array);
+    emit_initializer(ctx, literal);
+    if (copies)
+    {
+        EMIT(ctx, ", sizeof(__tmp))");
+    }
+}
+
 // An array viewed as a slice: its elements and their count. An array literal's elements live
 // in a compound literal, as long as the enclosing block.
 static void emit_array_as_slice(ParserContext *ctx, ASTNode *node)
@@ -23,7 +42,6 @@ static void emit_array_as_slice(ParserContext *ctx, ASTNode *node)
     char *slice_name = c_type_spelling(ctx, node->type_info);
     // The elements' array and a pointer to the first, declared or as a cast, as C writes them
     // for any element type (`int32_t __tmp[]`, `int32_t (*__tmp[])(int32_t)`).
-    char *tmp_array = c_declaration(ctx, elem, "__tmp[]");
     char *elem_pointer = c_declaration(ctx, type_new_ptr(elem), "");
     int len = array->kind == NODE_EXPR_ARRAY_LITERAL ? array->array_literal.count
                                                      : array->type_info->array_size;
@@ -37,8 +55,8 @@ static void emit_array_as_slice(ParserContext *ctx, ASTNode *node)
     if (array->kind == NODE_EXPR_ARRAY_LITERAL && array->array_literal.returned_as_slice)
     {
         char *heap = c_declaration(ctx, type_new_ptr(elem), "__heap");
-        EMIT(ctx, "({ %s = ", tmp_array);
-        emit_initializer(ctx, array);
+        EMIT(ctx, "({ ");
+        emit_slice_elements(ctx, array, elem);
         EMIT(ctx,
              "; %s = (%s)malloc(sizeof(__tmp)); memcpy(__heap, __tmp, sizeof(__tmp)); "
              "(%s){__heap, %d, %d}; })",
@@ -50,6 +68,18 @@ static void emit_array_as_slice(ParserContext *ctx, ASTNode *node)
     const char *cap_positional = "";
 #endif
     if (array->kind != NODE_EXPR_ARRAY_LITERAL)
+    {
+        EMIT(ctx, "(%s){.data = ", slice_name);
+        codegen_expression(ctx, array);
+        EMIT(ctx, ", .len = %d%s}", len, cap);
+    }
+    else if (!is_array_initializer(array) && ctx->config->use_cpp)
+    {
+        EMIT(ctx, "({ static ");
+        emit_slice_elements(ctx, array, elem);
+        EMIT(ctx, "; (%s){__tmp, %d%s}; })", slice_name, len, cap_positional);
+    }
+    else if (!is_array_initializer(array))
     {
         EMIT(ctx, "(%s){.data = ", slice_name);
         codegen_expression(ctx, array);

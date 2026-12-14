@@ -1,0 +1,179 @@
+// A member that is a fixed-size array (a struct's field, a tuple's or an array's element) and is
+// initialized from an array that is not a literal holds a copy of its elements.
+
+struct Pair {
+    v: [int; 2];
+}
+
+struct Named {
+    id: int;
+    bytes: [u8; 3];
+}
+
+struct Grid {
+    rows: [[int; 2]; 2];
+}
+
+test "an array field initialized from a variable" {
+    let a: [int; 2] = [3, 4];
+    let p = Pair{v: a};
+    a[0] = 100;
+    assert(p.v[0] == 3, "p.v[0] should be the variable's first element");
+    assert(p.v[1] == 4, "p.v[1] should be the variable's second element");
+}
+
+test "an array field initialized from another struct's field" {
+    let p = Pair{v: [5, 6]};
+    let q = Pair{v: p.v};
+    assert(q.v[0] == 5 && q.v[1] == 6, "q.v should hold the elements of p.v");
+}
+
+test "an array field beside another field" {
+    let b: [u8; 3] = [1, 2, 3];
+    let n = Named{id: 7, bytes: b};
+    assert(n.id == 7 && n.bytes[0] == 1 && n.bytes[2] == 3, "bytes should hold the variable's elements");
+}
+
+test "an array field initialized from an element of an array of arrays" {
+    let rows: [[int; 2]; 2] = [[1, 2], [3, 4]];
+    let p = Pair{v: rows[1]};
+    let g = Grid{rows: rows};
+    assert(p.v[0] == 3 && p.v[1] == 4, "p.v should hold the second row");
+    assert(g.rows[1][0] == 3, "g.rows should hold both rows");
+}
+
+struct Pointer {
+    p: int*;
+}
+
+struct Wrap<T> {
+    val: T;
+}
+
+fn second(t: (int, [int; 2])) -> int {
+    return t.1[1];
+}
+
+fn corner(m: [[int; 2]; 2]) -> int {
+    return m[1][1];
+}
+
+fn corner_of_slice(m: [[int; 2]]) -> int {
+    return m[0][0] * 10 + m[1][1];
+}
+
+fn from_parameter(a: [int; 2]) -> Pair {
+    return Pair{v: a};
+}
+
+let pairs_made = 0;
+
+fn make_pair() -> Pair {
+    pairs_made = pairs_made + 1;
+    return Pair{v: [8, 9]};
+}
+
+test "a tuple's element" {
+    let a: [int; 2] = [3, 4];
+    let t = (1, a);
+    a[1] = 100;
+    assert(t.0 == 1 && t.1[0] == 3 && t.1[1] == 4, "t.1 should hold the elements of a");
+    assert(second((1, a)) == 100, "a tuple argument should hold the elements of a");
+}
+
+test "an array's element" {
+    let a: [int; 2] = [3, 4];
+    let b: [int; 2] = [5, 6];
+    let m: [[int; 2]; 2] = [a, b];
+    assert(m[0][0] == 3 && m[1][0] == 5 && m[1][1] == 6, "m should hold a and b");
+    m = [[1, 2], a];
+    assert(m[0][1] == 2 && m[1][1] == 4, "m should hold [1, 2] and a");
+    assert(corner([a, b]) == 6, "an argument should hold a and b");
+    assert(corner_of_slice([a, b]) == 36, "a slice should hold a and b");
+    assert([a, b][1][0] == 5, "[a, b][1] should be b");
+    let cube: [[[int; 2]; 2]; 2] = [[a, [1, 2]], m];
+    assert(cube[0][0][1] == 4 && cube[0][1][1] == 2 && cube[1][1][1] == 4, "cube should hold a and m");
+}
+
+test "an array field from an array literal that holds variables" {
+    let a: [int; 2] = [3, 4];
+    let n = 7;
+    let g = Grid{rows: [a, [n, 8]]};
+    assert(g.rows[0][1] == 4 && g.rows[1][0] == 7 && g.rows[1][1] == 8, "rows should hold a and [n, 8]");
+    let h = Grid{rows: [[n, 2], [3, 4]]};
+    assert(h.rows[0][0] == 7 && h.rows[1][1] == 4, "rows should hold the literal");
+}
+
+test "the array is evaluated once" {
+    let p = Pair{v: make_pair().v};
+    assert(p.v[0] == 8 && p.v[1] == 9, "p.v should hold the elements of the call's result");
+    assert(pairs_made == 1, "make_pair() should be called once");
+}
+
+test "an array parameter and a ternary" {
+    let a: [int; 2] = [3, 4];
+    let b: [int; 2] = [5, 6];
+    assert(from_parameter(a).v[1] == 4, "the field should hold the parameter's elements");
+    let yes = true;
+    let p = Pair{v: yes ? b : a};
+    assert(p.v[1] == 6, "the field should hold the elements of b");
+    let w = Wrap<int>{val: p.v[0]};
+    assert(w.val == 5, "a field that is not an array should hold its value");
+}
+
+test "a pointer field points to the array" {
+    let a: [int; 2] = [3, 4];
+    let q = Pointer{p: a};
+    let both: [int*; 2] = [a, a];
+    a[1] = 100;
+    assert(q.p[1] == 100 && both[0][1] == 100, "the pointers should point to a");
+}
+
+let drops = 0;
+let dropped_ids = 0;
+
+struct Res {
+    id: int;
+}
+
+impl Drop for Res {
+    fn drop(self) {
+        if self.id != 0 {
+            drops = drops + 1;
+            dropped_ids = dropped_ids + self.id;
+        }
+    }
+}
+
+struct Holder {
+    v: [Res; 2];
+}
+
+fn move_to_holder() -> int {
+    let a: [Res; 2] = [Res{id: 1}, Res{id: 20}];
+    let h = Holder{v: a};
+    let k = Holder{v: h.v};
+    return k.v[1].id;
+}
+
+fn move_to_tuple() -> int {
+    let a: [Res; 2] = [Res{id: 1}, Res{id: 20}];
+    let t = (1, a);
+    return t.1[1].id;
+}
+
+fn move_to_array() -> int {
+    let a: [Res; 2] = [Res{id: 1}, Res{id: 20}];
+    let b: [Res; 2] = [Res{id: 300}, Res{id: 4000}];
+    let m: [[Res; 2]; 2] = [a, b];
+    return m[1][1].id;
+}
+
+test "values that need dropping move into the member, and are dropped once" {
+    assert(move_to_holder() == 20, "k.v should hold the elements of a");
+    assert(drops == 2 && dropped_ids == 21, "each value should be dropped once");
+    assert(move_to_tuple() == 20, "t.1 should hold the elements of a");
+    assert(drops == 4 && dropped_ids == 42, "each value should be dropped once");
+    assert(move_to_array() == 4000, "m should hold the elements of b");
+    assert(drops == 8 && dropped_ids == 4363, "each value should be dropped once");
+}

@@ -15,6 +15,25 @@
 #include "codegen_internal.h"
 #include "analysis/drop_traits.h"
 
+// Stores the array that initializes the field `f` of a struct literal in `object`.
+static void emit_field_copy(ParserContext *ctx, const char *object, ASTNode *f)
+{
+    const char *field = c_name(ctx, f->var_decl.name);
+    EMIT(ctx, "memcpy(%s.%s, ", object, field);
+    emit_array_value(ctx, f->var_decl.init_expr);
+    EMIT(ctx, ", sizeof(%s.%s))", object, field);
+}
+
+// Whether a struct literal in C++, which assigns its fields one by one, copies the array that
+// initializes a field: also an array literal, if its elements are arrays.
+static int copies_in_cpp(Type *field, ASTNode *value)
+{
+    Type *type = resolve_alias(field);
+    return copies_array(field, value) ||
+           (is_fixed_size_array(field) && value->kind == NODE_EXPR_ARRAY_LITERAL &&
+            is_fixed_size_array(type->inner));
+}
+
 void handle_expr_struct_init(ParserContext *ctx, ASTNode *node)
 {
     const char *struct_name = node->struct_init.struct_name;
@@ -55,8 +74,13 @@ void handle_expr_struct_init(ParserContext *ctx, ASTNode *node)
                 }
                 if (!skip)
                 {
-                    if (f->var_decl.init_expr &&
-                        f->var_decl.init_expr->kind == NODE_EXPR_ARRAY_LITERAL)
+                    if (copies_in_cpp(f->type_info, f->var_decl.init_expr))
+                    {
+                        emit_field_copy(ctx, "_s", f);
+                        EMIT(ctx, "; ");
+                    }
+                    else if (f->var_decl.init_expr &&
+                             f->var_decl.init_expr->kind == NODE_EXPR_ARRAY_LITERAL)
                     {
                         ASTNode *elem = f->var_decl.init_expr->array_literal.elements;
                         int idx = 0;
@@ -153,24 +177,16 @@ void handle_expr_struct_init(ParserContext *ctx, ASTNode *node)
     }
     else
     {
-        if (is_vector)
+        ASTNode *f = node->struct_init.fields;
+        int copies = 0;
+        for (ASTNode *field = f; field; field = field->next)
         {
-            EMIT(ctx, "(%s){", struct_c_name);
-        }
-        else if (is_union)
-        {
-            EMIT(ctx, "(union %s){", struct_c_name);
-        }
-        else if (is_zen_struct)
-        {
-            EMIT(ctx, "(struct %s){", struct_c_name);
-        }
-        else
-        {
-            EMIT(ctx, "(%s){", struct_c_name);
+            copies |= copies_array(field->type_info, field->var_decl.init_expr);
         }
 
-        ASTNode *f = node->struct_init.fields;
+        const char *tag = is_vector ? "" : is_union ? "union " : is_zen_struct ? "struct " : "";
+        EMIT(ctx, copies ? "({ %s%s _z_made = {" : "(%s%s){", tag, struct_c_name);
+
         int field_count = 0;
         ASTNode *tmp = f;
         while (tmp)
@@ -202,6 +218,10 @@ void handle_expr_struct_init(ParserContext *ctx, ASTNode *node)
                 {
                     skip = 1;
                 }
+                if (copies_array(f->type_info, f->var_decl.init_expr))
+                {
+                    skip = 1;
+                }
                 if (!skip)
                 {
                     if (!first)
@@ -223,6 +243,18 @@ void handle_expr_struct_init(ParserContext *ctx, ASTNode *node)
             }
         }
         EMIT(ctx, "}");
+        if (copies)
+        {
+            for (f = node->struct_init.fields; f; f = f->next)
+            {
+                if (copies_array(f->type_info, f->var_decl.init_expr))
+                {
+                    EMIT(ctx, "; ");
+                    emit_field_copy(ctx, "_z_made", f);
+                }
+            }
+            EMIT(ctx, "; _z_made; })");
+        }
     }
 }
 
@@ -241,7 +273,7 @@ static void emit_array_assignment(ParserContext *ctx, ASTNode *left, ASTNode *ri
 
     EMIT(ctx, "({ ");
     emit_var_decl_type(ctx, t, "_z_src");
-    if (right->kind == NODE_EXPR_ARRAY_LITERAL || is_string_literal(right))
+    if (is_array_initializer(right))
     {
         EMIT(ctx, " = ");
         emit_initializer(ctx, right);
@@ -901,20 +933,7 @@ skip_callee_gen:
                 if (param_t && param_t->kind == TYPE_TUPLE && sig->total_args == 1 &&
                     node->call.count > 1)
                 {
-                    EMIT(ctx, "(%s){", c_type_spelling(ctx, param_t));
-                    ASTNode *curr = arg;
-                    int first_field = 1;
-                    while (curr)
-                    {
-                        if (!first_field)
-                        {
-                            EMIT(ctx, ", ");
-                        }
-                        first_field = 0;
-                        emit_member(ctx, curr);
-                        curr = curr->next;
-                    }
-                    EMIT(ctx, "}");
+                    emit_tuple(ctx, param_t, arg);
                     handled = 1;
                     arg = NULL;
                 }
