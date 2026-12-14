@@ -1,0 +1,56 @@
+// language/types: a value whose type depends on where it is used (an `if` or a `match` with a
+// value, an array literal, a constant) takes the type the context expects, in every place that
+// expects one: a declared `let`, a `return`, an argument, an assignment, a struct field and an
+// element of an array.
+
+struct Pixel {
+    level: u8;
+}
+
+fn level_of(p: u8) -> u8 {
+    return p;
+}
+
+fn brightest(high: bool) -> u8 {
+    return match high {
+        true => 255,
+        _ => 0,
+    };
+}
+
+fn sum(values: u8[3]) -> int {
+    return (int)values[0] + (int)values[1] + (int)values[2];
+}
+
+test "an if or a match with a value takes the expected type everywhere" {
+    let high = true;
+    let a: u8 = match high {
+        true => 200,
+        _ => 10,
+    };
+    assert(a == 200, "a match in a declared let takes u8");
+    assert(level_of(if high { 250 } else { 5 }) == 250, "an if as an argument takes u8");
+    let b: u8 = 0;
+    b = if high { 240 } else { 1 };
+    assert(b == 240, "an if assigned takes the type of its place");
+    let p = Pixel { level: if high { 230 } else { 2 } };
+    assert(p.level == 230, "an if in a field takes the field's type");
+    assert(brightest(true) == 255, "a returned match takes the return type");
+}
+
+test "an array literal takes the expected element type" {
+    let levels: u8[3] = [200, 100, 50];
+    assert(sum(levels) == 350, "the elements are u8");
+    assert(sum([1, 2, 3]) == 6, "an array literal as an argument");
+    let nested: u8[2][2] = [[1, 2], [3, 4]];
+    assert(nested[1][0] == 3, "an element of an array is expected to be the element type");
+}
+
+test "pointers chosen by an if, kept in the same scope" {
+    let x = 1;
+    let y = 2;
+    let high = false;
+    let chosen: int* = if high { &x } else { &y };
+    let both: int*[2] = [&x, &y];
+    assert(*chosen == 2 && *both[0] == 1, "pointers to locals of the same scope do not escape");
+}

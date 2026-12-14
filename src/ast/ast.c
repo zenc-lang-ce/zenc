@@ -461,6 +461,26 @@ static int type_names_generic(Type *t)
     return 0;
 }
 
+int type_is_concrete(Type *t)
+{
+    if (!t || t->kind == TYPE_UNKNOWN || t->kind == TYPE_GENERIC)
+    {
+        return 0;
+    }
+    if (t->inner && !type_is_concrete(t->inner))
+    {
+        return 0;
+    }
+    for (int i = 0; t->args && i < t->count; i++)
+    {
+        if (!type_is_concrete(t->args[i]))
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 int type_is_generic_param(Type *t, const char *param)
 {
     // Parsed outside its template's body, a parameter is still a struct of its name.

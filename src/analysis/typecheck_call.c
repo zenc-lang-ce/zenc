@@ -1023,12 +1023,7 @@ void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
             }
         }
 
-        // Propagate expected type to lambda for inference
-        if (arg->kind == NODE_LAMBDA && expected)
-        {
-            arg->type_info = expected;
-        }
-
+        tc->expected_type = expected;
         check_node(tc, arg, depth + 1);
 
         // Validate type against signature

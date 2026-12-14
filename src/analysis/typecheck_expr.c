@@ -368,9 +368,10 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
         check_node(tc, node->binary.left, depth + 1);
         tc->is_assign_lhs = old_is_assign_lhs;
 
-        if (node->binary.left->type_info && node->binary.right->kind == NODE_LAMBDA)
+        // What `=` stores takes the type of its place (a lambda, a constant, an `if` with a value).
+        if (binop == OP_ASSIGN)
         {
-            node->binary.right->type_info = node->binary.left->type_info;
+            tc->expected_type = node->binary.left->type_info;
         }
         check_node(tc, node->binary.right, depth + 1);
         tc->is_stmt_context = old_stmt_ctx;
@@ -1051,67 +1052,14 @@ static int is_untyped_constant(ASTNode *node, Type *target)
     }
 }
 
-// The array literal `literal` takes its type from `expected`, the type it was found to fit: the
-// array itself, or an array of what a pointer points to or of a slice's elements. Its own type
-// comes from its first element, and an integer fits another integer's place (`[1, 2]` where a
-// `[u8; 2]` or a `u8*` is expected): codegen writes the array with the type it has here.
-static void array_literal_takes(ASTNode *literal, Type *expected)
-{
-    Type *own = resolve_alias(literal->type_info);
-    Type *resolved = resolve_alias(expected);
-    if (!own || own->kind != TYPE_ARRAY || !literal->array_literal.elements)
-    {
-        return;
-    }
-    if (resolved->kind == TYPE_ARRAY)
-    {
-        literal->type_info = expected;
-        return;
-    }
-    Type *element = slice_element(resolved);
-    if (!element)
-    {
-        element = pointee_of(resolved);
-    }
-    if (!element || resolve_alias(element)->kind == TYPE_VOID)
-    {
-        return;
-    }
-    Type *array = type_new_array(element, own->array_size);
-    array->lifetime_depth = own->lifetime_depth;
-    literal->type_info = array;
-}
-
-// Each element of the array literal `literal` against the element type `element`, one by one.
-static int check_elements_against(TypeChecker *tc, Type *element, ASTNode *literal, int is_call_arg)
-{
-    for (ASTNode *elem = literal->array_literal.elements; elem; elem = elem->next)
-    {
-        if (!check_type_compatibility(tc, element, elem->type_info, elem->token, elem, is_call_arg))
-        {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-// An array, `value`, where the slice `target` is expected: each element must fit the slice's
-// element type (an array literal's, one by one).
+// An array, `value`, where the slice `target` is expected: its elements must fit the slice's (an
+// array literal was checked expecting them, element by element: check_array_literal).
 static int check_array_as_slice(TypeChecker *tc, Type *target, Type *value, Token t,
                                 ASTNode *value_node, int is_call_arg)
 {
     Type *slice_elem = slice_element(resolve_alias(target));
-    if (value_node && value_node->kind == NODE_EXPR_ARRAY_LITERAL)
-    {
-        if (!check_elements_against(tc, slice_elem, value_node, is_call_arg))
-        {
-            return 0;
-        }
-        // The literal is an array of the slice's elements, before it becomes the slice's operand.
-        array_literal_takes(value_node, target);
-    }
-    else if (!check_type_compatibility(tc, slice_elem, resolve_alias(value)->inner, t, NULL,
-                                       is_call_arg))
+    if (!check_type_compatibility(tc, slice_elem, resolve_alias(value)->inner, t, NULL,
+                                  is_call_arg))
     {
         return 0;
     }
@@ -1425,19 +1373,6 @@ static int check_compatibility(TypeChecker *tc, Type *target, Type *value, Token
         }
     }
 
-    // An array literal where an array of its size is expected: each element against the element
-    // type (a constant takes it).
-    if (value_node && value_node->kind == NODE_EXPR_ARRAY_LITERAL &&
-        resolved_target->kind == TYPE_ARRAY && resolved_value->kind == TYPE_ARRAY &&
-        resolved_target->inner && resolved_target->array_size == resolved_value->array_size)
-    {
-        if (!check_elements_against(tc, resolved_target->inner, value_node, is_call_arg))
-        {
-            return 0;
-        }
-        return 1;
-    }
-
     // Array to slice: a fixed-size array or an array literal where a slice is expected.
     Type *slice_elem = slice_element(resolved_target);
     if (slice_elem && resolved_value->kind == TYPE_ARRAY && resolved_value->inner)
@@ -1507,16 +1442,7 @@ static int check_compatibility(TypeChecker *tc, Type *target, Type *value, Token
 int check_type_compatibility(TypeChecker *tc, Type *target, Type *value, Token t,
                              ASTNode *value_node, int is_call_arg)
 {
-    if (!check_compatibility(tc, target, value, t, value_node, is_call_arg))
-    {
-        return 0;
-    }
-    // Whatever rule accepted it, an array literal has the type expected from here on.
-    if (target && value && value_node && value_node->kind == NODE_EXPR_ARRAY_LITERAL)
-    {
-        array_literal_takes(value_node, target);
-    }
-    return 1;
+    return check_compatibility(tc, target, value, t, value_node, is_call_arg);
 }
 
 // A name no scope declares and that is not of C: an undefined variable or, where a call calls
@@ -1658,18 +1584,6 @@ void check_expr_var(TypeChecker *tc, ASTNode *node)
     }
 }
 
-// A lambda takes the function type `expected` before it is checked: check_expr_lambda reads it (a
-// lambda for a `fn*` is emitted without a context). A constant takes its context's type in
-// check_type_compatibility, after it is checked.
-void adopt_context_type(ASTNode *value, Type *expected)
-{
-    if (value && expected && value->kind == NODE_LAMBDA &&
-        get_inner_type(expected)->kind == TYPE_FUNCTION)
-    {
-        value->type_info = expected;
-    }
-}
-
 void check_expr_literal(TypeChecker *tc, ASTNode *node)
 {
     (void)tc;
@@ -1786,12 +1700,8 @@ void check_struct_init(TypeChecker *tc, ASTNode *node, int depth)
             field_init->type_info = expected_type;
         }
 
-        if (found && expected_type && field_init->var_decl.init_expr->kind == NODE_LAMBDA)
-        {
-            field_init->var_decl.init_expr->type_info = expected_type;
-        }
-
-        // Check the initialization expression
+        // The value is checked expecting the field's type.
+        tc->expected_type = found ? expected_type : NULL;
         check_node(tc, field_init->var_decl.init_expr, depth + 1);
 
         if (!found)

@@ -1,0 +1,26 @@
+// ARGS: check
+// A value made of parts (an array literal, an `if` or a `match` with a value) has the type the
+// context expects, or else that of its first part, and every part must fit it: an element that
+// does not fit the array's elements is an error in a declared let, an assignment, an argument
+// and a return (#634), as a value on its own is; so is an element that does not fit the first
+// one where nothing gives a type, and an arm that does not fit the expected type.
+
+fn takes(a: int[2]) -> int {
+    return a[1];
+}
+
+fn gives() -> int[2] {
+    return [1, 2.5];
+}
+
+fn main() {
+    let declared: int[2] = [1, 2.5];
+    let assigned: int[2] = [1, 2];
+    assigned = [3, 4.5];
+    let _passed = takes([1, 7.5]);
+    let _mixed = [1, "two"];
+    let _arm: u8 = match declared[0] {
+        1 => 200,
+        _ => "none",
+    };
+}

@@ -60,7 +60,6 @@ void check_expr_unary(TypeChecker *tc, ASTNode *node, int depth);
 void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth);
 void check_expr_var(TypeChecker *tc, ASTNode *node);
 void check_expr_literal(TypeChecker *tc, ASTNode *node);
-void adopt_context_type(ASTNode *value, Type *expected);
 void check_struct_init(TypeChecker *tc, ASTNode *node, int depth);
 void check_expr_lambda(TypeChecker *tc, ASTNode *node, int depth);
 void check_called_lambdas(TypeChecker *tc);
