@@ -485,7 +485,6 @@ struct ASTNode
             int *binding_refs;      // Ref flags per binding
             Token *binding_tokens;  ///< Where each binding is named.
             int is_destructuring;
-            ASTNode *guard;
             ASTNode *body;
             int is_default;
         } match_case;

@@ -1,7 +1,6 @@
 // ARGS: transpile
 // A match without `_` that names every variant does not warn: with several variants in a
-// case, qualified variants, Option::Some and Option::None, and a guarded case followed by
-// the same variant without a guard.
+// case, qualified variants, and Option::Some and Option::None.
 import "std/option.zc"
 
 enum Color { Red, Green, Blue }
@@ -15,8 +14,7 @@ fn warm(c: Color) -> int {
 
 fn unwrap_or_zero(o: Option<int>) -> int {
     match o {
-        Option::Some(v) if v > 0 => { return v; },
-        Option::Some(v) => { return 0; },
+        Option::Some(v) => { return v; },
         Option::None => { return 0; },
     }
 }
