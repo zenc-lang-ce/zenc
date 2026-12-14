@@ -71,7 +71,9 @@ static void print_expression(Printed *out, ASTNode *node)
         break;
     case NODE_EXPR_UNARY:
         put(out, "%s", operator_spelling(node->unary.op));
+        put(out, node->unary.operand->kind == NODE_EXPR_BINARY ? "(" : "");
         print_expression(out, node->unary.operand);
+        put(out, node->unary.operand->kind == NODE_EXPR_BINARY ? ")" : "");
         break;
     case NODE_TERNARY:
         print_expression(out, node->ternary.cond);
@@ -249,9 +251,15 @@ static void print_statement(Printed *out, ASTNode *node)
         put(out, "for (");
         print_statement(out, node->for_stmt.init);
         put(out, " ");
-        print_expression(out, node->for_stmt.condition);
+        if (node->for_stmt.condition)
+        {
+            print_expression(out, node->for_stmt.condition);
+        }
         put(out, "; ");
-        print_expression(out, node->for_stmt.step);
+        if (node->for_stmt.step)
+        {
+            print_expression(out, node->for_stmt.step);
+        }
         put(out, ") ");
         print_block(out, node->for_stmt.body);
         break;
@@ -638,4 +646,27 @@ UTEST(lower, if_value_in_the_end_of_a_range_is_evaluated_once_before_the_loop)
         "for i in 0.._z_value_0 { s = s + i; } return s; }",
         lowered("fn f(c: bool) -> int { let s = 0; for i in 0..if c { 3 } else { 4 } { s = s + i; "
                 "} return s; }"));
+}
+
+UTEST(lower, if_value_in_the_condition_of_a_for_is_evaluated_at_the_start_of_every_turn)
+{
+    EXPECT_STREQ(
+        "{ let s: i32 = 0; for (let i: i32 = 0; true; i = i + 1) { let _z_value_0: i32; "
+        "if c { _z_value_0 = 3; } else { _z_value_0 = 4; } if !(i < _z_value_0) { break; } s = s + "
+        "i; } return s; }",
+        lowered(
+            "fn f(c: bool) -> int { let s = 0; "
+            "for (let i = 0; i < if c { 3 } else { 4 }; i = i + 1) { s = s + i; } return s; }"));
+}
+
+UTEST(lower, if_value_in_the_step_of_a_for_runs_at_the_start_of_every_turn_but_the_first)
+{
+    EXPECT_STREQ(
+        "{ let s: i32 = 0; let _z_value_0: bool = false; for (let i: i32 = 0; true; ) { "
+        "if _z_value_0 { let _z_value_1: i32; if c { _z_value_1 = 1; } else { _z_value_1 = 2; } i "
+        "= i + _z_value_1; } "
+        "_z_value_0 = true; if !(i < 6) { break; } s = s + i; } return s; }",
+        lowered(
+            "fn f(c: bool) -> int { let s = 0; "
+            "for (let i = 0; i < 6; i = i + if c { 1 } else { 2 }) { s = s + i; } return s; }"));
 }

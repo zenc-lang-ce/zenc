@@ -1,0 +1,31 @@
+// control-flow: an `if` with a value in the condition or the step of `for (init; c; s)` runs
+// when they do: the condition before every turn, the step after every turn, also after a
+// `continue`.
+
+test "an if in the condition of a for is evaluated on every turn" {
+    let c = true;
+    let turns = 0;
+    for (let i = 0; i < if c { 5 } else { 2 }; i = i + 1) {
+        if i == 2 {
+            c = false;
+        }
+        turns = turns + 1;
+    }
+    assert(turns == 3, "0, 1 and 2 are under 5; then 3 is not under 2");
+}
+
+test "an if in the step of a for runs after every turn, also after a continue" {
+    let c = true;
+    let turns = 0;
+    let sum = 0;
+    for (let i = 0; i < 10; i = i + if c { 1 } else { 3 }) {
+        turns = turns + 1;
+        if i == 2 {
+            c = false;
+            continue;
+        }
+        sum = sum + i;
+    }
+    assert(turns == 5, "i is 0, 1, 2, 5 and 8");
+    assert(sum == 14, "0 + 1 + 5 + 8");
+}

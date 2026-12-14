@@ -524,36 +524,79 @@ static void lower_expression(Lowering *l, ASTNode **slot, Statements *before)
     }
 }
 
-// A `while` whose condition holds a value to lower: the condition runs on every turn, so it goes
-// at the start of the body, which it leaves when it is false.
+static ASTNode *bool_literal(ASTNode *like, int value)
+{
+    ASTNode *literal = make_node(NODE_EXPR_LITERAL, like);
+    literal->literal.kind = LITERAL_BOOL;
+    literal->literal.int_val = value;
+    literal->type_info = bool_type(like);
+    return literal;
+}
+
+// Puts the statements of `start` at the start of the body in `*body`, which becomes a block.
+static void put_at_start_of_body(ASTNode **body, Statements *start, ASTNode *loop)
+{
+    if (!*body || (*body)->kind != NODE_BLOCK)
+    {
+        ASTNode *block = make_node(NODE_BLOCK, loop);
+        block->block.statements = *body;
+        *body = block;
+    }
+    start->tail->next = (*body)->block.statements;
+    (*body)->block.statements = start->head;
+}
+
+// A loop condition that holds a value to lower (of a `while` or a `for`): it runs on every turn,
+// so it goes at the start of the body, which it leaves when it is false. A `continue` in a
+// `for` still runs its step, then the start of the body.
 //
 //     while c { body }   ->   while true { ...; if !c { break; } body }
-static void lower_loop_condition(Lowering *l, ASTNode *loop)
+static void lower_loop_condition(Lowering *l, ASTNode **condition, ASTNode **body, ASTNode *loop)
 {
     Statements start = {0};
-    ASTNode *cond = loop->while_stmt.condition;
+    ASTNode *cond = *condition;
     lower_expression(l, &cond, &start);
     ASTNode *leave = make_node(NODE_IF, cond);
     leave->if_stmt.condition = negation(cond);
     leave->if_stmt.then_body = block_of(make_node(NODE_BREAK, cond));
     append(&start, leave);
+    put_at_start_of_body(body, &start, loop);
+    *condition = bool_literal(cond, 1);
+}
 
-    ASTNode *body = loop->while_stmt.body;
-    if (!body || body->kind != NODE_BLOCK)
+// The step of a `for` that holds a value to lower: it runs after every turn, also after a
+// `continue`. It goes at the start of the body, on every turn but the first, and the condition,
+// which runs after it, goes there with it:
+//
+//     for (init; c; s) { body }
+//     ->   let first_done = false;
+//          for (init; true; ) { if first_done { s } first_done = true; if !c { break; } body }
+static void lower_loop_step(Lowering *l, ASTNode *loop, Statements *before)
+{
+    if (loop->for_stmt.condition)
     {
-        ASTNode *block = make_node(NODE_BLOCK, loop);
-        block->block.statements = body;
-        body = block;
-        loop->while_stmt.body = body;
+        lower_loop_condition(l, &loop->for_stmt.condition, &loop->for_stmt.body, loop);
     }
-    start.tail->next = body->block.statements;
-    body->block.statements = start.head;
+    ASTNode *step = loop->for_stmt.step;
+    char name[32];
+    snprintf(name, sizeof(name), "_z_value_%d", l->next_value++);
+    ASTNode *flag = make_node(NODE_VAR_DECL, step);
+    flag->var_decl.name = xstrdup(name);
+    flag->var_decl.type_info = bool_type(step);
+    flag->type_info = flag->var_decl.type_info;
+    flag->var_decl.init_expr = bool_literal(step, 0);
+    append(before, flag);
 
-    ASTNode *always = make_node(NODE_EXPR_LITERAL, cond);
-    always->literal.kind = LITERAL_BOOL;
-    always->literal.int_val = 1;
-    always->type_info = bool_type(cond);
-    loop->while_stmt.condition = always;
+    ASTNode *ref = reference_to(l, flag, step);
+    ASTNode *steps = make_node(NODE_IF, step);
+    steps->if_stmt.condition = ref;
+    steps->if_stmt.then_body = block_of(step);
+    lower_block(l, steps->if_stmt.then_body);
+    Statements start = {0};
+    append(&start, steps);
+    append(&start, assignment(copy_reference(ref), bool_literal(step, 1)));
+    put_at_start_of_body(&loop->for_stmt.body, &start, loop);
+    loop->for_stmt.step = NULL;
 }
 
 // Lowers the expression in `*slot` and makes it read once, before the statement: into a variable,
@@ -640,13 +683,12 @@ static void lower_statement(Lowering *l, ASTNode *stmt, Statements *before)
     case NODE_WHILE:
         if (needs_lowering(l, stmt->while_stmt.condition))
         {
-            lower_loop_condition(l, stmt);
+            lower_loop_condition(l, &stmt->while_stmt.condition, &stmt->while_stmt.body, stmt);
         }
         lower_block(l, stmt->while_stmt.body);
         break;
     case NODE_FOR:
-        // The initializer runs once, before the loop; the condition and the step run on every
-        // turn, and are left to codegen.
+        // The initializer runs once, before the loop; the condition and the step on every turn.
         if (stmt->for_stmt.init && stmt->for_stmt.init->kind == NODE_VAR_DECL)
         {
             lower_expression(l, &stmt->for_stmt.init->var_decl.init_expr, before);
@@ -656,6 +698,14 @@ static void lower_statement(Lowering *l, ASTNode *stmt, Statements *before)
             lower_expression(l, &stmt->for_stmt.init, before);
         }
         lower_block(l, stmt->for_stmt.body);
+        if (needs_lowering(l, stmt->for_stmt.step))
+        {
+            lower_loop_step(l, stmt, before);
+        }
+        else if (needs_lowering(l, stmt->for_stmt.condition))
+        {
+            lower_loop_condition(l, &stmt->for_stmt.condition, &stmt->for_stmt.body, stmt);
+        }
         break;
     case NODE_FOR_RANGE:
     {
