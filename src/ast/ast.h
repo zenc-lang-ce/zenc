@@ -948,6 +948,12 @@ Type *type_new_unknown(UnknownOrigin origin);
  */
 UnknownOrigin unknown_origin(Type *t);
 /**
+ * @brief Whether the type `t` of an expression is known: not NULL nor TYPE_UNKNOWN. A check that
+ *        asks what kind of type a value has skips one that is not: it comes from C, its
+ *        expression already gave an error, or check_compatibility reports it.
+ */
+int type_is_known(Type *t);
+/**
  * @brief The unknown type of an expression made of operands of types `a` and `b`, either of which
  *        may be NULL: reported if one of them was, from C if one comes from C.
  */

@@ -510,7 +510,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         tc->is_stmt_context = old_stmt_ctx;
 
         // Validate condition is boolean-compatible
-        if (node->if_stmt.condition && node->if_stmt.condition->type_info)
+        if (node->if_stmt.condition && type_is_known(node->if_stmt.condition->type_info))
         {
             Type *cond_type = resolve_alias(node->if_stmt.condition->type_info);
             if (tc->pctx->config->misra_mode)
@@ -853,7 +853,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         }
 
         // Validate index is integer
-        if (node->index.index && node->index.index->type_info)
+        if (node->index.index && type_is_known(node->index.index->type_info))
         {
             if (!is_integer_type(node->index.index->type_info))
             {
@@ -1035,7 +1035,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
             check_node(tc, node->assert_stmt.condition, depth + 1);
             tc->is_stmt_context = old_stmt_ctx;
         }
-        if (node->assert_stmt.condition && node->assert_stmt.condition->type_info)
+        if (node->assert_stmt.condition && type_is_known(node->assert_stmt.condition->type_info))
         {
             Type *cond_type = resolve_alias(node->assert_stmt.condition->type_info);
             if (tc->pctx->config->misra_mode)
@@ -1178,7 +1178,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         check_node(tc, node->ternary.true_expr, depth + 1);
         check_node(tc, node->ternary.false_expr, depth + 1);
         // Validate condition
-        if (node->ternary.cond && node->ternary.cond->type_info)
+        if (node->ternary.cond && type_is_known(node->ternary.cond->type_info))
         {
             Type *t = node->ternary.cond->type_info;
             if (tc->pctx->config->misra_mode)

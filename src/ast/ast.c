@@ -760,6 +760,12 @@ UnknownOrigin unknown_origin(Type *t)
     return t && t->kind == TYPE_UNKNOWN ? t->unknown_origin : UNKNOWN_NOT_WORKED_OUT;
 }
 
+int type_is_known(Type *t)
+{
+    t = resolve_alias(t);
+    return t && t->kind != TYPE_UNKNOWN;
+}
+
 Type *type_new_unknown_of(Type *a, Type *b)
 {
     UnknownOrigin from_a = unknown_origin(a);

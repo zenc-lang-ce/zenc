@@ -272,7 +272,7 @@ static void check_format_string(TypeChecker *tc, ASTNode *call)
             // names the type as written.
             Type *written = curr_arg->type_info;
             char *got_type = written ? zen_c_type_spelling(tc->pctx, written) : "?";
-            Type *vt = resolve_alias(written);
+            Type *vt = type_is_known(written) ? resolve_alias(written) : NULL;
 
             if (spec == 'd' || spec == 'i' || spec == 'u' || spec == 'x' || spec == 'X' ||
                 spec == 'o')

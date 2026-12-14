@@ -494,7 +494,7 @@ void check_loop_passes(TypeChecker *tc, ASTNode *node, int depth)
         check_node(tc, node->while_stmt.condition, depth + 1);
         tc->is_stmt_context = old_stmt_ctx;
 
-        if (node->while_stmt.condition && node->while_stmt.condition->type_info)
+        if (node->while_stmt.condition && type_is_known(node->while_stmt.condition->type_info))
         {
             Type *cond_type = resolve_alias(node->while_stmt.condition->type_info);
             if (tc->pctx->config->misra_mode)
@@ -537,7 +537,7 @@ void check_loop_passes(TypeChecker *tc, ASTNode *node, int depth)
         tc->loop_start_state = loop_start;
 
         check_node(tc, node->for_stmt.condition, depth + 1);
-        if (node->for_stmt.condition && node->for_stmt.condition->type_info)
+        if (node->for_stmt.condition && type_is_known(node->for_stmt.condition->type_info))
         {
             Type *cond_type = resolve_alias(node->for_stmt.condition->type_info);
             if (tc->pctx->config->misra_mode)

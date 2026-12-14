@@ -143,6 +143,15 @@ void check_expr_unary(TypeChecker *tc, ASTNode *node, int depth)
         return;
     }
 
+    // An operand of unknown type gives a value of unknown type. Its address is a pointer to it,
+    // and an increment still writes to it.
+    if (!type_is_known(operand_type) && unop != OP_ADDRESS && unop != OP_ADDRESS_RVALUE &&
+        !is_increment_operator(unop))
+    {
+        node->type_info = type_new_unknown_of(operand_type, NULL);
+        return;
+    }
+
     // Numeric negation: -
     if (unop == OP_NEG)
     {
@@ -162,12 +171,6 @@ void check_expr_unary(TypeChecker *tc, ASTNode *node, int depth)
     // Dereference: *
     if (unop == OP_DEREF)
     {
-        if (operand_type->kind == TYPE_UNKNOWN)
-        {
-            node->type_info = type_new_unknown_of(operand_type, NULL);
-            return;
-        }
-
         Type *pointee = pointee_of(operand_type);
         if (!is_pointer_type(operand_type))
         {
@@ -227,8 +230,8 @@ void check_expr_unary(TypeChecker *tc, ASTNode *node, int depth)
                 }
             }
         }
-        if (!is_integer_type(operand_type) && !is_float_type(operand_type) &&
-            !is_pointer_type(operand_type))
+        if (type_is_known(operand_type) && !is_integer_type(operand_type) &&
+            !is_float_type(operand_type) && !is_pointer_type(operand_type))
         {
             tc_error(tc, node->token, "Increment/decrement requires a numeric or pointer operand");
         }
@@ -845,7 +848,11 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
             }
         }
 
-        if (left_type && right_type)
+        if (left_type && right_type && (!type_is_known(left_type) || !type_is_known(right_type)))
+        {
+            node->type_info = type_new_unknown_of(left_type, right_type);
+        }
+        else if (left_type && right_type)
         {
             Type *left_vector = vector_type_of(tc->pctx, left_type);
             Type *right_vector = vector_type_of(tc->pctx, right_type);
