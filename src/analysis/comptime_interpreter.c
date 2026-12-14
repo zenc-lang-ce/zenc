@@ -1031,6 +1031,16 @@ static void exec_stmt(CInterp *ci, ASTNode *node)
         {
             exec_assign(ci, node);
         }
+        else if (is_assignment_operator(node->binary.op))
+        {
+            // `x op= y` runs as `x = x op y`.
+            ASTNode operation = *node;
+            operation.binary.op = operator_info(node->binary.op)->compound;
+            ASTNode assignment = *node;
+            assignment.binary.op = OP_ASSIGN;
+            assignment.binary.right = &operation;
+            exec_assign(ci, &assignment);
+        }
         else
         {
             eval_expr(ci, node);

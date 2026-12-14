@@ -226,6 +226,18 @@ static void lemit_expr(ParserContext *ctx, ASTNode *node, int depth)
             lemit_expr(ctx, node->binary.right, depth);
             emitter_printf(&ctx->cg.emitter, ")");
         }
+        else if (is_assignment_operator(node->binary.op) && node->binary.left && node->binary.right)
+        {
+            // `x op= y`: `(setf x (op x y))`.
+            emitter_printf(&ctx->cg.emitter, "(setf ");
+            lemit_expr(ctx, node->binary.left, depth);
+            emitter_printf(&ctx->cg.emitter, " (%s ",
+                           lop(operator_info(node->binary.op)->compound));
+            lemit_expr(ctx, node->binary.left, depth);
+            emitter_printf(&ctx->cg.emitter, " ");
+            lemit_expr(ctx, node->binary.right, depth);
+            emitter_printf(&ctx->cg.emitter, "))");
+        }
         else if (strcmp(op, "..") == 0)
         {
             emitter_printf(&ctx->cg.emitter, "(cons ");

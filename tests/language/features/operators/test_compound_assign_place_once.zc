@@ -1,0 +1,95 @@
+// language/features/operators: `x op= y` reads its place once, as `x = x op y` would read it
+// twice: the index, the call that gives a pointer and the pointer of `*p` are evaluated once.
+// Also for `**=` and `??=`, which C has no operator for.
+
+struct Counter {
+    n: int;
+}
+
+let calls = 0;
+
+fn second() -> usize {
+    calls = calls + 1;
+    return 1;
+}
+
+fn counter_of(c: Counter*) -> Counter* {
+    calls = calls + 1;
+    return c;
+}
+
+fn cell(a: int*) -> int* {
+    calls = calls + 1;
+    return a;
+}
+
+test "the index of an element is evaluated once" {
+    calls = 0;
+    let a: int[3] = [1, 2, 3];
+    a[second()] += 5;
+    assert(a[1] == 7, "added to the element");
+    assert(calls == 1, "index evaluated once");
+}
+
+test "the call that gives the pointer of a field is evaluated once" {
+    calls = 0;
+    let c = Counter { n: 4 };
+    counter_of(&c).n *= 3;
+    assert(c.n == 12, "multiplied the field");
+    assert(calls == 1, "call evaluated once");
+}
+
+test "the pointer of a dereference is evaluated once" {
+    calls = 0;
+    let x = 10;
+    *cell(&x) -= 4;
+    assert(x == 6, "subtracted through the pointer");
+    assert(calls == 1, "call evaluated once");
+}
+
+test "a power assignment reads its place once" {
+    calls = 0;
+    let a: int[3] = [1, 3, 5];
+    a[second()] **= 2;
+    assert(a[1] == 9, "squared the element");
+    assert(calls == 1, "index evaluated once");
+    let x = 2;
+    x **= 3;
+    assert(x == 8, "power of a variable");
+}
+
+test "a coalescing assignment reads its place once" {
+    calls = 0;
+    let fallback = 42;
+    let ps: int*[2] = [NULL, NULL];
+    ps[second()] ??= &fallback;
+    assert(*ps[1] == 42, "null replaced");
+    assert(calls == 1, "index evaluated once");
+}
+
+test "the types of the place decide the operation" {
+    let small: u8 = 250;
+    small += 10;
+    assert(small == 4, "u8 wraps as `small = small + 10` does");
+    let f: f64 = 1.5;
+    f *= 2.0;
+    assert(f == 3.0, "float");
+    let a: int[3] = [7, 8, 9];
+    let p: int* = &a[0];
+    p += 2;
+    assert(*p == 9, "pointer moved on by two elements");
+    let bits: u32 = 1;
+    bits <<= 4;
+    assert(bits == 16, "shift");
+}
+
+test "a power assignment as the step of a for" {
+    let turns = 0;
+    for let i = 1; i < 100; i **= 2 {
+        turns = turns + 1;
+        if i == 1 {
+            i = 2;
+        }
+    }
+    assert(turns == 3, "turns with i at 1, 4 and 16; 256 is past");
+}

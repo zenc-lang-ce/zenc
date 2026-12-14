@@ -38,6 +38,14 @@ static void append(Statements *list, ASTNode *stmt)
 
 static void lower_block(Lowering *l, ASTNode *block);
 static void lower_expression(Lowering *l, ASTNode **slot, Statements *before);
+static void expand_compound_assignment(Lowering *l, ASTNode *node, Statements *before);
+
+// Whether `node` is a compound assignment that C has no operator for: `x **= y`, `x ??= y`.
+static int is_assignment_without_c_operator(ASTNode *node)
+{
+    return node->kind == NODE_EXPR_BINARY &&
+           (node->binary.op == OP_POW_ASSIGN || node->binary.op == OP_COALESCE_ASSIGN);
+}
 
 // An `if` or a `match` written where a value is expected: in an expression, not as a statement.
 static int is_value_branching(ASTNode *node)
@@ -271,7 +279,8 @@ static int needs_lowering(Lowering *l, ASTNode *node)
     case NODE_IMPLICIT_CONVERSION:
         return needs_lowering(l, node->conversion.expr);
     case NODE_EXPR_BINARY:
-        return needs_lowering(l, node->binary.left) || needs_lowering(l, node->binary.right);
+        return is_assignment_without_c_operator(node) || needs_lowering(l, node->binary.left) ||
+               needs_lowering(l, node->binary.right);
     case NODE_EXPR_UNARY:
         return needs_lowering(l, node->unary.operand);
     case NODE_EXPR_CALL:
@@ -447,6 +456,10 @@ static void lower_expression(Lowering *l, ASTNode **slot, Statements *before)
         else if (needs_lowering(l, node->binary.right))
         {
             lower_short_circuit(l, slot, before);
+        }
+        if (is_assignment_without_c_operator(node))
+        {
+            expand_compound_assignment(l, node, before);
         }
         break;
     case NODE_EXPR_UNARY:
@@ -810,6 +823,36 @@ static ASTNode *walk_iterator(Lowering *l, ASTNode *stmt, Statements *outer, Sta
     append(turn, stop);
     *element = method_call(stmt->for_each.walk.unwrap, "unwrap", reference_to(l, option, items));
     return loop;
+}
+
+// `x op= y`, for an operator that C has no compound assignment for, written as `x = x op y`. A
+// place other than a variable is read once, through a pointer to it declared before the statement:
+// `let p = &place; *p = *p op y;`.
+static void expand_compound_assignment(Lowering *l, ASTNode *node, Statements *before)
+{
+    ASTNode *place = node->binary.left;
+    Type *type = place->type_info;
+    ASTNode *target = place;
+    ASTNode *read;
+    if (place->kind == NODE_EXPR_VAR)
+    {
+        read = make_node(NODE_EXPR_VAR, place);
+        *read = *place;
+        read->next = NULL;
+    }
+    else
+    {
+        Type *pointer_type = type_new_ptr(type);
+        ASTNode *pointer =
+            new_variable(l, pointer_type, unary(OP_ADDRESS, place, pointer_type), place);
+        append(before, pointer);
+        target = unary(OP_DEREF, reference_to(l, pointer, place), type);
+        read = unary(OP_DEREF, reference_to(l, pointer, place), type);
+    }
+    node->binary.left = target;
+    node->binary.right =
+        binary(operator_info(node->binary.op)->compound, read, node->binary.right, type);
+    node->binary.op = OP_ASSIGN;
 }
 
 // `for x in items` (NODE_FOR_EACH) becomes, in its place, the block that walks `items` as the

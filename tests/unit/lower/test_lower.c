@@ -878,3 +878,25 @@ UTEST(lower, index_of_a_range_moves_on_before_the_body_so_continue_keeps_it)
         lowered("fn f() -> int { let s = 0; "
                 "for i, x in 10..15 { if x == 12 { continue; } s = s + i; } return s; }"));
 }
+
+UTEST(lower, compound_assignment_that_c_writes_is_left_as_it_is)
+{
+    // C reads the place of `a[next()] += 5` once.
+    EXPECT_STREQ("{ a[next()] += 5; return a[0]; }",
+                 lowered("fn next() -> usize { return 1; } "
+                         "fn f(a: int[3]) -> int { a[next()] += 5; return a[0]; }"));
+}
+
+UTEST(lower, power_assignment_to_a_variable_is_the_assignment_of_the_power)
+{
+    EXPECT_STREQ("{ let x: i32 = 3; x = x ** 2; return x; }",
+                 lowered("fn f() -> int { let x = 3; x **= 2; return x; }"));
+}
+
+UTEST(lower, power_assignment_to_another_place_reads_its_address_once)
+{
+    EXPECT_STREQ("{ let _z_value_0: i32* = &a[next()]; *_z_value_0 = *_z_value_0 ** 2; return "
+                 "a[1]; }",
+                 lowered("fn next() -> usize { return 1; } "
+                         "fn f(a: int[3]) -> int { a[next()] **= 2; return a[1]; }"));
+}

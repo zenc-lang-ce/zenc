@@ -1525,22 +1525,13 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
             }
         }
 
-        // `x op= y` becomes `x = x op y`.
+        // `x op= y` stays one node, which the typechecker checks as `x = x op y` reading `x` once.
+        // Only an overloaded operator (`p += q` on a struct with `add`) becomes `x = x.add(y)`
+        // here, until the typechecker resolves operators (D1).
         const OperatorInfo *assign_info = operator_info(bin->binary.op);
         if (assign_info && assign_info->compound != OP_NONE)
         {
-            ASTNode *op_node = ast_create(NODE_EXPR_BINARY);
-            op_node->binary.left = lhs;
-            op_node->binary.right = rhs;
-
-            op_node->binary.op = assign_info->compound;
-
-            // Inherit type info temporarily
-            if (lhs->type_info && rhs->type_info && type_eq(lhs->type_info, rhs->type_info))
-            {
-                op_node->type_info = lhs->type_info;
-            }
-
+            ASTNode *op_node = NULL;
             const char *inner_method = operator_info(assign_info->compound)->method;
             if (inner_method)
             {
@@ -1587,8 +1578,6 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
                         arg1->next = arg2;
                         arg2->next = NULL;
                         call->type_info = sig->ret_type;
-
-                        // Replace op_node with the call
                         op_node = call;
                     }
                 }
@@ -1598,8 +1587,11 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
                 }
             }
 
-            bin->binary.op = OP_ASSIGN;
-            bin->binary.right = op_node;
+            if (op_node)
+            {
+                bin->binary.op = OP_ASSIGN;
+                bin->binary.right = op_node;
+            }
         }
 
         const char *method = operator_method(bin->binary.op);

@@ -115,3 +115,27 @@ UTEST(typecheck, for_over_an_iterator_resolves_the_methods_of_the_protocol)
     EXPECT_STREQ("C__iterator", loop->for_each.walk.iterator.sig->name);
     EXPECT_STREQ("Maybe__unwrap", loop->for_each.walk.unwrap.sig->name);
 }
+
+UTEST(typecheck, compound_assignment_stays_one_node_with_the_type_of_its_place)
+{
+    ASTNode *root = analyze_source("fn f(a: u8[3], i: usize) -> u8 { a[i] += 2; return a[0]; }");
+    ASTNode *assignment = first_statement(root, "f");
+    ASSERT_TRUE(assignment && assignment->kind == NODE_EXPR_BINARY);
+    EXPECT_EQ(OP_ADD_ASSIGN, assignment->binary.op);
+    EXPECT_EQ(NODE_EXPR_INDEX, assignment->binary.left->kind);
+    EXPECT_STREQ("u8", type_of(assignment));
+}
+
+UTEST(typecheck, compound_assignment_with_an_operand_that_does_not_fit_is_an_error)
+{
+    EXPECT_TRUE(analyze_source("fn f() -> int { let x = 1; x += \"a\"; return x; }") == NULL);
+}
+
+UTEST(typecheck, compound_assignment_reads_its_place)
+{
+    // `s += 1` reads `s`: a value moved out of it cannot be read.
+    EXPECT_TRUE(analyze_source("struct R { n: int; } impl Drop for R { fn drop(self) {} } "
+                               "fn take(r: R) {} "
+                               "fn f() -> int { let x = 1; let r = R { n: 1 }; take(r); "
+                               "r.n += 1; return x; }") == NULL);
+}

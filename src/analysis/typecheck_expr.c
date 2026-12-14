@@ -341,18 +341,11 @@ static int is_null_literal(ASTNode *e)
             (e->literal.kind == LITERAL_INT && e->literal.int_val == 0));
 }
 
-void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
+// The operands of the binary expression `node`, checked: the place of an assignment as one, and
+// its value expecting the place's type.
+static void check_binary_operands(TypeChecker *tc, ASTNode *node, int depth)
 {
     OperatorKind binop = node->binary.op;
-    const char *op = operator_spelling(binop);
-    OperatorClass op_class = operator_class(binop);
-
-    if (binop == OP_ASSIGN && node->binary.left->kind == NODE_EXPR_INDEX &&
-        rewrite_index_set(tc, node, depth))
-    {
-        return;
-    }
-
     if (is_assignment_operator(binop))
     {
         int old_is_assign_lhs = tc->is_assign_lhs;
@@ -447,6 +440,36 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
             }
         }
     }
+}
+
+static void type_binary(TypeChecker *tc, ASTNode *node);
+static void check_compound_assignment(TypeChecker *tc, ASTNode *node, int depth);
+
+void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
+{
+    OperatorKind binop = node->binary.op;
+    if (binop == OP_ASSIGN && node->binary.left->kind == NODE_EXPR_INDEX &&
+        rewrite_index_set(tc, node, depth))
+    {
+        return;
+    }
+    if (is_assignment_operator(binop) && binop != OP_ASSIGN)
+    {
+        check_compound_assignment(tc, node, depth);
+        return;
+    }
+    check_binary_operands(tc, node, depth);
+    type_binary(tc, node);
+}
+
+// The type of the binary expression `node`, whose operands are checked: what its operator gives
+// them, with the diagnostics of the operation (an assignment's place and value, a division by
+// zero, operands the operator does not take).
+static void type_binary(TypeChecker *tc, ASTNode *node)
+{
+    OperatorKind binop = node->binary.op;
+    const char *op = operator_spelling(binop);
+    OperatorClass op_class = operator_class(binop);
 
     // Rule 19.1: Check for self-assignment (x = x)
     if (tc->pctx->config->misra_mode && binop == OP_ASSIGN)
@@ -885,6 +908,54 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
         }
         return;
     }
+}
+
+// `x op= y` is checked as `x = x op y`, reading `x` once. The operands are checked once, `x` as a
+// value read (a value moved out of it cannot be); the operation and the assignment of its result
+// are typed on nodes of their own, which share the operands and are not part of the tree. On an
+// element of a struct with `set` (`v[i] += y` on a Vec), the node becomes `v[i] = v[i] op y`,
+// which is the call of `set` (rewrite_index_set).
+static void check_compound_assignment(TypeChecker *tc, ASTNode *node, int depth)
+{
+    ASTNode *place = node->binary.left;
+    OperatorKind operation_op = operator_info(node->binary.op)->compound;
+    if (place->kind == NODE_EXPR_INDEX)
+    {
+        check_node(tc, place->index.array, depth + 1);
+        if (index_method(tc->pctx, place->index.array->type_info, "set"))
+        {
+            ASTNode *operation = ast_create(NODE_EXPR_BINARY);
+            operation->token = node->token;
+            operation->binary.op = operation_op;
+            operation->binary.left = place;
+            operation->binary.right = node->binary.right;
+            node->binary.op = OP_ASSIGN;
+            node->binary.right = operation;
+            check_expr_binary(tc, node, depth);
+            return;
+        }
+    }
+
+    check_node(tc, place, depth + 1);
+    Type *outer_expected = tc->expected_type;
+    tc->expected_type = place->type_info;
+    check_node(tc, node->binary.right, depth + 1);
+    tc->expected_type = outer_expected;
+
+    ASTNode *operation = ast_create(NODE_EXPR_BINARY);
+    operation->token = node->token;
+    operation->binary.op = operation_op;
+    operation->binary.left = place;
+    operation->binary.right = node->binary.right;
+    type_binary(tc, operation);
+
+    ASTNode *assignment = ast_create(NODE_EXPR_BINARY);
+    assignment->token = node->token;
+    assignment->binary.op = OP_ASSIGN;
+    assignment->binary.left = place;
+    assignment->binary.right = operation;
+    type_binary(tc, assignment);
+    node->type_info = assignment->type_info;
 }
 
 // Whether two struct types have the same name: `Vec<T>` and `Vec<int>` are both `Vec`.
