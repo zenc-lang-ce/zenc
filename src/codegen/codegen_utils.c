@@ -562,6 +562,65 @@ int emit_moved_out(ParserContext *ctx, ASTNode *node)
     return 1;
 }
 
+int is_array_initializer(ASTNode *value)
+{
+    if (is_string_literal(value))
+    {
+        return 1;
+    }
+    if (value->kind != NODE_EXPR_ARRAY_LITERAL)
+    {
+        return 0;
+    }
+    Type *type = resolve_alias(value->type_info);
+    if (!type || !is_fixed_size_array(type->inner))
+    {
+        return 1;
+    }
+    for (ASTNode *elem = value->array_literal.elements; elem; elem = elem->next)
+    {
+        if (!is_array_initializer(elem))
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int copies_array(Type *target, ASTNode *value)
+{
+    return is_fixed_size_array(target) && value && is_fixed_size_array(value->type_info) &&
+           !is_array_initializer(value);
+}
+
+void emit_array_value(ParserContext *ctx, ASTNode *value)
+{
+    int moved = type_needs_drop(ctx, resolve_alias(value->type_info));
+    if (moved && value->kind == NODE_EXPR_VAR)
+    {
+        EMIT(ctx, "(");
+        emit_moved_out(ctx, value);
+        EMIT(ctx, ", ");
+        codegen_expression(ctx, value);
+        EMIT(ctx, ")");
+    }
+    else if (moved && value->kind == NODE_EXPR_MEMBER)
+    {
+        // Copied before the field is cleared, in a struct: C has no array values.
+        EMIT(ctx, "({ struct { ");
+        emit_c_decl(ctx, value->type_info, "a");
+        EMIT(ctx, "; } _mv; memcpy(_mv.a, ");
+        codegen_expression(ctx, value);
+        EMIT(ctx, ", sizeof(_mv.a)); ");
+        emit_moved_out(ctx, value);
+        EMIT(ctx, "; _mv; }).a");
+    }
+    else
+    {
+        codegen_expression(ctx, value);
+    }
+}
+
 // Emits expression, wrapping it in a move-invalidation block if it's a consuming variable usage
 void codegen_expression_with_move(ParserContext *ctx, ASTNode *node)
 {
