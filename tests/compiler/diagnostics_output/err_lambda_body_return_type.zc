@@ -1,0 +1,18 @@
+// ARGS: check
+// A lambda whose parameters take their types from its context has a body of known type: a value
+// that does not fit the return type of the context is an error, in a `let`, an argument or a
+// `return`.
+
+fn apply(f: fn(int) -> int, value: int) -> int {
+    return f(value);
+}
+
+fn make_labeler() -> fn(int) -> string {
+    return n => n + 1;
+}
+
+fn main() {
+    let _label: fn(int) -> string = x => x * 2;
+    let _sum = apply(x => x * 1.5, 41);
+    let _labeler = make_labeler();
+}
