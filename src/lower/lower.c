@@ -528,7 +528,7 @@ static ASTNode *bool_literal(ASTNode *like, int value)
 {
     ASTNode *literal = make_node(NODE_EXPR_LITERAL, like);
     literal->literal.kind = LITERAL_BOOL;
-    literal->literal.int_val = value;
+    literal->literal.int_val = value ? 1U : 0U;
     literal->type_info = bool_type(like);
     return literal;
 }
@@ -900,11 +900,6 @@ void lower_program(ParserContext *ctx, ASTNode *root)
     Lowering l = {0};
     l.ctx = ctx;
     lower_declarations(&l, root);
-    for (ASTNode *f = ctx->instantiated_funcs; f; f = f->next)
-    {
-        if (f->kind == NODE_FUNCTION)
-        {
-            lower_block(&l, f->func.body);
-        }
-    }
+    // The instances of generic functions, and of generic impls with their methods.
+    lower_declarations(&l, ctx->instantiated_funcs);
 }

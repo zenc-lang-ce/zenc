@@ -1,0 +1,34 @@
+// generics: an `if` or a `match` with a value in a method of a generic impl builds and gives its
+// value in every instance.
+
+struct Holder<T> {
+    value: T;
+    big: bool;
+}
+
+impl Holder<T> {
+    fn size(self) -> int {
+        let n = if self.big { 10 } else { 1 };
+        return n;
+    }
+
+    fn label(self) -> int {
+        return match self.big {
+            true => 2,
+            _ => 3,
+        };
+    }
+}
+
+test "an if value in a method of a generic impl" {
+    let a = Holder<int> { value: 3, big: true };
+    let b = Holder<f64> { value: 1.5, big: false };
+    assert(a.size() == 10, "big");
+    assert(b.size() == 1, "small");
+}
+
+test "a match value in a method of a generic impl" {
+    let a = Holder<int> { value: 3, big: true };
+    let b = Holder<bool> { value: true, big: false };
+    assert(a.label() + b.label() == 5, "both arms");
+}

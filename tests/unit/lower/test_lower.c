@@ -342,6 +342,32 @@ static const char *lowered(const char *src)
     return printed.text;
 }
 
+// Analyzes and lowers `src`, and prints the body of the method `name` of an instance of a generic
+// impl.
+static const char *lowered_instance_method(const char *src, const char *name)
+{
+    memset(&printed, 0, sizeof(printed));
+    ASTNode *root = analyze_source(src);
+    if (!root)
+    {
+        return "<analysis failed>";
+    }
+    ParserContext *ctx = parse_source_context();
+    lower_program(ctx, root);
+    for (ASTNode *n = ctx->instantiated_funcs; n; n = n->next)
+    {
+        for (ASTNode *m = n->kind == NODE_IMPL ? n->impl.methods : NULL; m; m = m->next)
+        {
+            if (m->kind == NODE_FUNCTION && strcmp(m->func.name, name) == 0)
+            {
+                print_block(&printed, m->func.body);
+                return printed.text;
+            }
+        }
+    }
+    return "<no instance method>";
+}
+
 UTEST(lower, if_value_of_a_let_is_assigned_in_each_branch)
 {
     EXPECT_STREQ("{ let x: i32; if c { x = 1; } else { x = 2; } return x; }",
@@ -669,4 +695,14 @@ UTEST(lower, if_value_in_the_step_of_a_for_runs_at_the_start_of_every_turn_but_t
         lowered(
             "fn f(c: bool) -> int { let s = 0; "
             "for (let i = 0; i < 6; i = i + if c { 1 } else { 2 }) { s = s + i; } return s; }"));
+}
+
+UTEST(lower, method_of_an_instance_of_a_generic_impl_is_lowered)
+{
+    EXPECT_STREQ("{ let x: i32; if self.big { x = 10; } else { x = 1; } return x; }",
+                 lowered_instance_method("struct H<T> { v: T; big: bool; } "
+                                         "impl H<T> { fn pick(self) -> int { "
+                                         "let x = if self.big { 10 } else { 1 }; return x; } } "
+                                         "fn f(h: H<int>) -> int { return h.pick(); }",
+                                         "pick"));
 }
