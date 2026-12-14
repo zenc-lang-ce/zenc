@@ -1,0 +1,22 @@
+// A macro of a C header, whose type zc does not know, is an operand like a value of known type:
+// of a bitwise operator, `~`, `-`, an index and a condition.
+include <limits.h>
+include <stdio.h>
+
+test "c_macro_operands" {
+    let whence = SEEK_CUR | SEEK_END;
+    assert(whence == 3, "a bitwise or of two macros");
+    assert((whence & SEEK_END) == 2, "a bitwise and with a macro");
+    assert((1 << SEEK_END) == 4, "a shift by a macro");
+    assert((CHAR_BIT >> 1) == 4, "a shift of a macro");
+    assert(~SEEK_CUR == -2, "the complement of a macro");
+    assert(-SEEK_END == -2, "the negation of a macro");
+    let values = [10, 20, 30];
+    assert(values[SEEK_END] == 30, "a macro as an index");
+    let seen = 0;
+    if SEEK_CUR {
+        seen = 1;
+    }
+    assert(seen == 1, "a macro as a condition");
+    assert((SEEK_CUR ? 1 : 0) == 1, "a macro as the condition of a ternary");
+}

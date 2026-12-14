@@ -11,6 +11,12 @@ error: Undefined variable 'missing_value'
 16 |     let _doubled = twice(missing_value * 2);
    |                          ^ here
    |
-     error: semantic analysis found 2 errors
-       Check failed with 2 errors
+error: Undefined variable 'missing_flag'
+  --> tests/compiler/diagnostics_output/err_unknown_type_reported_once.zc:17:18
+   |
+17 |     let _bits = ~missing_flag | 1;
+   |                  ^ here
+   |
+     error: semantic analysis found 3 errors
+       Check failed with 3 errors
 [exit 1]

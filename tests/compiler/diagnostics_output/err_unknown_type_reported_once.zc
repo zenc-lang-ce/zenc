@@ -1,7 +1,7 @@
 // ARGS: check
 // A value whose type is unknown because its expression already gave an error says nothing more
-// where it is used, and one that comes from C (a macro, a name whose header zc does not read) is
-// accepted where a type is expected.
+// where it is used, also as the operand of `~` and `|`, and one that comes from C (a macro, a name
+// whose header zc does not read) is accepted where a type is expected.
 struct Point {
     x: int;
 }
@@ -14,6 +14,7 @@ fn main() {
     let p = Point { x: 1 };
     let _sum: int = p.nope + 1;
     let _doubled = twice(missing_value * 2);
+    let _bits = ~missing_flag | 1;
     let _code: int = EXIT_FAILURE + 1;
     let _macro: int = SOME_C_MACRO;
 }
