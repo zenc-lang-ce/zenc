@@ -16,7 +16,7 @@ int check_match_binding_move(TypeChecker *tc, ASTNode *rvalue)
     }
     const char *hints[] = {"The matched value keeps ownership of its payload and drops it",
                            "Use the binding in place, or bind it with 'ref' to borrow it", NULL};
-    tc_move_error_with_hints(tc, rvalue->token, "Cannot move out of a match binding", hints, NULL);
+    tc_error(tc, rvalue->token, "Cannot move out of a match binding", hints, NULL);
     return 1;
 }
 
@@ -45,8 +45,7 @@ void check_move_for_rvalue(TypeChecker *tc, ASTNode *rvalue)
         const char *hints[] = {"This type owns resources and cannot be implicitly copied",
                                "Consider borrowing value via references or implementing Copy",
                                NULL};
-        tc_move_error_with_hints(tc, rvalue->token, "Cannot move out of a borrowed reference",
-                                 hints, NULL);
+        tc_error(tc, rvalue->token, "Cannot move out of a borrowed reference", hints, NULL);
     }
     else if (rvalue->kind == NODE_EXPR_MEMBER)
     {
@@ -56,8 +55,7 @@ void check_move_for_rvalue(TypeChecker *tc, ASTNode *rvalue)
     else if (rvalue->kind == NODE_EXPR_INDEX)
     {
         const char *hints[] = {"Cannot move an element out of an array or slice.", NULL};
-        tc_move_error_with_hints(tc, rvalue->token, "Cannot move out of an index expression", hints,
-                                 NULL);
+        tc_error(tc, rvalue->token, "Cannot move out of an index expression", hints, NULL);
     }
 }
 
@@ -159,7 +157,7 @@ void check_expr_unary(TypeChecker *tc, ASTNode *node, int depth)
         if (!is_integer_type(scalar) && !is_float_type(scalar))
         {
             const char *hints[] = {"Negation requires a numeric operand", NULL};
-            tc_error_with_hints(tc, node->token, "Cannot negate non-numeric type", hints);
+            tc_error(tc, node->token, "Cannot negate non-numeric type", hints, NULL);
         }
         else
         {
@@ -175,7 +173,7 @@ void check_expr_unary(TypeChecker *tc, ASTNode *node, int depth)
         if (!is_pointer_type(operand_type))
         {
             const char *hints[] = {"Only pointers can be dereferenced", NULL};
-            tc_error_with_hints(tc, node->token, "Cannot dereference non-pointer type", hints);
+            tc_error(tc, node->token, "Cannot dereference non-pointer type", hints, NULL);
         }
         else if (pointee)
         {
@@ -195,7 +193,7 @@ void check_expr_unary(TypeChecker *tc, ASTNode *node, int depth)
         if (!is_integer_type(operand_scalar(tc, operand_type, node->token)))
         {
             const char *hints[] = {"Bitwise NOT requires an integer operand", NULL};
-            tc_error_with_hints(tc, node->token, "Cannot apply ~ to non-integer type", hints);
+            tc_error(tc, node->token, "Cannot apply ~ to non-integer type", hints, NULL);
         }
         else
         {
@@ -233,7 +231,8 @@ void check_expr_unary(TypeChecker *tc, ASTNode *node, int depth)
         if (type_is_known(operand_type) && !is_integer_type(operand_type) &&
             !is_float_type(operand_type) && !is_pointer_type(operand_type))
         {
-            tc_error(tc, node->token, "Increment/decrement requires a numeric or pointer operand");
+            tc_error(tc, node->token, "Increment/decrement requires a numeric or pointer operand",
+                     NULL, NULL);
         }
         node->type_info = operand_type;
         return;
@@ -416,7 +415,8 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
                     if (s == r_writes.syms[j])
                     {
                         tc_error(tc, node->token,
-                                 "MISRA Rule 13.2: symbol modified multiple times in assignment");
+                                 "MISRA Rule 13.2: symbol modified multiple times in assignment",
+                                 NULL, NULL);
                         match = 1;
                         break;
                     }
@@ -454,7 +454,7 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
             if (r_writes.count > 0)
             {
                 tc_error(tc, node->binary.right->token,
-                         "MISRA Rule 13.5: persistent side effect in logical RHS");
+                         "MISRA Rule 13.5: persistent side effect in logical RHS", NULL, NULL);
             }
         }
     }
@@ -499,7 +499,7 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
                          "Cannot assign to this expression: only a variable, a field, an "
                          "element or '*p' can be assigned");
             }
-            tc_error(tc, assigned->token, msg);
+            tc_error(tc, assigned->token, msg, NULL, NULL);
         }
         // Check type compatibility for assignment
         if (left_type && right_type)
@@ -590,7 +590,8 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
                 }
                 if (lhs_sym->is_immutable)
                 {
-                    tc_error(tc, node->binary.left->token, "Cannot assign to immutable variable");
+                    tc_error(tc, node->binary.left->token, "Cannot assign to immutable variable",
+                             NULL, NULL);
                 }
 
                 if (tc->pctx->config->misra_mode)
@@ -629,7 +630,7 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
             else if (is_zero)
             {
                 const char *hints[] = {"Division by zero is undefined behavior", NULL};
-                tc_error_with_hints(tc, divisor->token, "Division by zero detected", hints);
+                tc_error(tc, divisor->token, "Division by zero detected", hints, NULL);
             }
         }
 
@@ -687,14 +688,14 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
                 const char *hints[] = {
                     "Arithmetic operators can only be used with integer, float, or vector types",
                     NULL};
-                tc_error_with_hints(tc, node->token, msg, hints);
+                tc_error(tc, node->token, msg, hints, NULL);
             }
             else if (left_vector || right_vector)
             {
                 if (left_vector != right_vector)
                 {
                     tc_error(tc, node->token,
-                             "Vector operation requires operands of same vector type");
+                             "Vector operation requires operands of same vector type", NULL, NULL);
                 }
                 node->type_info = left_type;
                 return;
@@ -757,7 +758,8 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
                 {
                     tc_error(
                         tc, node->token,
-                        "MISRA Rule 18.3: relational operator shall not be applied to pointers");
+                        "MISRA Rule 18.3: relational operator shall not be applied to pointers",
+                        NULL, NULL);
                 }
             }
 
@@ -801,7 +803,7 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
                              zen_c_type_spelling(tc->pctx, right_type));
                     const char *hints[] = {
                         "Both operands must have compatible types for comparison", NULL};
-                    tc_error_stopping_build(tc, node->token, msg, hints, NULL);
+                    tc_error(tc, node->token, msg, hints, NULL);
                 }
             }
         }
@@ -845,7 +847,7 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
                 const char *hints[] = {"Shifting by a negative amount or by the width of the type "
                                        "or more is undefined behavior",
                                        NULL};
-                tc_error_with_hints(tc, node->binary.right->token, msg, hints);
+                tc_error(tc, node->binary.right->token, msg, hints, NULL);
             }
         }
 
@@ -865,13 +867,14 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
                          "Bitwise operator '%s' requires integers or vectors of integers", op);
                 const char *hints[] = {
                     "Bitwise operators only work on integers and vectors of integers", NULL};
-                tc_error_with_hints(tc, node->token, msg, hints);
+                tc_error(tc, node->token, msg, hints, NULL);
             }
             else if (left_vector || right_vector)
             {
                 if (left_vector != right_vector)
                 {
-                    tc_error(tc, node->token, "Vector bitwise operation requires same vector type");
+                    tc_error(tc, node->token, "Vector bitwise operation requires same vector type",
+                             NULL, NULL);
                 }
                 node->type_info = left_type;
             }
@@ -985,7 +988,7 @@ void settle_returned_self(TypeChecker *tc, ASTNode **value, Type *expected_type)
              expected->kind == TYPE_POINTER)
     {
         const char *hints[] = {"`self` is already a pointer to the receiver: return `self`", NULL};
-        tc_error_from_0_6(tc, v->token, "`&self` is the address of the pointer `self`", hints);
+        tc_error(tc, v->token, "`&self` is the address of the pointer `self`", hints, NULL);
         ASTNode *self = v->unary.operand;
         self->next = v->next;
         *value = self;
@@ -1173,8 +1176,8 @@ int tc_check_stored_depth(TypeChecker *tc, int place_depth, Type *value, Token t
     const char *hints[] = {"The source pointer belongs to a child scope and will become "
                            "invalid when that scope ends.",
                            "Consider copying the value instead of taking a reference.", NULL};
-    tc_escape_error(tc, t, "Escape analysis error: pointer assigned to a location that outlives it",
-                    hints);
+    tc_error(tc, t, "Escape analysis error: pointer assigned to a location that outlives it", hints,
+             NULL);
     return 0;
 }
 
@@ -1185,7 +1188,7 @@ static void report_type_not_worked_out(TypeChecker *tc, ASTNode *node)
     const char *hints[] = {"Write the type it should have, as in 'let x: int = ...', or cast it "
                            "('(int)value'), and report the case to zc",
                            NULL};
-    tc_error_with_hints(tc, node->token, "zc cannot tell the type of this expression", hints);
+    tc_error(tc, node->token, "zc cannot tell the type of this expression", hints, NULL);
     node->type_info = type_new_unknown(UNKNOWN_REPORTED);
 }
 
@@ -1258,7 +1261,7 @@ static int check_compatibility(TypeChecker *tc, Type *target, Type *value, Token
                  "holds it",
                  written_length, written);
         const char *hints[] = {hint, NULL};
-        tc_error_with_hints(tc, t, msg, hints);
+        tc_error(tc, t, msg, hints, NULL);
         zfree(t_str);
         return 0;
     }
@@ -1352,7 +1355,7 @@ static int check_compatibility(TypeChecker *tc, Type *target, Type *value, Token
         snprintf(msg, sizeof(msg), "A string of %zu bytes (with its NUL) does not fit in '%s'",
                  needed, type_to_string(target));
         const char *hints[] = {"Make the array larger, or the string shorter", NULL};
-        tc_error_with_hints(tc, t, msg, hints);
+        tc_error(tc, t, msg, hints, NULL);
         return 0;
     }
 
@@ -1433,7 +1436,7 @@ static int check_compatibility(TypeChecker *tc, Type *target, Type *value, Token
         "Check if you need an explicit cast",
         "Ensure the types match exactly (no implicit conversions for strict types)", NULL};
 
-    tc_error_with_hints(tc, t, msg, hints);
+    tc_error(tc, t, msg, hints, NULL);
     zfree(t_str);
     zfree(v_str);
     return 0;
@@ -1464,7 +1467,7 @@ static void report_undefined_name(TypeChecker *tc, ASTNode *node)
     {
         hints[0] = "Check if the function is defined or imported";
     }
-    tc_error_with_hints(tc, node->token, msg, hints);
+    tc_error(tc, node->token, msg, hints, NULL);
 }
 
 void check_expr_var(TypeChecker *tc, ASTNode *node)
@@ -1545,8 +1548,8 @@ void check_expr_var(TypeChecker *tc, ASTNode *node)
         {
             // `let _ = <value>` declares nothing. Called, `_` may be a macro of C (gettext's).
             const char *hints[] = {"Give the value a name to read it later", NULL};
-            tc_error_stopping_build(tc, node->token,
-                                    "'_' is not a variable: `let _` discards a value", hints, NULL);
+            tc_error(tc, node->token, "'_' is not a variable: `let _` discards a value", hints,
+                     NULL);
         }
         else
         {
@@ -1650,7 +1653,7 @@ void check_struct_init(TypeChecker *tc, ASTNode *node, int depth)
     {
         char msg[MAX_SHORT_MSG_LEN];
         snprintf(msg, sizeof(msg), "Unknown struct '%s'", node->struct_init.struct_name);
-        tc_error(tc, node->token, msg);
+        tc_error(tc, node->token, msg, NULL, NULL);
         RECURSION_EXIT(tc->pctx);
         return;
     }
@@ -1711,7 +1714,7 @@ void check_struct_init(TypeChecker *tc, ASTNode *node, int depth)
                 char msg[MAX_SHORT_MSG_LEN];
                 snprintf(msg, sizeof(msg), "Struct '%s' has no field named '%s'",
                          node->struct_init.struct_name, field_init->var_decl.name);
-                tc_error(tc, field_init->token, msg);
+                tc_error(tc, field_init->token, msg, NULL, NULL);
             }
         }
         else if (expected_type && field_init->var_decl.init_expr->type_info)
@@ -1776,7 +1779,7 @@ void check_struct_init(TypeChecker *tc, ASTNode *node, int depth)
                 snprintf(msg, sizeof(msg), "Missing field '%s' in initializer for struct '%s'",
                          def_field->field.name, node->struct_init.struct_name);
                 const char *hints[] = {"All struct fields must be initialized", NULL};
-                tc_error_with_hints(tc, node->token, msg, hints);
+                tc_error(tc, node->token, msg, hints, NULL);
             }
         }
         def_field = def_field->next;
@@ -1831,7 +1834,7 @@ static void report_untyped_lambda_parameter(TypeChecker *tc, ASTNode *node)
     const char *hints[] = {"Write the type of each parameter, as in '(x: int) => x * 2', or give "
                            "the lambda a function type, as in 'let f: fn(int) -> int = ...'",
                            NULL};
-    tc_error_from_0_6(tc, where, msg, hints);
+    tc_error(tc, where, msg, hints, NULL);
     // What the body does with the parameters says nothing more.
     for (int k = 0; t && t->kind == TYPE_FUNCTION && t->args && k < t->count; k++)
     {
@@ -1900,8 +1903,8 @@ static void check_expr_lambda_in_its_function(TypeChecker *tc, ASTNode *node, in
         {
             const char *hints[] = {
                 "Only non-capturing lambdas can be converted to raw function pointers", NULL};
-            tc_error_with_hints(tc, node->token,
-                                "Cannot convert capturing lambda to raw function pointer", hints);
+            tc_error(tc, node->token, "Cannot convert capturing lambda to raw function pointer",
+                     hints, NULL);
         }
     }
 

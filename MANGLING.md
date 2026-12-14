@@ -44,9 +44,6 @@ Type arguments appear by their C names (`int` is `int32_t`), and a pointer
 argument is spelled with `Ptr` (`Vec<Foo*>` is `Vec__FooPtr`).
 
 A slice is an instance of the generic `Slice`, so it follows the generic rule.
-For compatibility with 0.5.1, the 0.5.x releases also accept the old
-single-underscore spelling in source (`Slice_char` for `Slice<char>`), under
-`FF_COMPATIBILITY_0_5` (see `src/feature_flags.h`).
 
 ## The `__` separator
 

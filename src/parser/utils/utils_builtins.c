@@ -25,11 +25,7 @@ void register_builtins(ParserContext *ctx)
     // A slice, `[T]`, is an instance of this template; std/slice.zc adds methods, imported as any
     // module (a `for` over a slice uses none of them).
     Lexer slice_lexer;
-#if FF_COMPATIBILITY_0_5
-    const char *slice_template = "struct Slice<T> { data: T*; len: usize; cap: usize; }";
-#else
     const char *slice_template = "struct Slice<T> { data: T*; len: usize; }";
-#endif
     lexer_init(&slice_lexer, slice_template, ctx->config, "<builtin>");
     parse_program_nodes(ctx, &slice_lexer);
 

@@ -261,8 +261,9 @@ Each line has its own branch. Base your branch on the one your PR targets:
 
 When a change must be in both branches but behave differently in each, guard
 the old behavior with a compatibility flag in `src/feature_flags.h` (for
-example `FF_COMPATIBILITY_0_5`): it is `1` on `main` and `0` on
-`next/<version>`, and the flag is removed with all its `#if` blocks when the
-minor version is released. Tests that depend on a flag mention it, so
-`grep -rn FF_COMPATIBILITY_0_5 src tests` finds everything to remove.
+example `FF_COMPATIBILITY_0_6` while 0.7 is prepared): it is `1` on `main`
+and `0` on `next/<version>`, and the flag is removed with all its `#if`
+blocks when the minor version is released (`unifdef -UFF_... -m` does it).
+Tests that depend on a flag mention it, so `grep -rn FF_COMPATIBILITY_0_6 src
+tests` finds everything to remove.
 

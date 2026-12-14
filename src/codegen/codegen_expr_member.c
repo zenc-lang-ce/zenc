@@ -193,9 +193,6 @@ void handle_expr_slice(ParserContext *ctx, ASTNode *node)
     {
         EMIT(ctx, "(%s){ .data = _arr + _start, .len = _len", tname);
     }
-#if FF_COMPATIBILITY_0_5
-    EMIT(ctx, ", .cap = _len");
-#endif
     EMIT(ctx, " }; })");
     zfree(tname);
 }

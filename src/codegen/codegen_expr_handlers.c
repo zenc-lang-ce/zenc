@@ -853,13 +853,6 @@ skip_method_mangling:
         EMIT(ctx, "__zenc_panic");
         goto skip_callee_gen;
     }
-#if FF_COMPATIBILITY_0_5
-    else if (node->call.callee->kind == NODE_EXPR_VAR &&
-             emit_legacy_variant_name(ctx, node->call.callee->var_ref.name))
-    {
-        goto skip_callee_gen;
-    }
-#endif
 
     // Only a name can be a variant that gets its () from this call: a variant inside
     // a longer callee (`table[Shape::Empty.tag].run`) still needs its own.

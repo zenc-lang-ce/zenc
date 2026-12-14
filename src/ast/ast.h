@@ -604,9 +604,6 @@ struct ASTNode
         {
             ASTNode *elements;
             int count;
-#if FF_COMPATIBILITY_0_5
-            int returned_as_slice; // `return [..]` in a `-> [T]`: copied to the heap
-#endif
         } array_literal;
 
         struct

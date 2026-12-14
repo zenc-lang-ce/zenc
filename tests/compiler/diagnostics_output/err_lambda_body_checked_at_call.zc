@@ -3,8 +3,6 @@
 // in its `let`, the parameter of a call or the return type of a function. Without it, the first
 // call gives it, and the body is checked then, with it: `x` is an `i32` here, which `take` does
 // not accept. A lambda that is never called is checked with what it has.
-// FF_COMPATIBILITY_0_5 (src/feature_flags.h): in 0.5 a parameter without a type and without
-// context is a warning; from 0.6 it is an error, and this file's expected output changes.
 
 fn take(_s: string) -> int {
     return 0;

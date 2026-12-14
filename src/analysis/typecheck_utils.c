@@ -215,7 +215,8 @@ void check_side_effect_collision(TypeChecker *tc, ASTNode *left, ASTNode *right,
         {
             if (s == r_writes.syms[j])
             {
-                tc_error(tc, token, "MISRA Rule 13.2: symbol modified in multiple sub-expressions");
+                tc_error(tc, token, "MISRA Rule 13.2: symbol modified in multiple sub-expressions",
+                         NULL, NULL);
                 return;
             }
         }
@@ -226,7 +227,8 @@ void check_side_effect_collision(TypeChecker *tc, ASTNode *left, ASTNode *right,
             if (s == r_reads.syms[j])
             {
                 tc_error(tc, token,
-                         "MISRA Rule 13.2: symbol both read and modified in same expression");
+                         "MISRA Rule 13.2: symbol both read and modified in same expression", NULL,
+                         NULL);
                 return;
             }
         }
@@ -246,7 +248,8 @@ void check_side_effect_collision(TypeChecker *tc, ASTNode *left, ASTNode *right,
             if (s == l_reads.syms[j])
             {
                 tc_error(tc, token,
-                         "MISRA Rule 13.2: symbol both read and modified in same expression");
+                         "MISRA Rule 13.2: symbol both read and modified in same expression", NULL,
+                         NULL);
                 return;
             }
         }
@@ -282,7 +285,8 @@ void check_all_args_side_effects(TypeChecker *tc, ASTNode *receiver, ASTNode *ar
             {
                 if (s == reads.syms[r])
                 {
-                    tc_error(tc, token, "MISRA Rule 13.2: argument read and modified in same call");
+                    tc_error(tc, token, "MISRA Rule 13.2: argument read and modified in same call",
+                             NULL, NULL);
                     return;
                 }
             }
@@ -290,7 +294,8 @@ void check_all_args_side_effects(TypeChecker *tc, ASTNode *receiver, ASTNode *ar
             {
                 if (s == writes.syms[w])
                 {
-                    tc_error(tc, token, "MISRA Rule 13.2: symbol modified in multiple arguments");
+                    tc_error(tc, token, "MISRA Rule 13.2: symbol modified in multiple arguments",
+                             NULL, NULL);
                     return;
                 }
             }
@@ -302,7 +307,8 @@ void check_all_args_side_effects(TypeChecker *tc, ASTNode *receiver, ASTNode *ar
             {
                 if (s == writes.syms[w])
                 {
-                    tc_error(tc, token, "MISRA Rule 13.2: argument read and modified in same call");
+                    tc_error(tc, token, "MISRA Rule 13.2: argument read and modified in same call",
+                             NULL, NULL);
                     return;
                 }
             }
@@ -435,13 +441,35 @@ int tc_storage_depth(TypeChecker *tc, ASTNode *place)
     }
 }
 
-void tc_error(TypeChecker *tc, Token t, const char *msg)
+// Whether tc_error already reported `msg` at `t`, recording it if not.
+static int error_already_reported(TypeChecker *tc, Token t, const char *msg)
 {
-    if (tc->rechecking || tc_in_std(tc, t))
+    if (!t.start)
+    {
+        return 0; // A token with no place in the source: nothing to tell two reports apart.
+    }
+    for (int i = 0; i < tc->errors_reported_count; i++)
+    {
+        ReportedError *r = &tc->errors_reported[i];
+        if (r->where == t.start && strcmp(r->message, msg) == 0)
+        {
+            return 1;
+        }
+    }
+    tc->errors_reported = xrealloc(tc->errors_reported,
+                                   sizeof(ReportedError) * (size_t)(tc->errors_reported_count + 1));
+    tc->errors_reported[tc->errors_reported_count++] = (ReportedError){t.start, xstrdup(msg)};
+    return 0;
+}
+
+void tc_error(TypeChecker *tc, Token t, const char *msg, const char *const *hints,
+              const DiagnosticNote *note)
+{
+    if (tc_in_std(tc, t) || error_already_reported(tc, t, msg))
     {
         return;
     }
-    zerror_at(t, "%s", msg);
+    zerror_with_note(t, msg, hints, note);
 }
 
 int is_expression_invariant(TypeChecker *tc, ASTNode *node, int *val)
@@ -474,31 +502,12 @@ void tc_warning(TypeChecker *tc, Token t, const char *msg)
     tc->warning_count++;
 }
 
-void tc_escape_error(TypeChecker *tc, Token t, const char *msg, const char *const *hints)
-{
-    for (int i = 0; i < tc->escapes_reported_count; i++)
-    {
-        if (tc->escapes_reported[i] == t.start)
-        {
-            return;
-        }
-    }
-    tc->escapes_reported = xrealloc(
-        tc->escapes_reported, sizeof(const char *) * (size_t)(tc->escapes_reported_count + 1));
-    tc->escapes_reported[tc->escapes_reported_count++] = t.start;
-
-    int prev_rechecking = tc->rechecking;
-    tc->rechecking = 0;
-    tc_error_with_hints(tc, t, msg, hints);
-    tc->rechecking = prev_rechecking;
-}
-
 void tc_unreachable_code(TypeChecker *tc, Token t)
 {
     if (tc->pctx->config->misra_mode)
     {
         const char *hints[] = {"Remove unreachable code or restructure control flow", NULL};
-        tc_error_with_hints(tc, t, "MISRA Rule 2.1: Unreachable code detected", hints);
+        tc_error(tc, t, "MISRA Rule 2.1: Unreachable code detected", hints, NULL);
         return;
     }
     // The second pass over a loop body sees the same statements again.
@@ -508,60 +517,6 @@ void tc_unreachable_code(TypeChecker *tc, Token t)
     }
     warn_unreachable_code(t);
     tc->warning_count++;
-}
-
-void tc_error_with_hints(TypeChecker *tc, Token t, const char *msg, const char *const *hints)
-{
-    if (tc->rechecking || tc_in_std(tc, t))
-    {
-        return;
-    }
-    zerror_with_hints(t, msg, hints);
-}
-
-void tc_error_from_0_6(TypeChecker *tc, Token t, const char *msg, const char *const *hints)
-{
-#if FF_COMPATIBILITY_0_5
-    if (tc->rechecking || tc_in_std(tc, t))
-    {
-        return;
-    }
-    zwarn_until_0_6(t, DIAG_ERROR_FROM_0_6, msg, hints);
-    tc->warning_count++;
-#else
-    tc_error_with_hints(tc, t, msg, hints);
-#endif
-}
-
-void tc_ctrl_flow_error(TypeChecker *tc, Token t, const char *msg, const char *const *hints)
-{
-    // Control flow errors (missing return, unreachable code, etc.)
-    // are reported even during move-only checking.
-    if (tc_in_std(tc, t))
-    {
-        return;
-    }
-    zerror_with_hints(t, msg, hints);
-}
-
-void tc_error_stopping_build(TypeChecker *tc, Token t, const char *msg, const char *const *hints,
-                             const DiagnosticNote *note)
-{
-    if (tc->rechecking || tc_in_std(tc, t))
-    {
-        return;
-    }
-    zerror_with_note(t, msg, hints, note);
-}
-
-void tc_move_error_with_hints(TypeChecker *tc, Token t, const char *msg, const char *const *hints,
-                              const DiagnosticNote *note)
-{
-    if (tc_in_std(tc, t))
-    {
-        return;
-    }
-    zerror_with_note(t, msg, hints, note);
 }
 
 // tc_check_misra_10_4 moved to misra_check_binary_op_essential_types in misra.c
@@ -778,8 +733,7 @@ ZenSymbol *tc_declare_local(TypeChecker *tc, const char *name, Type *type, Token
         const char *hints[] = {"Give it another name, or declare it in a nested block", NULL};
         // Parameters and the names of one destructuring share the token of their declaration.
         DiagnosticNote note = {earlier->decl_token, "declared here"};
-        tc_error_stopping_build(tc, t, msg, hints,
-                                earlier->decl_token.start != t.start ? &note : NULL);
+        tc_error(tc, t, msg, hints, earlier->decl_token.start != t.start ? &note : NULL);
     }
     LocalCName *local = tc->c_function && name
                             ? local_c_name(tc, tc->c_function, t.start, name, reads, read_count)

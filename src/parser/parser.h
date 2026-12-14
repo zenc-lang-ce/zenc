@@ -873,8 +873,7 @@ void register_type_usage(ParserContext *ctx, const char *name, Token t);
 int is_known_type_name(ParserContext *ctx, const char *file, const char *name);
 
 /**
- * @brief Whether `file` imports `name`, one by one or with `as *`. In 0.5
- * (FF_COMPATIBILITY_0_5) any file's import counts.
+ * @brief Whether `file` imports `name`, one by one or with `as *`.
  */
 int imports_name(ParserContext *ctx, const char *file, const char *name);
 
@@ -1443,9 +1442,8 @@ int check_impl(ParserContext *ctx, const char *trait_name, const char *type_name
 Instantiation *find_instantiation(ParserContext *ctx, const char *name);
 int check_opaque_alias_compat(ParserContext *ctx, Type *a, Type *b);
 /**
- * @brief The module the alias `scope` names in the file being parsed; NULL when none. In 0.5
- * (FF_COMPATIBILITY_0_5) the program's table: an alias any file imports, the first import of it.
- * From 0.6 the file's own imports.
+ * @brief The module the alias `scope` names in the file being parsed, among its own imports;
+ * NULL when none.
  */
 Module *imported_module(ParserContext *ctx, const char *scope);
 /**
@@ -1592,13 +1590,6 @@ void register_type_alias(ParserContext *ctx, const char *alias, Type *type, int 
                          const char *defined_in_file, Token tok, int is_export);
 /** @brief The type of a slice of `elem`, `[T]`: the instance `Slice<T>` of a built-in template. */
 Type *instantiate_slice(ParserContext *ctx, Type *elem, Token token);
-#if FF_COMPATIBILITY_0_5
-/**
- * @brief The slice a 0.5.1 name stands for (`Slice_char` is `Slice<char>`), or NULL when the
- * name is not `Slice_` followed by a primitive, a struct, an enum or an alias.
- */
-Type *compat_slice_from_name(ParserContext *ctx, const char *name, Token token);
-#endif
 void register_lambda(ParserContext *ctx, ASTNode *node);
 void register_template(ParserContext *ctx, const char *name, ASTNode *node);
 void register_enum_variant(ParserContext *ctx, const char *vname, const char *ename, int tag);
