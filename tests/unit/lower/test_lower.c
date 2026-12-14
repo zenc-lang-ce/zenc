@@ -128,6 +128,15 @@ static void print_expression(Printed *out, ASTNode *node)
     case NODE_MATCH:
         print_statement(out, node);
         break;
+    case NODE_EXPR_TUPLE_LITERAL:
+        put(out, "(");
+        for (ASTNode *e = node->tuple_literal.elements; e; e = e->next)
+        {
+            print_expression(out, e);
+            put(out, e->next ? ", " : "");
+        }
+        put(out, ")");
+        break;
     case NODE_LAMBDA:
         put(out, "(");
         for (int i = 0; i < node->lambda.count; i++)
@@ -203,6 +212,16 @@ static void print_statement(Printed *out, ASTNode *node)
         break;
     case NODE_BREAK:
         put(out, "break;");
+        break;
+    case NODE_DESTRUCT_VAR:
+        put(out, "let (");
+        for (int i = 0; i < node->destruct.count; i++)
+        {
+            put(out, i ? ", %s" : "%s", node->destruct.names[i]);
+        }
+        put(out, ") = ");
+        print_expression(out, node->destruct.init_expr);
+        put(out, ";");
         break;
     case NODE_DEFER:
         put(out, "defer ");
@@ -558,4 +577,19 @@ UTEST(lower, if_value_in_a_deferred_statement_is_lowered_in_it)
                  "t = t + _z_value_0; } return 0; }",
                  lowered("fn f(c: bool) -> int { let t = 0; defer { t = t + (if c { 1 } else { 2 "
                          "}); } return 0; }"));
+}
+
+UTEST(lower, if_value_in_a_destructuring_let_is_evaluated_before_it)
+{
+    EXPECT_STREQ(
+        "{ let _z_value_0: i32; if c { _z_value_0 = 1; } else { _z_value_0 = 2; } "
+        "let (a, b) = (_z_value_0, 3); return a + b; }",
+        lowered("fn f(c: bool) -> int { let (a, b) = (if c { 1 } else { 2 }, 3); return a + b; }"));
+}
+
+UTEST(lower, temporary_with_drop_of_a_destructuring_let_keeps_the_names_visible)
+{
+    EXPECT_STREQ(
+        "{ let _z_value_0: D = make(); let (x, y) = (_z_value_0.a, 2); return x + y; }",
+        lowered(with_drop_type("fn f() -> int { let (x, y) = (make().a, 2); return x + y; }")));
 }

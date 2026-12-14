@@ -646,6 +646,10 @@ static void lower_statement(Lowering *l, ASTNode *stmt, Statements *before)
     case NODE_LOOP:
         lower_block(l, stmt->loop_stmt.body);
         break;
+    case NODE_DESTRUCT_VAR:
+        lower_expression(l, &stmt->destruct.init_expr, before);
+        lower_block(l, stmt->destruct.else_block);
+        break;
     case NODE_ASSERT:
     case NODE_EXPECT:
         // The condition always runs; the message only when it fails, so it is left as it is.
@@ -659,6 +663,15 @@ static void lower_statement(Lowering *l, ASTNode *stmt, Statements *before)
         lower_expression(l, (ASTNode **)&stmt, before);
         break;
     }
+}
+
+// Whether the statement `stmt` can go into a block of its own: not when a name it declares must
+// be seen past it and cannot be declared outside the block (a static, a destructuring `let`).
+// A plain `let` can: it is declared outside and the block assigns it (scope_to_statement).
+static int can_take_a_scope(ASTNode *stmt)
+{
+    return !(stmt->kind == NODE_VAR_DECL && stmt->var_decl.is_static) &&
+           stmt->kind != NODE_DESTRUCT_VAR;
 }
 
 // The variables in `before` that hold a value with Drop live until the end of the statement
@@ -731,8 +744,7 @@ static void lower_block(Lowering *l, ASTNode *block)
         ASTNode *stmt = *link;
         Statements before = {0};
         lower_statement(l, stmt, &before);
-        // A static keeps its name past the statement: it cannot go into a block.
-        if (before.holds_drop && !(stmt->kind == NODE_VAR_DECL && stmt->var_decl.is_static))
+        if (before.holds_drop && can_take_a_scope(stmt))
         {
             stmt = scope_to_statement(l, link, stmt, &before);
         }
