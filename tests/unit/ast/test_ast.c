@@ -124,3 +124,27 @@ UTEST(float_holds_integer, not_a_value_past_two_to_the_significand)
     ASSERT_FALSE(float_holds_integer(type_new(TYPE_F32), -16777217));
     ASSERT_FALSE(float_holds_integer(type_new(TYPE_F64), 9007199254740993LL));
 }
+
+UTEST(function_result_type, a_fixed_size_array_is_a_tuple_holding_it)
+{
+    Type *array = type_new_array(type_new(TYPE_I32), 3);
+    Type *result = function_result_type(array);
+    ASSERT_EQ(TYPE_TUPLE, result->kind);
+    ASSERT_EQ(1, result->count);
+    ASSERT_TRUE(result->args[0] == array);
+    ASSERT_STREQ("Tuple__int32_t_3_", type_to_c_string(result, 0));
+}
+
+UTEST(function_result_type, another_type_is_left_as_it_is)
+{
+    Type *integer = type_new(TYPE_I32);
+    ASSERT_TRUE(function_result_type(integer) == integer);
+}
+
+UTEST(type_function, pointer_to_one_returning_an_array_returns_the_tuple_in_c)
+{
+    Type *fn = type_new(TYPE_FUNCTION);
+    fn->is_raw = 1;
+    fn->inner = type_new_array(type_new(TYPE_I32), 3);
+    ASSERT_STREQ("Tuple__int32_t_3_ (*f)()", type_to_c_declaration_with(fn, "f", 0, NULL, NULL));
+}

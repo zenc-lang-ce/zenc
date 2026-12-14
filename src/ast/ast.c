@@ -767,6 +767,18 @@ Type *tuple_element_type(Type *tuple, const char *field)
     return index < tuple->count ? tuple->args[index] : NULL;
 }
 
+Type *function_result_type(Type *ret)
+{
+    Type *resolved = resolve_alias(ret);
+    if (!resolved || resolved->kind != TYPE_ARRAY || resolved->array_size <= 0)
+    {
+        return ret;
+    }
+    Type **elements = xmalloc(sizeof(Type *));
+    elements[0] = ret;
+    return type_new_tuple(elements, 1);
+}
+
 Type *type_new_unknown(UnknownOrigin origin)
 {
     Type *t = type_new(TYPE_UNKNOWN);
@@ -1745,7 +1757,7 @@ static char *c_declaration(Type *t, const char *declarator, int misra_mode, CNam
                 outer = xmalloc(size);
                 snprintf(outer, size, "(*%s)%s", declarator, params);
                 zfree(params);
-                inner = t->inner;
+                inner = function_result_type(t->inner);
             }
             break;
         case TYPE_ALIAS:

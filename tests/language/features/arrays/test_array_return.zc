@@ -1,5 +1,6 @@
 // features/arrays: a function returns a fixed-size array by value. The caller gets a copy, which
 // it can store, index, pass on or read inside an f-string.
+import "std/option.zc"
 
 struct Point {
     x: int;
@@ -69,4 +70,32 @@ test "arrays of structs and of a generic type are returned" {
     assert(corners()[0].x == 1, "indexed call of structs");
     let pair = pair_of<int>(9);
     assert(pair[0] + pair[1] == 18, "generic");
+}
+
+fn first_of(make: fn() -> int[2]) -> int {
+    return make()[0];
+}
+
+fn some_trio(n: int) -> Option<int[3]> {
+    return Option<int[3]>::Some(count_from(n));
+}
+
+fn middle_of_some(n: int) -> Option<int> {
+    let trio: int[3] = some_trio(n)?;
+    return Option<int>::Some(trio[1]);
+}
+
+test "a lambda, a closure parameter and a function pointer return an array" {
+    let n = 6;
+    let make: fn() -> int[2] = () => [n, n + 1];
+    assert(make()[1] == 7, "lambda");
+    assert(first_of(make) == 6, "closure parameter");
+    let pointer: fn*(int) -> int[3] = count_from;
+    assert(pointer(3)[2] == 5, "function pointer");
+}
+
+test "an Option holds a returned array" {
+    assert(middle_of_some(4).unwrap_or(-1) == 5, "through ?");
+    let trio = some_trio(1).unwrap();
+    assert(trio[0] + trio[2] == 4, "unwrap");
 }

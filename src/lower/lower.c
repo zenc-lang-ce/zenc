@@ -841,8 +841,9 @@ static void lower_block(Lowering *l, ASTNode *block)
 }
 
 // C cannot return an array: a function that returns a fixed-size array returns, in C, a tuple of
-// one element holding it. Its `return e` becomes `return (e,)` and each call `g()` becomes
-// `g().0`, so code generation copies the array as it copies any array in a tuple.
+// one element holding it (function_result_type). Its `return e` becomes `return (e,)` and each call
+// `g()` becomes `g().0`, so code generation copies the array as it copies any array in a tuple. The
+// same holds for a lambda and for a value of function type (`fn() -> int[3]`, `fn*`).
 
 static int is_fixed_size_array(Type *t)
 {
@@ -850,23 +851,58 @@ static int is_fixed_size_array(Type *t)
     return t && t->kind == TYPE_ARRAY && t->array_size > 0;
 }
 
-static Type *tuple_holding(Lowering *l, Type *array)
+// The tuple a function returning `ret` returns in C, registered so that its struct is defined, or
+// NULL when it returns no array.
+static Type *returned_tuple(Lowering *l, Type *ret)
 {
-    Type **elements = xmalloc(sizeof(Type *));
-    elements[0] = array;
-    Type *tuple = type_new_tuple(elements, 1);
+    if (!is_fixed_size_array(ret))
+    {
+        return NULL;
+    }
+    Type *tuple = function_result_type(ret);
     register_tuple(l->ctx, tuple);
     return tuple;
 }
 
+// Registers the tuples that the function types in `t` return: the C of a parameter, a field or a
+// variable of type `fn() -> int[3]` names one.
+static void register_returned_tuples(Lowering *l, Type *t, int depth)
+{
+    if (!t || depth > 16)
+    {
+        return;
+    }
+    if (t->kind == TYPE_FUNCTION)
+    {
+        returned_tuple(l, t->inner);
+    }
+    register_returned_tuples(l, t->inner, depth + 1);
+    for (int i = 0; i < t->count; i++)
+    {
+        register_returned_tuples(l, t->args[i], depth + 1);
+    }
+}
+
 static void return_arrays_in_tuples(Lowering *l, ASTNode **slot, Type *returned);
 
-// `returned` is the tuple the function of `*slot` returns, or NULL when it returns no array.
+// `returned` is the tuple the function or lambda of `*slot` returns, or NULL when it returns no
+// array.
 static void return_array_in_tuple(Lowering *l, ASTNode **slot, Type *returned)
 {
     ASTNode *node = *slot;
+    register_returned_tuples(l, node->type_info, 0);
+    if (node->kind == NODE_VAR_DECL)
+    {
+        register_returned_tuples(l, node->var_decl.type_info, 0);
+    }
     // A lambda returns from its own body: a `return` there is not the function's.
-    Type *inside = node->kind == NODE_LAMBDA ? NULL : returned;
+    Type *inside = returned;
+    if (node->kind == NODE_LAMBDA)
+    {
+        inside = node->type_info && node->type_info->kind == TYPE_FUNCTION
+                     ? returned_tuple(l, node->type_info->inner)
+                     : NULL;
+    }
     ASTChildren children = ast_children(node);
     for (int i = 0; i < children.count; i++)
     {
@@ -895,7 +931,7 @@ static void return_array_in_tuple(Lowering *l, ASTNode **slot, Type *returned)
         element->type_info = node->type_info;
         element->next = node->next;
         node->next = NULL;
-        node->type_info = tuple_holding(l, node->type_info);
+        node->type_info = returned_tuple(l, node->type_info);
         *slot = element;
     }
 }
@@ -908,15 +944,25 @@ static void return_arrays_in_tuples(Lowering *l, ASTNode **slot, Type *returned)
     }
 }
 
+// Registers the tuples the signature of the function `fn` names.
+static void register_signature_tuples(Lowering *l, ASTNode *fn)
+{
+    for (int i = 0; fn->func.arg_types && i < fn->func.count; i++)
+    {
+        register_returned_tuples(l, fn->func.arg_types[i], 0);
+    }
+    register_returned_tuples(l, fn->func.ret_type_info, 0);
+}
+
 // Lowers the body of the function `fn` and, when it returns a fixed-size array, makes it return a
 // tuple holding it.
 static void lower_function(Lowering *l, ASTNode *fn)
 {
     lower_block(l, fn->func.body);
-    Type *returned = NULL;
-    if (is_fixed_size_array(fn->func.ret_type_info))
+    register_signature_tuples(l, fn);
+    Type *returned = returned_tuple(l, fn->func.ret_type_info);
+    if (returned)
     {
-        returned = tuple_holding(l, fn->func.ret_type_info);
         fn->func.ret_type_info = returned;
     }
     if (fn->func.body)
@@ -965,6 +1011,24 @@ static void lower_declarations(Lowering *l, ASTNode *node)
         case NODE_FUNCTION:
             lower_function(l, node);
             break;
+        case NODE_STRUCT:
+            for (ASTNode *field = node->strct.fields; field; field = field->next)
+            {
+                register_returned_tuples(l, field->type_info, 0);
+            }
+            break;
+        case NODE_TRAIT:
+            for (ASTNode *method = node->trait.methods; method; method = method->next)
+            {
+                if (method->kind == NODE_FUNCTION)
+                {
+                    register_signature_tuples(l, method);
+                }
+            }
+            break;
+        case NODE_VAR_DECL:
+            register_returned_tuples(l, node->var_decl.type_info, 0);
+            break;
         case NODE_IMPL:
             lower_declarations(l, node->impl.methods);
             break;
@@ -988,4 +1052,5 @@ void lower_program(ParserContext *ctx, ASTNode *root)
     lower_declarations(&l, root);
     // The instances of generic functions, and of generic impls with their methods.
     lower_declarations(&l, ctx->instantiated_funcs);
+    lower_declarations(&l, ctx->instantiated_structs);
 }

@@ -389,6 +389,19 @@ static const char *lowered_with_return_type(const char *src)
     return printed.text;
 }
 
+// Whether lowering registered the tuple named `name` (its struct is then defined in the C).
+static int registered_tuple(const char *name)
+{
+    for (TupleType *t = parse_source_context()->used_tuples; t; t = t->next)
+    {
+        if (strcmp(t->name, name) == 0)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 UTEST(lower, if_value_of_a_let_is_assigned_in_each_branch)
 {
     EXPECT_STREQ("{ let x: i32; if c { x = 1; } else { x = 2; } return x; }",
@@ -754,4 +767,26 @@ UTEST(lower, method_returning_an_array_is_read_from_the_tuple_too)
                  lowered("struct P { a: int; } "
                          "impl P { fn pair(self) -> int[2] { return [self.a, self.a + 1]; } } "
                          "fn f(p: P) -> int { return p.pair()[1]; }"));
+}
+
+UTEST(lower, lambda_returning_an_array_returns_a_tuple_holding_it)
+{
+    EXPECT_STREQ("{ let g: fn() -> i32[2] = () => { return ([n, n],); }; return g().0[1]; }",
+                 lowered("fn f(n: int) -> int { let g: fn() -> int[2] = () => [n, n]; "
+                         "return g()[1]; }"));
+}
+
+UTEST(lower, closure_parameter_returning_an_array_registers_its_tuple)
+{
+    // Not called: its type alone names the tuple in the prototype of f.
+    lowered("fn f(g: fn() -> int[5]) -> int { return 0; }");
+    EXPECT_TRUE(registered_tuple("Tuple__int32_t_5_"));
+    EXPECT_STREQ("{ return g().0[0]; }",
+                 lowered("fn f(g: fn() -> int[3]) -> int { return g()[0]; }"));
+}
+
+UTEST(lower, field_returning_an_array_registers_its_tuple)
+{
+    lowered("struct S { g: fn*() -> int[4]; } fn f(s: S) -> int { return 0; }");
+    EXPECT_TRUE(registered_tuple("Tuple__int32_t_4_"));
 }

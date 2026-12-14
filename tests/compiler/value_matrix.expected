@@ -15,15 +15,6 @@ rejected array/param/variant_payload
 rejected array/ternary/ternary_branch
 C-FAIL array/ternary/tuple_element
 rejected array/ternary/variant_payload
-C-FAIL array/try/argument
-C-FAIL array/try/array_element
-C-FAIL array/try/assign
-C-FAIL array/try/let
-C-FAIL array/try/let_infer
-C-FAIL array/try/match_arm
-C-FAIL array/try/member
-C-FAIL array/try/struct_field
-C-FAIL array/try/ternary_branch
 C-FAIL array/try/tuple_element
 rejected array/try/variant_payload
 rejected array/variable/variant_payload

@@ -864,7 +864,7 @@ skip_method_mangling:
         sprintf(p, "%s)", ft->is_varargs ? ", ..." : ""); /* safe */
         zfree(args);
         EMIT(ctx, "((");
-        emit_c_decl(ctx, ret, declarator);
+        emit_c_decl(ctx, function_result_type(ret), declarator);
         EMIT(ctx, ")_c.func)(_c.ctx");
         zfree(declarator);
 

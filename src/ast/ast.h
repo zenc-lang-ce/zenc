@@ -1005,6 +1005,11 @@ Type *tuple_of(Type *t);
 int is_owning_closure(Type *t);
 /** @brief The type of the element `field` (`0` or `v0`) of `tuple`, or NULL. */
 Type *tuple_element_type(Type *tuple, const char *field);
+/**
+ * @brief The type a function returning `ret` returns in C: a fixed-size array is returned as a
+ * tuple of one element holding it (C cannot return an array), anything else as it is.
+ */
+Type *function_result_type(Type *ret);
 Type *type_clone(Type *t);
 int type_eq(Type *a, Type *b);
 int is_integer_type(Type *t);

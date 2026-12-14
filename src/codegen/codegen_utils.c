@@ -218,7 +218,7 @@ char *emit_function_head(ParserContext *ctx, Type *ret, const char *declarator)
     size_t size = strlen(declarator) + 2;
     char *with_mark = xmalloc(size);
     snprintf(with_mark, size, "%s%s", declarator, FUNCTION_DECLARATOR_MARK);
-    char *decl = c_declaration(ctx, ret, with_mark);
+    char *decl = c_declaration(ctx, function_result_type(ret), with_mark);
     // c_declaration writes the declarator once: what follows the mark comes after the `)`.
     char *mark = strstr(decl, FUNCTION_DECLARATOR_MARK);
     char *after = xstrdup(mark ? mark + 1 : "");
