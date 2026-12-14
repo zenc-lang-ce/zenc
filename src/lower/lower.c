@@ -1,0 +1,501 @@
+// SPDX-License-Identifier: MIT
+#include "lower.h"
+#include "../parser/parser.h"
+#include <stdio.h>
+#include <string.h>
+
+typedef struct
+{
+    ParserContext *ctx;
+    int next_value; ///< The number of the next variable that holds a value (`_z_value_<n>`).
+    ASTNode **visited_modules;
+    int visited_count;
+    int visited_capacity;
+} Lowering;
+
+// Statements to put before the statement being lowered, in order.
+typedef struct
+{
+    ASTNode *head;
+    ASTNode *tail;
+} Statements;
+
+static void append(Statements *list, ASTNode *stmt)
+{
+    stmt->next = NULL;
+    if (list->tail)
+    {
+        list->tail->next = stmt;
+    }
+    else
+    {
+        list->head = stmt;
+    }
+    list->tail = stmt;
+}
+
+static void lower_block(Lowering *l, ASTNode *block);
+static void lower_expression(Lowering *l, ASTNode **slot, Statements *before);
+
+// An `if` or a `match` written where a value is expected: in an expression, not as a statement.
+static int is_value_branching(ASTNode *node)
+{
+    return node && (node->kind == NODE_IF || node->kind == NODE_MATCH);
+}
+
+// The last statement of a branch is its value, unless it leaves (`return`, `break`...) or has no
+// value (a call of a function that returns nothing, `assert`).
+static int gives_value(ASTNode *last)
+{
+    switch (last->kind)
+    {
+    case NODE_RETURN:
+    case NODE_BREAK:
+    case NODE_CONTINUE:
+    case NODE_GOTO:
+    case NODE_ASSERT:
+    case NODE_EXPECT:
+        return 0;
+    default:
+        return !last->type_info || last->type_info->kind != TYPE_VOID;
+    }
+}
+
+// Whether the `if` or `match` `node` has a type a variable can be declared with. The analysis
+// gives one to every `if` or `match` with a value; one without is left to codegen as it is.
+static int has_value_type(ASTNode *node)
+{
+    Type *t = node->type_info;
+    return t && t->kind != TYPE_UNKNOWN && t->kind != TYPE_VOID;
+}
+
+// Whether `value` is an `if` or `match` with a value that can assign a variable in its branches
+// directly, instead of through one of its own.
+static int assigns_in_place(ASTNode *value)
+{
+    return is_value_branching(value) && has_value_type(value);
+}
+
+static ASTNode *make_node(NodeType kind, ASTNode *like)
+{
+    ASTNode *node = ast_create(kind);
+    node->token = like->token;
+    node->line = like->line;
+    return node;
+}
+
+// A reference to the variable `decl` declares. A local that hides another has the C name the
+// typechecker gave it (local_c_name_at): the reference carries it, as one the program writes.
+static ASTNode *reference_to(Lowering *l, ASTNode *decl, ASTNode *like)
+{
+    ASTNode *ref = make_node(NODE_EXPR_VAR, like);
+    ref->var_ref.name = decl->var_decl.name;
+    ref->type_info = decl->var_decl.type_info;
+    const char *renamed = local_c_name_at(l->ctx, decl->token.start, decl->var_decl.name);
+    if (renamed)
+    {
+        ZenSymbol *sym = xcalloc(1, sizeof(ZenSymbol));
+        sym->name = decl->var_decl.name;
+        sym->link_name = (char *)renamed;
+        sym->type_info = decl->var_decl.type_info;
+        ref->var_ref.symbol = sym;
+    }
+    return ref;
+}
+
+static ASTNode *assignment(ASTNode *target, ASTNode *value)
+{
+    ASTNode *assign = make_node(NODE_EXPR_BINARY, value);
+    assign->binary.op = OP_ASSIGN;
+    assign->binary.left = target;
+    assign->binary.right = value;
+    assign->type_info = target->type_info;
+    return assign;
+}
+
+static ASTNode *copy_reference(ASTNode *ref)
+{
+    ASTNode *copy = ast_create(NODE_EXPR_VAR);
+    *copy = *ref;
+    copy->next = NULL;
+    return copy;
+}
+
+static void assign_in_branches(Lowering *l, ASTNode *branching, ASTNode *target);
+
+// Makes the branch `body` assign its value to `target`: its last statement becomes `target =
+// value`, or, when the value is itself an `if` or a `match`, that one assigns in its branches.
+// Returns the body, a block if it was a bare value.
+static ASTNode *assign_in_branch(Lowering *l, ASTNode *body, ASTNode *target)
+{
+    if (!body)
+    {
+        return NULL;
+    }
+    if (body->kind != NODE_BLOCK)
+    {
+        if (is_value_branching(body))
+        {
+            assign_in_branches(l, body, target);
+            return body;
+        }
+        ASTNode *block = make_node(NODE_BLOCK, body);
+        block->block.statements = body;
+        body->next = NULL;
+        body = block;
+    }
+    ASTNode **link = &body->block.statements;
+    while (*link && (*link)->next)
+    {
+        link = &(*link)->next;
+    }
+    ASTNode *last = *link;
+    if (last && is_value_branching(last))
+    {
+        assign_in_branches(l, last, target);
+    }
+    else if (last && gives_value(last))
+    {
+        ASTNode *assign = assignment(copy_reference(target), last);
+        assign->next = NULL;
+        *link = assign;
+    }
+    lower_block(l, body);
+    return body;
+}
+
+// Makes each branch of the `if` or `match` `branching` assign its value to `target`, so that it
+// is a statement.
+static void assign_in_branches(Lowering *l, ASTNode *branching, ASTNode *target)
+{
+    if (branching->kind == NODE_IF)
+    {
+        branching->if_stmt.then_body = assign_in_branch(l, branching->if_stmt.then_body, target);
+        branching->if_stmt.else_body = assign_in_branch(l, branching->if_stmt.else_body, target);
+    }
+    else
+    {
+        for (ASTNode *c = branching->match_stmt.cases; c; c = c->next)
+        {
+            c->match_case.body = assign_in_branch(l, c->match_case.body, target);
+        }
+    }
+    branching->type_info = NULL;
+}
+
+// Lowers what the `if` or `match` `branching` evaluates before choosing a branch (its condition,
+// or the value it matches) into `before`: it is evaluated once, before the branches.
+static void lower_choice(Lowering *l, ASTNode *branching, Statements *before)
+{
+    if (branching->kind == NODE_IF)
+    {
+        lower_expression(l, &branching->if_stmt.condition, before);
+    }
+    else
+    {
+        lower_expression(l, &branching->match_stmt.expr, before);
+    }
+}
+
+// Turns the `if` or `match` with a value in `*slot` into a variable declared before the
+// statement, and a statement that assigns it in each branch; `*slot` reads the variable.
+static void hoist_value(Lowering *l, ASTNode **slot, Statements *before)
+{
+    ASTNode *branching = *slot;
+    char name[32];
+    snprintf(name, sizeof(name), "_z_value_%d", l->next_value++);
+    ASTNode *decl = make_node(NODE_VAR_DECL, branching);
+    decl->var_decl.name = xstrdup(name);
+    decl->var_decl.type_info = branching->type_info;
+    decl->type_info = branching->type_info;
+    ASTNode *ref = reference_to(l, decl, branching);
+    ASTNode *next = branching->next;
+    lower_choice(l, branching, before);
+    append(before, decl);
+    assign_in_branches(l, branching, ref);
+    append(before, branching);
+    ref->next = next;
+    *slot = ref;
+}
+
+// Lowers the expression in `*slot`: an `if` or `match` with a value in it is evaluated before the
+// statement, into `before`. Where a part is evaluated only sometimes (the right of `&&`, a branch
+// of `?:`) or more than once, it is left as it is: evaluating it before would change when.
+static void lower_expression(Lowering *l, ASTNode **slot, Statements *before)
+{
+    ASTNode *node = *slot;
+    if (!node || !before)
+    {
+        return;
+    }
+    switch (node->kind)
+    {
+    case NODE_IF:
+    case NODE_MATCH:
+        if (has_value_type(node))
+        {
+            hoist_value(l, slot, before);
+        }
+        break;
+    case NODE_IMPLICIT_CONVERSION:
+        lower_expression(l, &node->conversion.expr, before);
+        break;
+    case NODE_EXPR_BINARY:
+        lower_expression(l, &node->binary.left, before);
+        if (node->binary.op != OP_AND && node->binary.op != OP_OR)
+        {
+            lower_expression(l, &node->binary.right, before);
+        }
+        break;
+    case NODE_EXPR_UNARY:
+        lower_expression(l, &node->unary.operand, before);
+        break;
+    case NODE_EXPR_CALL:
+        lower_expression(l, &node->call.callee, before);
+        for (ASTNode **arg = &node->call.args; *arg; arg = &(*arg)->next)
+        {
+            lower_expression(l, arg, before);
+        }
+        break;
+    case NODE_EXPR_MEMBER:
+        lower_expression(l, &node->member.target, before);
+        break;
+    case NODE_EXPR_INDEX:
+        lower_expression(l, &node->index.array, before);
+        lower_expression(l, &node->index.index, before);
+        break;
+    case NODE_EXPR_CAST:
+        lower_expression(l, &node->cast.expr, before);
+        break;
+    case NODE_TERNARY:
+        lower_expression(l, &node->ternary.cond, before);
+        break;
+    case NODE_TRY:
+        lower_expression(l, &node->try_stmt.expr, before);
+        break;
+    case NODE_EXPR_ARRAY_LITERAL:
+        for (ASTNode **e = &node->array_literal.elements; *e; e = &(*e)->next)
+        {
+            lower_expression(l, e, before);
+        }
+        break;
+    case NODE_EXPR_TUPLE_LITERAL:
+        for (ASTNode **e = &node->tuple_literal.elements; *e; e = &(*e)->next)
+        {
+            lower_expression(l, e, before);
+        }
+        break;
+    case NODE_EXPR_STRUCT_INIT:
+        for (ASTNode *f = node->struct_init.fields; f; f = f->next)
+        {
+            if (f->kind == NODE_FIELD_INIT)
+            {
+                lower_expression(l, &f->var_decl.init_expr, before);
+            }
+        }
+        break;
+    case NODE_LAMBDA:
+        if (!node->lambda.is_expression)
+        {
+            lower_block(l, node->lambda.body);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+// Lowers the statement `stmt`. The statements its values need go into `before`.
+static void lower_statement(Lowering *l, ASTNode *stmt, Statements *before)
+{
+    switch (stmt->kind)
+    {
+    case NODE_VAR_DECL:
+    {
+        ASTNode *init = stmt->var_decl.init_expr;
+        if (assigns_in_place(init))
+        {
+            if (!stmt->var_decl.type_info)
+            {
+                stmt->var_decl.type_info = init->type_info;
+            }
+            stmt->var_decl.init_expr = NULL;
+            stmt->type_info = stmt->var_decl.type_info;
+            lower_choice(l, init, before);
+            ASTNode *copy = make_node(NODE_VAR_DECL, stmt);
+            *copy = *stmt;
+            copy->next = NULL;
+            // The declaration goes first, and the statement takes the `if` or `match`.
+            append(before, copy);
+            assign_in_branches(l, init, reference_to(l, copy, init));
+            ASTNode *next = stmt->next;
+            *stmt = *init;
+            stmt->next = next;
+            return;
+        }
+        lower_expression(l, &stmt->var_decl.init_expr, before);
+        break;
+    }
+    case NODE_EXPR_BINARY:
+        if (stmt->binary.op == OP_ASSIGN && stmt->binary.left->kind == NODE_EXPR_VAR &&
+            assigns_in_place(stmt->binary.right))
+        {
+            ASTNode *target = stmt->binary.left;
+            ASTNode *branching = stmt->binary.right;
+            lower_choice(l, branching, before);
+            assign_in_branches(l, branching, target);
+            ASTNode *next = stmt->next;
+            *stmt = *branching;
+            stmt->next = next;
+            return;
+        }
+        lower_expression(l, (ASTNode **)&stmt, before);
+        break;
+    case NODE_RETURN:
+        lower_expression(l, &stmt->ret.value, before);
+        break;
+    case NODE_IF:
+        lower_expression(l, &stmt->if_stmt.condition, before);
+        lower_block(l, stmt->if_stmt.then_body);
+        lower_block(l, stmt->if_stmt.else_body);
+        break;
+    case NODE_MATCH:
+        lower_expression(l, &stmt->match_stmt.expr, before);
+        for (ASTNode *c = stmt->match_stmt.cases; c; c = c->next)
+        {
+            lower_block(l, c->match_case.body);
+        }
+        break;
+    case NODE_BLOCK:
+        lower_block(l, stmt);
+        break;
+    case NODE_WHILE:
+        lower_block(l, stmt->while_stmt.body);
+        break;
+    case NODE_FOR:
+        lower_block(l, stmt->for_stmt.body);
+        break;
+    case NODE_FOR_RANGE:
+        lower_block(l, stmt->for_range.body);
+        break;
+    case NODE_LOOP:
+        lower_block(l, stmt->loop_stmt.body);
+        break;
+    case NODE_DEFER:
+    case NODE_ASSERT:
+    case NODE_EXPECT:
+        break;
+    default:
+        lower_expression(l, (ASTNode **)&stmt, before);
+        break;
+    }
+}
+
+// Lowers each statement of `block` (a NODE_BLOCK, or a single statement as the body of a branch
+// or a loop), putting before it the statements its values need.
+static void lower_block(Lowering *l, ASTNode *block)
+{
+    if (!block)
+    {
+        return;
+    }
+    if (block->kind != NODE_BLOCK)
+    {
+        // A bare `if` as an `else` body: what its condition needs must stay inside the `else`.
+        Statements before = {0};
+        lower_statement(l, block, &before);
+        if (before.head)
+        {
+            ASTNode *inner = make_node(block->kind, block);
+            *inner = *block;
+            inner->next = NULL;
+            append(&before, inner);
+            block->kind = NODE_BLOCK;
+            memset(&block->root, 0, sizeof(ASTNode) - offsetof(ASTNode, root));
+            block->block.statements = before.head;
+        }
+        return;
+    }
+    ASTNode **link = &block->block.statements;
+    while (*link)
+    {
+        ASTNode *stmt = *link;
+        Statements before = {0};
+        lower_statement(l, stmt, &before);
+        if (before.head)
+        {
+            before.tail->next = stmt;
+            *link = before.head;
+        }
+        link = &stmt->next;
+    }
+}
+
+static int visit_module(Lowering *l, ASTNode *root)
+{
+    for (int i = 0; i < l->visited_count; i++)
+    {
+        if (l->visited_modules[i] == root)
+        {
+            return 0;
+        }
+    }
+    if (l->visited_count == l->visited_capacity)
+    {
+        l->visited_capacity = l->visited_capacity ? l->visited_capacity * 2 : 16;
+        l->visited_modules =
+            xrealloc(l->visited_modules, sizeof(ASTNode *) * (size_t)l->visited_capacity);
+    }
+    l->visited_modules[l->visited_count++] = root;
+    return 1;
+}
+
+static void lower_declarations(Lowering *l, ASTNode *node)
+{
+    for (; node; node = node->next)
+    {
+        switch (node->kind)
+        {
+        case NODE_ROOT:
+            if (visit_module(l, node))
+            {
+                lower_declarations(l, node->root.children);
+            }
+            break;
+        case NODE_IMPORT:
+            if (node->import_stmt.module_root)
+            {
+                lower_declarations(l, node->import_stmt.module_root);
+            }
+            break;
+        case NODE_FUNCTION:
+            lower_block(l, node->func.body);
+            break;
+        case NODE_IMPL:
+            lower_declarations(l, node->impl.methods);
+            break;
+        case NODE_IMPL_TRAIT:
+            lower_declarations(l, node->impl_trait.methods);
+            break;
+        case NODE_TEST:
+            lower_block(l, node->test_stmt.body);
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+void lower_program(ParserContext *ctx, ASTNode *root)
+{
+    Lowering l = {0};
+    l.ctx = ctx;
+    lower_declarations(&l, root);
+    for (ASTNode *f = ctx->instantiated_funcs; f; f = f->next)
+    {
+        if (f->kind == NODE_FUNCTION)
+        {
+            lower_block(&l, f->func.body);
+        }
+    }
+}

@@ -1,0 +1,55 @@
+// features/enums: a variable of an enum declared without a value starts zeroed, also when its
+// variants carry values (it is a struct in C), and takes a value when it is assigned. An `if` or
+// `match` with a value declares its variable that way, with the type of the value.
+
+enum Shape {
+    Circle(int),
+    Square(int),
+    Empty,
+}
+
+enum Color {
+    Red,
+    Green,
+}
+
+fn area(s: Shape) -> int {
+    match s {
+        Shape::Circle(r) => { return 3 * r * r; },
+        Shape::Square(side) => { return side * side; },
+        Shape::Empty => { return 0; },
+    }
+    return -1;
+}
+
+test "an enum with values declared without a value takes the one assigned" {
+    let s: Shape;
+    s = Shape::Square(4);
+    assert(area(s) == 16, "the assigned square should have area 16");
+}
+
+test "an enum with values assigned in a branch" {
+    let s: Shape;
+    if area(Shape::Circle(1)) > 0 {
+        s = Shape::Circle(2);
+    } else {
+        s = Shape::Empty;
+    }
+    assert(area(s) == 12, "the circle assigned in the branch should have area 12");
+}
+
+test "a plain enum declared without a value takes the one assigned" {
+    let c: Color;
+    c = Color::Green;
+    assert(c == Color::Green, "the assigned color should be green");
+}
+
+test "an enum with values given by an if" {
+    let s = if area(Shape::Circle(1)) > 0 { Shape::Circle(2) } else { Shape::Empty };
+    assert(area(s) == 12, "the circle the if gives should have area 12");
+}
+
+test "an enum with values given by a match" {
+    let s = match area(Shape::Square(1)) { 1 => Shape::Square(3), _ => Shape::Empty };
+    assert(area(s) == 9, "the square the match gives should have area 9");
+}

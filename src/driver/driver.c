@@ -5,6 +5,7 @@
 #include "../codegen/compat.h"
 #include "../analysis/typecheck.h"
 #include "../analysis/move_check.h"
+#include "../lower/lower.h"
 #include "../analysis/const_fold.h"
 #include "../utils/cmd.h"
 #include "../utils/utils.h"
@@ -336,6 +337,13 @@ static int compile_in_context(ZenCompiler *compiler, ParserContext *ctx)
 
     // Determine output file extension from backend
     const CodegenBackend *backend = codegen_get_backend(compiler->config.backend_name);
+
+    // The backends that write C (and its dialects) get the tree lowered to plain statements; the
+    // others (lisp, json, dot, ast-dump) read it as it was written.
+    if (!backend || backend->needs_cc)
+    {
+        lower_program(ctx, root);
+    }
     const char *ext_p = backend ? backend->extension : ".c";
     char temp_source_buf[1024];
 

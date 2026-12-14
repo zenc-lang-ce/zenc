@@ -29,6 +29,7 @@ This new release brings breaking changes to the language:
 
 ### Fixes
 - Assigning to a local of a type with `Drop` declared without a value (`let r: Res; r = Res { id: 1 };`) drops nothing: it holds no value yet. It dropped a zeroed value that was never made, so a program that counts its drops counted one too many.
+- An `if` or a `match` with a value builds wherever the value goes, also when it is a fixed-size array or has `Drop`: `let a: [int; 2] = if n == 3 { x } else { z };`, `take(match n { 3 => x, _ => z })`, a branch that declares a local and gives it (`if c { let r = Res { id: 1 }; r } else { … }`), and a method called on the value (`(if c { a } else { b }).area()`). The C compiler rejected them ("assignment to expression with array type", a drop flag used outside its block, the address of a value that has none). A value with `Drop` given by an arm, or read once and thrown away (`(if c { a } else { b }).id`), is dropped once: it was dropped twice, or never. An enum whose variants carry values, given by an `if` or a `match`, builds. [#635](https://github.com/zenc-lang-ce/zenc/issues/635)
 
 ## 0.5.3 (WIP)
 

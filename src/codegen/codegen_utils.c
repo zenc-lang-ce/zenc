@@ -113,7 +113,11 @@ const char *zero_initializer(ParserContext *ctx, Type *t)
         return NULL;
     }
     TypeKind k = t->kind;
-    if (k == TYPE_ARRAY || k == TYPE_STRUCT)
+    // An enum whose variants carry values is a struct in C (named as TYPE_STRUCT where a program
+    // writes its name, TYPE_ENUM where a constructor gives it).
+    ASTNode *def = k == TYPE_ENUM ? named_type_def(ctx, t) : NULL;
+    if (k == TYPE_ARRAY || k == TYPE_STRUCT ||
+        (def && def->kind == NODE_ENUM && enum_has_payload(def)))
     {
         return ctx->config->use_cpp ? "{}" : "{0}";
     }

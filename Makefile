@@ -221,6 +221,7 @@ plugins/%.so: plugins/%.zc $(TARGET)
 # Library groupings by directory
 CORE_OBJS    = $(filter $(OBJ_DIR)/src/ast/% $(OBJ_DIR)/src/parser/% $(OBJ_DIR)/src/lexer/%, $(OBJS))
 ANALYSIS_OBJS = $(filter $(OBJ_DIR)/src/analysis/%, $(OBJS))
+LOWER_OBJS    = $(filter $(OBJ_DIR)/src/lower/%, $(OBJS))
 CODEGEN_OBJS  = $(filter $(OBJ_DIR)/src/codegen/%, $(OBJS))
 MISRA_OBJS   = $(filter $(OBJ_DIR)/src/platform/misra%, $(OBJS))
 PLATFORM_OBJS = $(filter $(OBJ_DIR)/src/platform/os% $(OBJ_DIR)/src/platform/console% $(OBJ_DIR)/src/platform/dylib%, $(OBJS))
@@ -235,7 +236,7 @@ TOOLS_COMMON = $(OBJ_DIR)/src/tools/tool_common.o
 
 # Objects shared by zc and the standalone tools, excluding the tool-specific
 # lsp/repl/zen sources (those only ship in their respective binaries).
-TOOL_BASE_OBJS = $(CORE_OBJS) $(ANALYSIS_OBJS) $(CODEGEN_OBJS) $(MISRA_OBJS) \
+TOOL_BASE_OBJS = $(CORE_OBJS) $(ANALYSIS_OBJS) $(LOWER_OBJS) $(CODEGEN_OBJS) $(MISRA_OBJS) \
                  $(PLATFORM_OBJS) $(UTILS_OBJS) $(DIAG_OBJS) $(PLUGIN_OBJS)
 ZC_BASE_OBJS   = $(filter-out $(LSP_OBJS) $(REPL_OBJS) $(ZEN_OBJS), $(OBJS))
 
