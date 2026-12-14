@@ -146,7 +146,7 @@ UTEST(diag_render_text, warning_that_0_6_makes_an_error)
     Token t = {0};
     t.file = "demo.zc";
     const char *hints[] = {"a hint", NULL};
-    ZenDiagnostic d = {0, 0, DIAG_NONE, t, "Type mismatch", hints, NULL, DIAG_CHECK_ERROR_FROM_0_6};
+    ZenDiagnostic d = {0, 0, DIAG_NONE, t, "Type mismatch", hints, NULL, DIAG_ERROR_FROM_0_6};
 
     char out[1024];
     render_text(&d, out, sizeof(out));
@@ -154,7 +154,7 @@ UTEST(diag_render_text, warning_that_0_6_makes_an_error)
     ASSERT_STREQ("warning: Type mismatch\n"
                  "  --> demo.zc\n"
                  "   = note: a hint\n"
-                 "   = note: `zc check` rejects this; `zc build` will too from 0.6\n",
+                 "   = note: this will be an error from 0.6\n",
                  out);
 }
 
@@ -271,7 +271,7 @@ UTEST(diag_render_json, warning_that_0_6_makes_an_error)
 
     ASSERT_STREQ("{\"file\":\"demo.zc\",\"line\":4,\"col\":1,\"level\":\"warning\","
                  "\"message\":\"Lambda parameter 'x' has no type\","
-                 "\"error_from\":\"0.6\",\"check_rejects\":false}\n",
+                 "\"error_from\":\"0.6\"}\n",
                  out);
 }
 

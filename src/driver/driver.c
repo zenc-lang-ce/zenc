@@ -301,10 +301,9 @@ static int compile_in_context(ZenCompiler *compiler, ParserContext *ctx)
         incremental_start_recording(compiler, ctx);
     }
 
-    // `zc check` and `zc build` run the same analysis; in 0.5 a build reports type errors as
-    // warnings (check_program).
+    // `zc check` and `zc build` run the same analysis, and its errors stop both.
     int tc_result = 0;
-    if (!compiler->config.mode_doc || compiler->config.use_typecheck)
+    if (!compiler->config.mode_doc)
     {
         if (compiler->config.verbose)
         {

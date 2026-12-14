@@ -27,19 +27,18 @@ warning: Unused variable 's'
    |         ^ here
    |
    = note: Consider removing it or prefixing with '_'
-warning: Undefined variable 'Dot'
+error: Undefined variable 'Dot'
   --> tests/compiler/diagnostics_output/err_bare_variant_value.zc:5:20
    |
 5  |     let s: Shape = Dot;
    |                    ^ here
    |
-   = note: `zc check` rejects this; `zc build` will too from 0.6
-warning: Undefined function 'Circle'
+error: Undefined function 'Circle'
   --> tests/compiler/diagnostics_output/err_bare_variant_value.zc:6:13
    |
 6  |     let c = Circle(1.0);
    |             ^ here
    |
-   = note: Check if the function is defined or imported
-   = note: `zc check` rejects this; `zc build` will too from 0.6
+   = help: Check if the function is defined or imported
+     error: semantic analysis found 4 errors
 [exit 1]

@@ -138,9 +138,8 @@ typedef struct DiagnosticNote
  */
 typedef enum
 {
-    DIAG_SAME_IN_0_6 = 0,      ///< Reported the same way in 0.6.
-    DIAG_ERROR_FROM_0_6,       ///< A warning in 0.5, `zc check` included; an error from 0.6.
-    DIAG_CHECK_ERROR_FROM_0_6, ///< A type error: `zc check` rejects it; a build warns until 0.6.
+    DIAG_SAME_IN_0_6 = 0, ///< Reported the same way in 0.6.
+    DIAG_ERROR_FROM_0_6,  ///< A warning in 0.5, `zc check` included; an error from 0.6.
 } DiagnosticTransition;
 
 /**
