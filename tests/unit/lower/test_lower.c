@@ -33,6 +33,7 @@ static void put(Printed *out, const char *fmt, ...)
 }
 
 static void print_statement(Printed *out, ASTNode *node);
+static void print_block(Printed *out, ASTNode *node);
 
 static void print_expression(Printed *out, ASTNode *node)
 {
@@ -79,6 +80,20 @@ static void print_expression(Printed *out, ASTNode *node)
         put(out, " : ");
         print_expression(out, node->ternary.false_expr);
         break;
+    case NODE_EXPR_STRUCT_INIT:
+        put(out, "%s{", node->type_info ? type_to_string(node->type_info) : "?");
+        for (ASTNode *f = node->struct_init.fields; f; f = f->next)
+        {
+            put(out, "%s: ", f->var_decl.name);
+            print_expression(out, f->var_decl.init_expr);
+            put(out, f->next ? ", " : "");
+        }
+        put(out, "}");
+        break;
+    case NODE_TRY:
+        print_expression(out, node->try_stmt.expr);
+        put(out, "?");
+        break;
     case NODE_EXPR_CALL:
         print_expression(out, node->call.callee);
         put(out, "(");
@@ -112,6 +127,15 @@ static void print_expression(Printed *out, ASTNode *node)
     case NODE_BLOCK:
     case NODE_MATCH:
         print_statement(out, node);
+        break;
+    case NODE_LAMBDA:
+        put(out, "(");
+        for (int i = 0; i < node->lambda.count; i++)
+        {
+            put(out, i ? ", %s" : "%s", node->lambda.param_names[i]);
+        }
+        put(out, ") => ");
+        print_block(out, node->lambda.body);
         break;
     default:
         put(out, "<%s>", ast_kind_name(node->kind));
@@ -179,6 +203,25 @@ static void print_statement(Printed *out, ASTNode *node)
         break;
     case NODE_BREAK:
         put(out, "break;");
+        break;
+    case NODE_DEFER:
+        put(out, "defer ");
+        print_statement(out, node->defer_stmt.stmt);
+        break;
+    case NODE_ASSERT:
+        put(out, "assert(");
+        print_expression(out, node->assert_stmt.condition);
+        put(out, ");");
+        break;
+    case NODE_FOR:
+        put(out, "for (");
+        print_statement(out, node->for_stmt.init);
+        put(out, " ");
+        print_expression(out, node->for_stmt.condition);
+        put(out, "; ");
+        print_expression(out, node->for_stmt.step);
+        put(out, ") ");
+        print_block(out, node->for_stmt.body);
         break;
     case NODE_WHILE:
         put(out, "while ");
@@ -404,4 +447,115 @@ UTEST(lower, while_without_values_to_lower_is_left_as_it_is)
 {
     EXPECT_STREQ("{ while c { return 1; } return 0; }",
                  lowered("fn f(c: bool) -> int { while c { return 1; } return 0; }"));
+}
+
+static const char *DROP_TYPE = "struct D { a: int; } "
+                               "impl Drop for D { fn drop(self) {} } "
+                               "impl D { fn get(self) -> int { return self.a; } } "
+                               "fn make() -> D { return D{a: 7}; } ";
+
+static const char *with_drop_type(const char *rest)
+{
+    static char src[2048];
+    snprintf(src, sizeof(src), "%s%s", DROP_TYPE, rest);
+    return src;
+}
+
+UTEST(lower, field_of_a_call_result_with_drop_is_read_from_a_variable)
+{
+    EXPECT_STREQ("{ { let _z_value_0: D = make(); return _z_value_0.a; } }",
+                 lowered(with_drop_type("fn f() -> int { return make().a; }")));
+}
+
+UTEST(lower, field_of_a_struct_literal_with_drop_is_read_from_a_variable)
+{
+    EXPECT_STREQ("{ { let _z_value_0: D = D{a: 8}; return _z_value_0.a; } }",
+                 lowered(with_drop_type("fn f() -> int { return D{a: 8}.a; }")));
+}
+
+UTEST(lower, method_on_a_call_result_with_drop_is_called_on_a_variable)
+{
+    EXPECT_STREQ("{ { let _z_value_0: D = make(); return D__get(&_z_value_0); } }",
+                 lowered(with_drop_type("fn f() -> int { return make().get(); }")));
+}
+
+UTEST(lower, method_on_a_ternary_value_is_called_on_a_variable)
+{
+    EXPECT_STREQ("{ let _z_value_0: P = c ? a : b; return _z_value_0.get(); }",
+                 lowered("struct P { x: int; } impl P { fn get(self) -> int { return self.x; } } "
+                         "fn f(c: bool, a: P, b: P) -> int { return (c ? a : b).get(); }"));
+}
+
+UTEST(lower, field_of_a_call_result_without_drop_is_left_as_it_is)
+{
+    EXPECT_STREQ("{ return make().x; }",
+                 lowered("struct P { x: int; } fn make() -> P { return P{x: 1}; } "
+                         "fn f() -> int { return make().x; }"));
+}
+
+UTEST(lower, method_on_a_variable_is_left_as_it_is)
+{
+    EXPECT_STREQ("{ return D__get(&d); }",
+                 lowered(with_drop_type("fn f(d: D) -> int { return d.get(); }")));
+}
+
+UTEST(lower, method_on_a_call_result_without_drop_is_called_on_a_variable)
+{
+    EXPECT_STREQ(
+        "{ let _z_value_0: P = make(); return P__get(&_z_value_0); }",
+        lowered("struct P { x: int; } impl P { fn get(self) -> int { return self.x; } } "
+                "fn make() -> P { return P{x: 1}; } fn f() -> int { return make().get(); }"));
+}
+
+UTEST(lower, temporary_with_drop_of_a_let_lives_until_the_end_of_the_statement)
+{
+    EXPECT_STREQ("{ let x: i32; { let _z_value_0: D = make(); x = _z_value_0.a; } return x; }",
+                 lowered(with_drop_type("fn f() -> int { let x = make().a; return x; }")));
+}
+
+UTEST(lower, temporary_with_drop_of_a_statement_lives_until_its_end)
+{
+    EXPECT_STREQ("{ { let _z_value_0: D = make(); take(_z_value_0.a); } return 0; }",
+                 lowered(with_drop_type("fn take(n: int) {} "
+                                        "fn f() -> int { take(make().a); return 0; }")));
+}
+
+UTEST(lower, if_value_in_an_assert_is_evaluated_before_it)
+{
+    EXPECT_STREQ(
+        "{ let _z_value_0: i32; if c { _z_value_0 = 1; } else { _z_value_0 = 2; } "
+        "assert(g(_z_value_0) == 1); return 0; }",
+        lowered(
+            "fn g(n: int) -> int { return n; } "
+            "fn f(c: bool) -> int { assert(g(if c { 1 } else { 2 }) == 1, \"m\"); return 0; }"));
+}
+
+UTEST(lower, if_value_in_the_initializer_of_a_for_is_evaluated_before_it)
+{
+    EXPECT_STREQ(
+        "{ let s: i32 = 0; let _z_value_0: i32; if c { _z_value_0 = 1; } else { _z_value_0 = 2; } "
+        "for (let i: i32 = _z_value_0; i < 6; i = i + 1) { s = s + i; } return s; }",
+        lowered(
+            "fn f(c: bool) -> int { let s = 0; "
+            "for (let i = if c { 1 } else { 2 }; i < 6; i = i + 1) { s = s + i; } return s; }"));
+}
+
+UTEST(lower, if_value_in_an_expression_lambda_is_lowered_in_its_body)
+{
+    EXPECT_STREQ(
+        "{ let g: fn(i32) -> i32 = (x) => { let _z_value_0: i32; "
+        "if x > 0 { _z_value_0 = x; } else { _z_value_0 = 0 - x; } return _z_value_0; }; return "
+        "g(n); }",
+        lowered(
+            "fn f(n: int) -> int { let g: fn(int) -> int = (x) => if x > 0 { x } else { 0 - x }; "
+            "return g(n); }"));
+}
+
+UTEST(lower, if_value_in_a_deferred_statement_is_lowered_in_it)
+{
+    EXPECT_STREQ("{ let t: i32 = 0; defer { let _z_value_0: i32; if c { _z_value_0 = 1; } else { "
+                 "_z_value_0 = 2; } "
+                 "t = t + _z_value_0; } return 0; }",
+                 lowered("fn f(c: bool) -> int { let t = 0; defer { t = t + (if c { 1 } else { 2 "
+                         "}); } return 0; }"));
 }

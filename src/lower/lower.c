@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "lower.h"
 #include "../parser/parser.h"
+#include "../analysis/drop_traits.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -18,6 +19,7 @@ typedef struct
 {
     ASTNode *head;
     ASTNode *tail;
+    int holds_drop; ///< One of them declares a variable whose value needs dropping.
 } Statements;
 
 static void append(Statements *list, ASTNode *stmt)
@@ -212,20 +214,54 @@ static void hoist_value(Lowering *l, ASTNode **slot, Statements *before)
     ASTNode *next = branching->next;
     lower_choice(l, branching, before);
     append(before, decl);
+    before->holds_drop |= type_needs_drop(l->ctx, decl->type_info);
     assign_in_branches(l, branching, ref);
     append(before, branching);
     ref->next = next;
     *slot = ref;
 }
 
-// Whether the expression `node` holds an `if` or `match` with a value that lower turns into
-// statements, anywhere in it (also where it runs only sometimes). Not inside a lambda: its body is
-// lowered on its own.
-static int contains_value(ASTNode *node)
+static int is_known_value_type(Type *t)
+{
+    return t && t->kind != TYPE_UNKNOWN && t->kind != TYPE_VOID;
+}
+
+// A value that no variable holds, used where it needs one: the receiver of a method, which takes
+// its address (`&_rval`, or a method called on a value that has none), or a value with Drop whose
+// field is read, which must be dropped once read.
+static int needs_variable(Lowering *l, ASTNode *node)
+{
+    switch (node->kind)
+    {
+    case NODE_EXPR_UNARY:
+        return node->unary.op == OP_ADDRESS_RVALUE &&
+               is_known_value_type(node->unary.operand->type_info);
+    case NODE_EXPR_MEMBER:
+        return !node->member.is_pointer_access && !expr_has_address(l->ctx, node->member.target) &&
+               is_known_value_type(node->member.target->type_info) &&
+               type_needs_drop(l->ctx, node->member.target->type_info);
+    case NODE_EXPR_CALL:
+        return node->call.callee && node->call.callee->kind == NODE_EXPR_MEMBER &&
+               node->call.callee->member.method && !node->call.callee->member.is_pointer_access &&
+               !expr_has_address(l->ctx, node->call.callee->member.target) &&
+               is_known_value_type(node->call.callee->member.target->type_info);
+    default:
+        return 0;
+    }
+}
+
+// Whether the expression `node` holds what lower turns into statements (an `if` or `match` with a
+// value, a value that needs a variable), anywhere in it (also where it runs only sometimes). Not
+// inside a lambda: its body is lowered on its own.
+static int needs_lowering(Lowering *l, ASTNode *node)
 {
     if (!node)
     {
         return 0;
+    }
+    if (needs_variable(l, node))
+    {
+        return 1;
     }
     switch (node->kind)
     {
@@ -233,42 +269,43 @@ static int contains_value(ASTNode *node)
     case NODE_MATCH:
         return has_value_type(node);
     case NODE_IMPLICIT_CONVERSION:
-        return contains_value(node->conversion.expr);
+        return needs_lowering(l, node->conversion.expr);
     case NODE_EXPR_BINARY:
-        return contains_value(node->binary.left) || contains_value(node->binary.right);
+        return needs_lowering(l, node->binary.left) || needs_lowering(l, node->binary.right);
     case NODE_EXPR_UNARY:
-        return contains_value(node->unary.operand);
+        return needs_lowering(l, node->unary.operand);
     case NODE_EXPR_CALL:
-        if (contains_value(node->call.callee))
+        if (needs_lowering(l, node->call.callee))
         {
             return 1;
         }
         for (ASTNode *arg = node->call.args; arg; arg = arg->next)
         {
-            if (contains_value(arg))
+            if (needs_lowering(l, arg))
             {
                 return 1;
             }
         }
         return 0;
     case NODE_EXPR_MEMBER:
-        return contains_value(node->member.target);
+        return needs_lowering(l, node->member.target);
     case NODE_EXPR_INDEX:
-        return contains_value(node->index.array) || contains_value(node->index.index);
+        return needs_lowering(l, node->index.array) || needs_lowering(l, node->index.index);
     case NODE_EXPR_CAST:
-        return contains_value(node->cast.expr);
+        return needs_lowering(l, node->cast.expr);
     case NODE_TERNARY:
-        return contains_value(node->ternary.cond) || contains_value(node->ternary.true_expr) ||
-               contains_value(node->ternary.false_expr);
+        return needs_lowering(l, node->ternary.cond) ||
+               needs_lowering(l, node->ternary.true_expr) ||
+               needs_lowering(l, node->ternary.false_expr);
     case NODE_TRY:
-        return contains_value(node->try_stmt.expr);
+        return needs_lowering(l, node->try_stmt.expr);
     case NODE_EXPR_ARRAY_LITERAL:
     case NODE_EXPR_TUPLE_LITERAL:
         for (ASTNode *e = node->kind == NODE_EXPR_ARRAY_LITERAL ? node->array_literal.elements
                                                                 : node->tuple_literal.elements;
              e; e = e->next)
         {
-            if (contains_value(e))
+            if (needs_lowering(l, e))
             {
                 return 1;
             }
@@ -277,7 +314,7 @@ static int contains_value(ASTNode *node)
     case NODE_EXPR_STRUCT_INIT:
         for (ASTNode *f = node->struct_init.fields; f; f = f->next)
         {
-            if (f->kind == NODE_FIELD_INIT && contains_value(f->var_decl.init_expr))
+            if (f->kind == NODE_FIELD_INIT && needs_lowering(l, f->var_decl.init_expr))
             {
                 return 1;
             }
@@ -339,6 +376,25 @@ static void lower_short_circuit(Lowering *l, ASTNode **slot, Statements *before)
     *slot = ref;
 }
 
+// Puts the value in `*slot` into a variable declared before the statement, which `*slot` reads.
+static void hold_in_variable(Lowering *l, ASTNode **slot, Statements *before)
+{
+    ASTNode *value = *slot;
+    char name[32];
+    snprintf(name, sizeof(name), "_z_value_%d", l->next_value++);
+    ASTNode *decl = make_node(NODE_VAR_DECL, value);
+    decl->var_decl.name = xstrdup(name);
+    decl->var_decl.type_info = value->type_info;
+    decl->type_info = value->type_info;
+    ASTNode *ref = reference_to(l, decl, value);
+    ref->next = value->next;
+    value->next = NULL;
+    decl->var_decl.init_expr = value;
+    append(before, decl);
+    before->holds_drop |= type_needs_drop(l->ctx, value->type_info);
+    *slot = ref;
+}
+
 // `c ? a : b` whose branches hold a value to lower is the `if` with a value it stands for.
 static void ternary_to_if(ASTNode *node)
 {
@@ -380,16 +436,31 @@ static void lower_expression(Lowering *l, ASTNode **slot, Statements *before)
         {
             lower_expression(l, &node->binary.right, before);
         }
-        else if (contains_value(node->binary.right))
+        else if (needs_lowering(l, node->binary.right))
         {
             lower_short_circuit(l, slot, before);
         }
         break;
     case NODE_EXPR_UNARY:
         lower_expression(l, &node->unary.operand, before);
+        if (needs_variable(l, node))
+        {
+            // `&_rval make()`: the address of a variable that holds it.
+            hold_in_variable(l, &node->unary.operand, before);
+            node->unary.op = OP_ADDRESS;
+            node->unary.owns_temp = 0;
+        }
         break;
     case NODE_EXPR_CALL:
-        lower_expression(l, &node->call.callee, before);
+        if (needs_variable(l, node))
+        {
+            lower_expression(l, &node->call.callee->member.target, before);
+            hold_in_variable(l, &node->call.callee->member.target, before);
+        }
+        else
+        {
+            lower_expression(l, &node->call.callee, before);
+        }
         for (ASTNode **arg = &node->call.args; *arg; arg = &(*arg)->next)
         {
             lower_expression(l, arg, before);
@@ -397,6 +468,10 @@ static void lower_expression(Lowering *l, ASTNode **slot, Statements *before)
         break;
     case NODE_EXPR_MEMBER:
         lower_expression(l, &node->member.target, before);
+        if (needs_variable(l, node))
+        {
+            hold_in_variable(l, &node->member.target, before);
+        }
         break;
     case NODE_EXPR_INDEX:
         lower_expression(l, &node->index.array, before);
@@ -407,7 +482,8 @@ static void lower_expression(Lowering *l, ASTNode **slot, Statements *before)
         break;
     case NODE_TERNARY:
         lower_expression(l, &node->ternary.cond, before);
-        if ((contains_value(node->ternary.true_expr) || contains_value(node->ternary.false_expr)) &&
+        if ((needs_lowering(l, node->ternary.true_expr) ||
+             needs_lowering(l, node->ternary.false_expr)) &&
             has_value_type(node))
         {
             ternary_to_if(node);
@@ -439,10 +515,9 @@ static void lower_expression(Lowering *l, ASTNode **slot, Statements *before)
         }
         break;
     case NODE_LAMBDA:
-        if (!node->lambda.is_expression)
-        {
-            lower_block(l, node->lambda.body);
-        }
+        // Its body runs when it is called: lowered on its own. The body of `(x) => e` is the
+        // block `{ return e; }`.
+        lower_block(l, node->lambda.body);
         break;
     default:
         break;
@@ -546,13 +621,23 @@ static void lower_statement(Lowering *l, ASTNode *stmt, Statements *before)
         lower_block(l, stmt);
         break;
     case NODE_WHILE:
-        if (contains_value(stmt->while_stmt.condition))
+        if (needs_lowering(l, stmt->while_stmt.condition))
         {
             lower_loop_condition(l, stmt);
         }
         lower_block(l, stmt->while_stmt.body);
         break;
     case NODE_FOR:
+        // The initializer runs once, before the loop; the condition and the step run on every
+        // turn, and are left to codegen.
+        if (stmt->for_stmt.init && stmt->for_stmt.init->kind == NODE_VAR_DECL)
+        {
+            lower_expression(l, &stmt->for_stmt.init->var_decl.init_expr, before);
+        }
+        else if (stmt->for_stmt.init)
+        {
+            lower_expression(l, &stmt->for_stmt.init, before);
+        }
         lower_block(l, stmt->for_stmt.body);
         break;
     case NODE_FOR_RANGE:
@@ -561,14 +646,58 @@ static void lower_statement(Lowering *l, ASTNode *stmt, Statements *before)
     case NODE_LOOP:
         lower_block(l, stmt->loop_stmt.body);
         break;
-    case NODE_DEFER:
     case NODE_ASSERT:
     case NODE_EXPECT:
+        // The condition always runs; the message only when it fails, so it is left as it is.
+        lower_expression(l, &stmt->assert_stmt.condition, before);
+        break;
+    case NODE_DEFER:
+        // It runs when the scope ends: what it needs goes inside it, not before it.
+        lower_block(l, stmt->defer_stmt.stmt);
         break;
     default:
         lower_expression(l, (ASTNode **)&stmt, before);
         break;
     }
+}
+
+// The variables in `before` that hold a value with Drop live until the end of the statement
+// `stmt` (at `*link`), as the values they hold would: the statement and they go into a block of
+// their own. A declaration stays outside it, and the block assigns it:
+//
+//     let x = make().a;   ->   let x: int; { let _z_value_0: D = make(); x = _z_value_0.a; }
+//
+// Returns the last node that takes the place of `stmt` in its list.
+static ASTNode *scope_to_statement(Lowering *l, ASTNode **link, ASTNode *stmt, Statements *before)
+{
+    ASTNode *next = stmt->next;
+    ASTNode *declared = NULL;
+    if (stmt->kind == NODE_VAR_DECL && stmt->var_decl.init_expr)
+    {
+        ASTNode *init = stmt->var_decl.init_expr;
+        if (!stmt->var_decl.type_info)
+        {
+            stmt->var_decl.type_info = init->type_info;
+        }
+        stmt->type_info = stmt->var_decl.type_info;
+        stmt->var_decl.init_expr = NULL;
+        declared = stmt;
+        stmt = assignment(reference_to(l, declared, init), init);
+    }
+    append(before, stmt);
+    ASTNode *scope = make_node(NODE_BLOCK, stmt);
+    scope->block.statements = before->head;
+    scope->next = next;
+    if (declared)
+    {
+        declared->next = scope;
+        *link = declared;
+    }
+    else
+    {
+        *link = scope;
+    }
+    return scope;
 }
 
 // Lowers each statement of `block` (a NODE_BLOCK, or a single statement as the body of a branch
@@ -602,7 +731,12 @@ static void lower_block(Lowering *l, ASTNode *block)
         ASTNode *stmt = *link;
         Statements before = {0};
         lower_statement(l, stmt, &before);
-        if (before.head)
+        // A static keeps its name past the statement: it cannot go into a block.
+        if (before.holds_drop && !(stmt->kind == NODE_VAR_DECL && stmt->var_decl.is_static))
+        {
+            stmt = scope_to_statement(l, link, stmt, &before);
+        }
+        else if (before.head)
         {
             before.tail->next = stmt;
             *link = before.head;
