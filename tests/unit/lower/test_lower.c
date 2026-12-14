@@ -137,7 +137,8 @@ static void print_expression(Printed *out, ASTNode *node)
             print_expression(out, e);
             put(out, e->next ? ", " : "");
         }
-        put(out, ")");
+        // A tuple of one element, as a reader tells it from parentheses: `(a,)`.
+        put(out, node->tuple_literal.elements && !node->tuple_literal.elements->next ? ",)" : ")");
         break;
     case NODE_LAMBDA:
         put(out, "(");
@@ -366,6 +367,26 @@ static const char *lowered_instance_method(const char *src, const char *name)
         }
     }
     return "<no instance method>";
+}
+
+// Analyzes and lowers `src`, and prints the return type of its function `f` and its body.
+static const char *lowered_with_return_type(const char *src)
+{
+    memset(&printed, 0, sizeof(printed));
+    ASTNode *root = analyze_source(src);
+    if (!root)
+    {
+        return "<analysis failed>";
+    }
+    lower_program(parse_source_context(), root);
+    ASTNode *f = function_named(root, "f");
+    if (!f)
+    {
+        return "<no function f>";
+    }
+    put(&printed, "-> %s ", type_to_string(f->func.ret_type_info));
+    print_block(&printed, f->func.body);
+    return printed.text;
 }
 
 UTEST(lower, if_value_of_a_let_is_assigned_in_each_branch)
@@ -705,4 +726,32 @@ UTEST(lower, method_of_an_instance_of_a_generic_impl_is_lowered)
                                          "let x = if self.big { 10 } else { 1 }; return x; } } "
                                          "fn f(h: H<int>) -> int { return h.pick(); }",
                                          "pick"));
+}
+
+UTEST(lower, function_returning_an_array_returns_a_tuple_holding_it)
+{
+    EXPECT_STREQ(
+        "-> Tuple__int32_t_3_ { let a: i32[3] = [1, 2, 3]; return (a,); }",
+        lowered_with_return_type("fn f() -> int[3] { let a: int[3] = [1, 2, 3]; return a; }"));
+}
+
+UTEST(lower, array_literal_returned_by_a_function_goes_into_the_tuple)
+{
+    EXPECT_STREQ("-> Tuple__int32_t_2_ { return ([n, n],); }",
+                 lowered_with_return_type("fn f(n: int) -> int[2] { return [n, n]; }"));
+}
+
+UTEST(lower, call_of_a_function_returning_an_array_reads_the_array_from_the_tuple)
+{
+    EXPECT_STREQ("{ let v: i32[2] = g().0; return v[0] + g().0[1]; }",
+                 lowered("fn g() -> int[2] { return [3, 4]; } "
+                         "fn f() -> int { let v = g(); return v[0] + g()[1]; }"));
+}
+
+UTEST(lower, method_returning_an_array_is_read_from_the_tuple_too)
+{
+    EXPECT_STREQ("{ return P__pair(&p).0[1]; }",
+                 lowered("struct P { a: int; } "
+                         "impl P { fn pair(self) -> int[2] { return [self.a, self.a + 1]; } } "
+                         "fn f(p: P) -> int { return p.pair()[1]; }"));
 }

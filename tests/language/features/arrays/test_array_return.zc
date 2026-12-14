@@ -1,0 +1,72 @@
+// features/arrays: a function returns a fixed-size array by value. The caller gets a copy, which
+// it can store, index, pass on or read inside an f-string.
+
+struct Point {
+    x: int;
+    y: int;
+}
+
+struct Grid {
+    cells: int[3];
+}
+
+impl Grid {
+    fn copy_of_cells(self) -> int[3] {
+        return self.cells;
+    }
+}
+
+fn count_from(n: int) -> int[3] {
+    let out: int[3] = [n, n + 1, n + 2];
+    return out;
+}
+
+fn twice(n: int) -> int[2] {
+    return [n, n];
+}
+
+fn corners() -> Point[2] {
+    return [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }];
+}
+
+fn sum(values: int[3]) -> int {
+    return values[0] + values[1] + values[2];
+}
+
+fn pair_of<T>(value: T) -> T[2] {
+    return [value, value];
+}
+
+test "a returned array can be stored, assigned and indexed" {
+    let a = count_from(1);
+    let b: int[3] = count_from(5);
+    let c: int[3];
+    c = count_from(7);
+    assert(a[2] == 3, "a[2]");
+    assert(b[0] == 5, "b[0]");
+    assert(c[1] == 8, "c[1]");
+    assert(count_from(10)[2] == 12, "indexed call");
+    assert(twice(4)[1] == 4, "literal returned");
+}
+
+test "a returned array is a copy" {
+    let g = Grid { cells: [1, 2, 3] };
+    let copy = g.copy_of_cells();
+    copy[0] = 100;
+    assert(g.cells[0] == 1, "the struct keeps its cells");
+    assert(g.copy_of_cells()[2] == 3, "method call indexed");
+}
+
+test "a returned array can be passed on and read in an f-string" {
+    assert(sum(count_from(1)) == 6, "passed as an argument");
+    let text = f"{count_from(2)[1]}";
+    assert(text == "3", "read in an f-string");
+}
+
+test "arrays of structs and of a generic type are returned" {
+    let points = corners();
+    assert(points[1].y == 4, "points[1].y");
+    assert(corners()[0].x == 1, "indexed call of structs");
+    let pair = pair_of<int>(9);
+    assert(pair[0] + pair[1] == 18, "generic");
+}

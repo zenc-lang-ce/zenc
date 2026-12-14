@@ -1,36 +1,17 @@
 # The cells of tests/scripts/run_value_matrix.py that are not ok, with their status.
 # Every cell not listed here must be ok. Rewrite with:
 #   UPDATE=1 tests/scripts/run_value_matrix.py
-C-FAIL array/block/return
 C-FAIL array/block/tuple_element
 rejected array/block/variant_payload
-C-FAIL array/call/argument
-C-FAIL array/call/array_element
-C-FAIL array/call/assign
-C-FAIL array/call/let
-C-FAIL array/call/let_infer
-C-FAIL array/call/match_arm
-C-FAIL array/call/member
-C-FAIL array/call/return
-C-FAIL array/call/struct_field
-C-FAIL array/call/ternary_branch
-C-FAIL array/call/tuple_element
 rejected array/call/variant_payload
-C-FAIL array/element/return
 rejected array/element/variant_payload
-C-FAIL array/field/return
 rejected array/field/variant_payload
-C-FAIL array/if/return
 C-FAIL array/if/tuple_element
 rejected array/if/variant_payload
-C-FAIL array/literal/return
 rejected array/literal/variant_payload
-C-FAIL array/match/return
 C-FAIL array/match/tuple_element
 rejected array/match/variant_payload
-C-FAIL array/param/return
 rejected array/param/variant_payload
-C-FAIL array/ternary/return
 rejected array/ternary/ternary_branch
 C-FAIL array/ternary/tuple_element
 rejected array/ternary/variant_payload
@@ -45,7 +26,6 @@ C-FAIL array/try/struct_field
 C-FAIL array/try/ternary_branch
 C-FAIL array/try/tuple_element
 rejected array/try/variant_payload
-C-FAIL array/variable/return
 rejected array/variable/variant_payload
 rejected drop/block/tuple_element
 rejected drop/element/argument

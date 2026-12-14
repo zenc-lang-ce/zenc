@@ -840,6 +840,91 @@ static void lower_block(Lowering *l, ASTNode *block)
     }
 }
 
+// C cannot return an array: a function that returns a fixed-size array returns, in C, a tuple of
+// one element holding it. Its `return e` becomes `return (e,)` and each call `g()` becomes
+// `g().0`, so code generation copies the array as it copies any array in a tuple.
+
+static int is_fixed_size_array(Type *t)
+{
+    t = resolve_alias(t);
+    return t && t->kind == TYPE_ARRAY && t->array_size > 0;
+}
+
+static Type *tuple_holding(Lowering *l, Type *array)
+{
+    Type **elements = xmalloc(sizeof(Type *));
+    elements[0] = array;
+    Type *tuple = type_new_tuple(elements, 1);
+    register_tuple(l->ctx, tuple);
+    return tuple;
+}
+
+static void return_arrays_in_tuples(Lowering *l, ASTNode **slot, Type *returned);
+
+// `returned` is the tuple the function of `*slot` returns, or NULL when it returns no array.
+static void return_array_in_tuple(Lowering *l, ASTNode **slot, Type *returned)
+{
+    ASTNode *node = *slot;
+    // A lambda returns from its own body: a `return` there is not the function's.
+    Type *inside = node->kind == NODE_LAMBDA ? NULL : returned;
+    ASTChildren children = ast_children(node);
+    for (int i = 0; i < children.count; i++)
+    {
+        return_arrays_in_tuples(l, children.slots[i], inside);
+    }
+    if (node->kind == NODE_EXPR_FSTRING)
+    {
+        for (ASTNode *part = node->fstring.parts; part; part = part->next)
+        {
+            return_arrays_in_tuples(l, &part->fstring_part.expr, inside);
+        }
+    }
+
+    if (node->kind == NODE_RETURN && returned && node->ret.value)
+    {
+        ASTNode *tuple = make_node(NODE_EXPR_TUPLE_LITERAL, node->ret.value);
+        tuple->tuple_literal.elements = node->ret.value;
+        tuple->type_info = returned;
+        node->ret.value = tuple;
+    }
+    else if (node->kind == NODE_EXPR_CALL && is_fixed_size_array(node->type_info))
+    {
+        ASTNode *element = make_node(NODE_EXPR_MEMBER, node);
+        element->member.target = node;
+        element->member.field = "0";
+        element->type_info = node->type_info;
+        element->next = node->next;
+        node->next = NULL;
+        node->type_info = tuple_holding(l, node->type_info);
+        *slot = element;
+    }
+}
+
+static void return_arrays_in_tuples(Lowering *l, ASTNode **slot, Type *returned)
+{
+    for (; *slot; slot = &(*slot)->next)
+    {
+        return_array_in_tuple(l, slot, returned);
+    }
+}
+
+// Lowers the body of the function `fn` and, when it returns a fixed-size array, makes it return a
+// tuple holding it.
+static void lower_function(Lowering *l, ASTNode *fn)
+{
+    lower_block(l, fn->func.body);
+    Type *returned = NULL;
+    if (is_fixed_size_array(fn->func.ret_type_info))
+    {
+        returned = tuple_holding(l, fn->func.ret_type_info);
+        fn->func.ret_type_info = returned;
+    }
+    if (fn->func.body)
+    {
+        return_arrays_in_tuples(l, &fn->func.body, returned);
+    }
+}
+
 static int visit_module(Lowering *l, ASTNode *root)
 {
     for (int i = 0; i < l->visited_count; i++)
@@ -878,7 +963,7 @@ static void lower_declarations(Lowering *l, ASTNode *node)
             }
             break;
         case NODE_FUNCTION:
-            lower_block(l, node->func.body);
+            lower_function(l, node);
             break;
         case NODE_IMPL:
             lower_declarations(l, node->impl.methods);
@@ -888,6 +973,7 @@ static void lower_declarations(Lowering *l, ASTNode *node)
             break;
         case NODE_TEST:
             lower_block(l, node->test_stmt.body);
+            return_arrays_in_tuples(l, &node->test_stmt.body, NULL);
             break;
         default:
             break;
