@@ -1,5 +1,6 @@
 // features/memory: assigning a new value to a variable of a type with Drop drops the old value
-// first, in C as with --cpp; a moved-out variable is not dropped again when assigned.
+// first, in C as with --cpp; a moved-out variable is not dropped again when assigned, nor is one
+// declared without a value.
 
 struct Res {
     id: int;
@@ -42,6 +43,37 @@ test "assigning to a moved-out local drops nothing" {
         assert(drops == 1, "nothing to drop");
     }
     assert(drops == 2 && last == 4, "new value dropped at the end");
+}
+
+test "assigning to a local declared without a value drops nothing" {
+    drops = 0;
+    {
+        let r: Res;
+        r = Res { id: 5 };
+        assert(drops == 0, "no old value to drop");
+        r = Res { id: 6 };
+        assert(drops == 1 && last == 5, "the first value dropped");
+    }
+    assert(drops == 2 && last == 6, "new value dropped at the end");
+}
+
+test "a local declared without a value and never assigned is not dropped" {
+    drops = 0;
+    {
+        let r: Res;
+    }
+    assert(drops == 0, "nothing to drop");
+}
+
+test "a local assigned in one branch only is dropped when it was assigned" {
+    drops = 0;
+    for i in 0..2 {
+        let r: Res;
+        if i == 1 {
+            r = Res { id: 7 };
+        }
+    }
+    assert(drops == 1 && last == 7, "only the assigned value dropped");
 }
 
 test "assigning to a global drops the old value" {

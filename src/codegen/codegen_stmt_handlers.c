@@ -459,9 +459,11 @@ static const char *var_decl_name(ParserContext *ctx, ASTNode *node)
 }
 
 // Declares the drop flag of the local `node` and defers `stmt`, which drops it if the flag is set.
+// A local declared without a value holds none until it is assigned, as a global (emit_global).
 static void push_local_drop(ParserContext *ctx, ASTNode *node, char *stmt)
 {
-    EMIT(ctx, "int __z_drop_flag_%s = 1;\n", var_decl_name(ctx, node));
+    EMIT(ctx, "int __z_drop_flag_%s = %d;\n", var_decl_name(ctx, node),
+         node->var_decl.init_expr ? 1 : 0);
     ASTNode *defer_node = xmalloc(sizeof(ASTNode));
     defer_node->kind = NODE_RAW_STMT;
     defer_node->token = node->token;

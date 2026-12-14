@@ -26,6 +26,9 @@ This new release brings breaking changes to the language:
 - A `for` over an array or a slice visits its elements by index and no longer imports `std/slice.zc`. An element is copied out as `let x = items[i];` copies it: one that implements `Drop` (a `String`, a struct with `impl Drop`) is the error "Cannot move out of an index expression"; iterate by address instead, `for x in &items`. Such a loop dropped each copy and then the array dropped the element again, which crashed with `String`. `for x in &items` works for arrays and slices, where it was the error "No method 'iter_ref'", and one inside another no longer warns that `__it` or `__opt` hides a previous declaration.
 - An error inside a loop is reported once. "No method", "Too few arguments" and "Cannot move out of an index expression" appeared twice, once per check of the loop's body.
 
+### Fixes
+- Assigning to a local of a type with `Drop` declared without a value (`let r: Res; r = Res { id: 1 };`) drops nothing: it holds no value yet. It dropped a zeroed value that was never made, so a program that counts its drops counted one too many.
+
 ## 0.5.3 (WIP)
 
 ### Fixes
