@@ -784,7 +784,7 @@ typedef struct
     GenericParameterUse *generic_parameter_uses;
     GenericImplTemplate *impls;
     GenericFuncTemplate *functions;
-    ASTNode *implicit_imports; ///< The std modules the parser imports by itself (std/slice.zc).
+    ASTNode *implicit_imports; ///< The std modules the parser imports by itself (std/prelude.zc).
 } ParseMarks;
 
 static ParseMarks parse_marks(void)
@@ -1207,7 +1207,7 @@ static TypeUsage *unknown_types_of(ProjectFile *pf, ParseMarks before)
 static void index_imported_modules(ASTNode *nodes, ParseMarks before, int depth);
 
 // The modules that the parse whose marks are `before` imported without an import of the program
-// (the parser loads std/slice.zc for a `for` over an array): they are no nodes of any AST.
+// (std/prelude.zc, which every program reads): they are no nodes of any AST.
 static void index_implicit_imports(ParseMarks before)
 {
     for (ASTNode *n = g_project->ctx->implicit_std_imports; n && n != before.implicit_imports;

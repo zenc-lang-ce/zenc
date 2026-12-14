@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [ "main" ]
+    # next/<version> takes pushes as well as pull requests: test what lands there either way.
+    branches: [ "main", "next/**" ]
     tags: [ "v*" ]
   # Every pull request, whatever its base: one stacked on another PR, or aimed at a next/<version>
   # branch, must be tested too. When the PR below is merged, GitHub moves the base of the one on

@@ -1,0 +1,106 @@
+// A `for` over an array or a slice visits each element by its index: by value, by address with
+// `&`, with the index of `for i, x in`, and needs no import of std/slice.zc. A slice that a call
+// gives is read once.
+struct Point {
+    x: int;
+    y: int;
+}
+
+struct Bag {
+    items: [int; 3];
+}
+
+impl Bag {
+    fn sum(self) -> int {
+        let total = 0;
+        for item in self.items {
+            total = total + item;
+        }
+        return total;
+    }
+}
+
+let calls = 0;
+
+fn counted(values: [int]) -> [int] {
+    calls = calls + 1;
+    return values;
+}
+
+fn total_of(values: [int]) -> int {
+    let total = 0;
+    for v in values {
+        total = total + v;
+    }
+    return total;
+}
+
+test "for_over_an_array_and_a_slice" {
+    let numbers = [1, 2, 3, 4];
+    let total = 0;
+    for n in numbers {
+        total = total + n;
+    }
+    assert(total == 10, "every element of the array");
+    assert(total_of(numbers) == 10, "every element of the slice");
+    let empty: [int] = [];
+    for _never in empty {
+        assert(false, "an empty slice has no elements");
+    }
+    let literal_total = 0;
+    for v in [5, 6] {
+        literal_total = literal_total + v;
+    }
+    assert(literal_total == 11, "an array literal");
+    let b = Bag{items: [1, 2, 3]};
+    assert(b.sum() == 6, "an array field");
+}
+
+test "for_with_index_break_and_continue" {
+    let numbers = [10, 20, 30, 40];
+    let seen = 0;
+    let last_index = -1;
+    for i, n in numbers {
+        if n == 20 {
+            continue;
+        }
+        if n == 40 {
+            break;
+        }
+        seen = seen + n;
+        last_index = i;
+    }
+    assert(seen == 40, "10 and 30");
+    assert(last_index == 2, "the index of 30");
+}
+
+test "for_by_address" {
+    let points = [Point{x: 1, y: 2}, Point{x: 3, y: 4}];
+    for p in &points {
+        p.x = p.x * 10;
+    }
+    assert(points[0].x == 10 && points[1].x == 30, "each element changed through its address");
+    let view: [Point] = points;
+    let ys = 0;
+    for i, p in &view {
+        ys = ys + p.y * (i + 1);
+    }
+    assert(ys == 10, "2 * 1 + 4 * 2");
+}
+
+test "for_inside_for_and_a_slice_from_a_call" {
+    let grid = [[1, 2], [3, 4]];
+    let total = 0;
+    for row in grid {
+        for v in row {
+            total = total + v;
+        }
+    }
+    assert(total == 10, "every element of every row");
+    let numbers = [1, 2, 3];
+    let sum = 0;
+    for v in counted(numbers) {
+        sum = sum + v;
+    }
+    assert(sum == 6 && calls == 1, "the call is made once");
+}
