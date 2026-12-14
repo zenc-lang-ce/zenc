@@ -18,6 +18,7 @@ This new release brings breaking changes to the language:
 - A `test` block no longer imports `std/test.zc`: `expect_eq`, `expect_ne` and `expect_approx_eq` need `import "std/test.zc"`, as in Zig and Odin. `assert` is part of the language and needs no import. A program that defines its own `expect_eq` builds: the block imported `std/test.zc` anyway, and the C compiler rejected the two definitions.
 - `Drop`, `Copy` and `Clone` come from `std/prelude.zc`, which every program reads before its own: they need no import. Implementing one of them no longer imports `std/mem.zc`, so a program that uses `Box` or another name of `std/mem.zc` without importing it gets "Unknown generic Box": add `import "std/mem.zc"`.
 - A lambda whose parameters take their types from its context (`let f: fn(int) -> string = x => x * 2;`, an argument, a `return`) has a body of known type: `zc check` reports a value that does not fit the return type. The body had no type, so any value was accepted.
+- A system header imported with quotes (`import "math.h"`, `import "math.h" as m`, `include "ctype.h"`) is read as `include <math.h>` is: its functions have their return types (`sqrt(x)` is an `f64`), and `zc check` reports a use where the type does not fit. They had no type, and without an alias the call was the error "Undefined function".
 
 ## 0.5.3 (WIP)
 

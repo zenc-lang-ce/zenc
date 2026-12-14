@@ -1,0 +1,20 @@
+   Compiling tests/compiler/diagnostics_output/err_quoted_system_header_types.zc...
+error: Type mismatch: expected 'string', but found 'c_int'
+  --> tests/compiler/diagnostics_output/err_quoted_system_header_types.zc:8:9
+   |
+8  |     let _upper: string = toupper(97);
+   |         ^ here
+   |
+   = help: Check if you need an explicit cast
+   = help: Ensure the types match exactly (no implicit conversions for strict types)
+error: Type mismatch: expected 'string', but found 'c_int'
+  --> tests/compiler/diagnostics_output/err_quoted_system_header_types.zc:9:9
+   |
+9  |     let _lower: string = ct::tolower(65);
+   |         ^ here
+   |
+   = help: Check if you need an explicit cast
+   = help: Ensure the types match exactly (no implicit conversions for strict types)
+     error: semantic analysis found 2 errors
+       Check failed with 2 errors
+[exit 1]
