@@ -903,12 +903,6 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
                 {
                     acc = type_impl_name(ctx->current_impl_target);
                 }
-#if FF_COMPATIBILITY_0_5
-                if (!generic_type)
-                {
-                    generic_type = compat_slice_from_name(ctx, acc, t);
-                }
-#endif
                 // A type imported one by one, or in a module its own type.
                 char *type_name = type_declaration_name(ctx, acc);
                 char *struct_name = type_name ? type_name : acc;

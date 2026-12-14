@@ -71,24 +71,6 @@ ASTNode *parse_arrow_lambda_single(ParserContext *ctx, Lexer *l, Token param,
         }
     }
 
-#if FF_COMPATIBILITY_0_5
-    // The body may have given the parameter a type (`x => x * 2`: see parse_expr_prec_impl).
-    ZenSymbol *sym = find_symbol_entry(ctx, param_name);
-    if (sym && sym->type_info && sym->type_info->kind != TYPE_UNKNOWN)
-    {
-        t->args[0] = sym->type_info;
-    }
-    else
-    {
-        t->args[0] = type_new(TYPE_UNKNOWN);
-
-        if (sym)
-        {
-            sym->type_info = t->args[0]; // Bind AST node type implicitly!
-        }
-    }
-#endif
-
     lambda->lambda.is_expression = 1;
     if (ctx->known_generics_count == 0)
     {

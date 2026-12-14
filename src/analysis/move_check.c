@@ -404,7 +404,7 @@ void check_path_validity(TypeChecker *tc, const char *path, Token t)
         hints[hint_count++] = "This type owns resources and cannot be implicitly copied";
         hints[hint_count++] = "Consider using a reference ('&') to borrow the value instead";
         hints[hint_count] = NULL;
-        tc_move_error_with_hints(tc, t, msg, hints, known && !same_place ? &note : NULL);
+        tc_error(tc, t, msg, hints, known && !same_place ? &note : NULL);
     }
 }
 

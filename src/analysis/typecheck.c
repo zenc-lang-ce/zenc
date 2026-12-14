@@ -472,7 +472,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
     RECURSION_GUARD_TOKEN(tc->pctx, node->token, );
     if (depth > 1024)
     {
-        tc_error(tc, node->token, "Expression too deep");
+        tc_error(tc, node->token, "Expression too deep", NULL, NULL);
         RECURSION_EXIT(tc->pctx);
         return;
     }
@@ -583,7 +583,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
 
             if (func_is_void && node->ret.value)
             {
-                tc_error(tc, node->token, "Return with value in void function");
+                tc_error(tc, node->token, "Return with value in void function", NULL, NULL);
             }
             else if (!func_is_void && !node->ret.value)
             {
@@ -591,7 +591,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                 const char *rule = tc->pctx->config->misra_mode ? "MISRA Rule 2.1: " : "";
                 snprintf(msg, sizeof(msg), "%sReturn without value in function returning '%s'",
                          rule, ret_type);
-                tc_error(tc, node->token, msg);
+                tc_error(tc, node->token, msg, NULL, NULL);
             }
             else if (node->ret.value && ret_type_info)
             {
@@ -630,8 +630,8 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                      cond_type->kind != TYPE_POINTER && cond_type->kind != TYPE_STRING)
             {
                 const char *hints[] = {"If conditions must be boolean, integer, or pointer", NULL};
-                tc_error_with_hints(tc, node->if_stmt.condition->token,
-                                    "Condition must be a truthy type", hints);
+                tc_error(tc, node->if_stmt.condition->token, "Condition must be a truthy type",
+                         hints, NULL);
             }
         }
 
@@ -779,7 +779,8 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                         mcase->match_case.body->block.statements)
                     {
                         tc_error(tc, mcase->token,
-                                 "MISRA Rule 16.3: match case must end in break or return");
+                                 "MISRA Rule 16.3: match case must end in break or return", NULL,
+                                 NULL);
                     }
 
                     if (!tc->is_unreachable)
@@ -818,8 +819,8 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                 {
                     const char *hints[] = {"Add a default '_' case to handle all possibilities",
                                            NULL};
-                    tc_error_with_hints(tc, node->token,
-                                        "Match may not be exhaustive (no default case)", hints);
+                    tc_error(tc, node->token, "Match may not be exhaustive (no default case)",
+                             hints, NULL);
                 }
                 else if (strcmp(missing, "_") != 0)
                 {
@@ -827,7 +828,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                     snprintf(msg, sizeof(msg), "Match is not exhaustive: missing variant '%s'",
                              missing);
                     const char *hints[] = {"Add a case for it, or a default '_' case", NULL};
-                    tc_error_with_hints(tc, node->token, msg, hints);
+                    tc_error(tc, node->token, msg, hints, NULL);
                 }
             }
 
@@ -971,7 +972,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
             if (!is_integer_type(node->index.index->type_info))
             {
                 const char *hints[] = {"Array indices must be integers", NULL};
-                tc_error_with_hints(tc, node->index.index->token, "Non-integer array index", hints);
+                tc_error(tc, node->index.index->token, "Non-integer array index", hints, NULL);
             }
         }
         break;
@@ -1010,8 +1011,8 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                     const char *hints[] = {
                         "Dereference it first: `(*p)?.field` tests the pointer `p` points to",
                         NULL};
-                    tc_ctrl_flow_error(tc, node->token,
-                                       "'?.' on a pointer to a pointer is not supported", hints);
+                    tc_error(tc, node->token, "'?.' on a pointer to a pointer is not supported",
+                             hints, NULL);
                 }
             }
             // An opaque alias shows its fields in the file that defines it.
@@ -1106,7 +1107,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                     snprintf(msg, sizeof(msg), "'%s' has no field or method '%s'", t_str,
                              node->member.field);
                     // The C compiler would reject the member too: a build stops here.
-                    tc_error_stopping_build(tc, node->token, msg, NULL, NULL);
+                    tc_error(tc, node->token, msg, NULL, NULL);
                     node->type_info = type_new_unknown(UNKNOWN_REPORTED);
                 }
             }
@@ -1161,8 +1162,8 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
             {
                 const char *hints[] = {
                     "Assert/expect conditions must be boolean, integer, or pointer", NULL};
-                tc_error_with_hints(tc, node->assert_stmt.condition->token,
-                                    "Assert/expect condition must be a truthy type", hints);
+                tc_error(tc, node->assert_stmt.condition->token,
+                         "Assert/expect condition must be a truthy type", hints, NULL);
             }
         }
         // A message that interpolates is code too: its expressions are checked.
@@ -1223,7 +1224,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                 {
                     const char *hints[] = {"Pointer-to-small-integer casts may lose address bits",
                                            NULL};
-                    tc_error_with_hints(tc, node->token, "Potentially unsafe pointer cast", hints);
+                    tc_error(tc, node->token, "Potentially unsafe pointer cast", hints, NULL);
                 }
             }
             mark_type_as_used(tc, target_type);
@@ -1278,7 +1279,8 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
             }
             else if (t->kind != TYPE_BOOL && !is_integer_type(t) && t->kind != TYPE_POINTER)
             {
-                tc_error(tc, node->ternary.cond->token, "Ternary condition must be truthy");
+                tc_error(tc, node->ternary.cond->token, "Ternary condition must be truthy", NULL,
+                         NULL);
             }
         }
         // Validate branch compatibility
@@ -1320,7 +1322,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                     snprintf(msg, sizeof(msg), "Undefined output variable in inline assembly: '%s'",
                              node->asm_stmt.outputs[i]);
                 }
-                tc_error(tc, node->token, msg);
+                tc_error(tc, node->token, msg, NULL, NULL);
             }
             else if (sym->type_info)
             {
@@ -1348,7 +1350,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                     snprintf(msg, sizeof(msg), "Undefined input variable in inline assembly: '%s'",
                              node->asm_stmt.inputs[i]);
                 }
-                tc_error(tc, node->token, msg);
+                tc_error(tc, node->token, msg, NULL, NULL);
             }
             else if (sym->type_info)
             {
@@ -1365,7 +1367,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
             snprintf(msg, sizeof(msg),
                      "Unsupported register size is required in inline assembly: %i bits",
                      node->asm_stmt.register_size);
-            tc_error(tc, node->token, msg);
+            tc_error(tc, node->token, msg, NULL, NULL);
         }
         break;
     case NODE_LAMBDA:
@@ -1760,8 +1762,6 @@ int check_program_since(ParserContext *ctx, ASTNode *root, ASTNode *instantiatio
 {
     TypeChecker tc = {0};
     tc.pctx = ctx;
-    // `zc build` reports type errors as warnings in 0.5, except under --misra (use_typecheck).
-    tc.type_errors_as_warnings = !ctx->config->mode_check && !ctx->config->use_typecheck;
     ctx->current_scope = ctx->global_scope;
 
     if (!ctx->move_state)
@@ -1782,9 +1782,7 @@ int check_program_since(ParserContext *ctx, ASTNode *root, ASTNode *instantiatio
         ctx->move_state = NULL;
     }
 
-    // The whole-program MISRA audits ran in `zc check` only; in 0.5 `zc build` keeps not running
-    // them.
-    if (tc.pctx->config->misra_mode && !tc.type_errors_as_warnings)
+    if (tc.pctx->config->misra_mode)
     {
         misra_audit_unused_symbols(tc.pctx, &tc);
         misra_audit_block_scope(tc.pctx, &tc);
@@ -1793,10 +1791,6 @@ int check_program_since(ParserContext *ctx, ASTNode *root, ASTNode *instantiatio
 
     if (ctx->compiler->error_count > 0)
     {
-        if (tc.type_errors_as_warnings)
-        {
-            return 1; // A build reports its errors as it always did, without this summary.
-        }
         fprintf(stderr,
                 COLOR_BOLD COLOR_RED "     error" COLOR_RESET
                                      ": semantic analysis found %d error%s\n",

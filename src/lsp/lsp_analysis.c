@@ -104,11 +104,10 @@ void lsp_diagnose_consumer(void *data, const ZenDiagnostic *d)
     }
     char hints[MAX_PATH_LEN];
     str_join(hints, sizeof(hints), d->hints, "\n");
-    const char *transition = diag_transition_text(d->transition);
-    // The message, its hints, what 0.6 changes and the text around them.
+    // The message, its hints and the text around them.
     char msg[MAX_ERROR_MSG_LEN + sizeof(hints) + 128];
-    snprintf(msg, sizeof(msg), "%s%s%s%s%s%s", d->message, hints[0] ? " (Suggestion: " : "", hints,
-             hints[0] ? ")" : "", transition ? "\n" : "", transition ? transition : "");
+    snprintf(msg, sizeof(msg), "%s%s%s%s", d->message, hints[0] ? " (Suggestion: " : "", hints,
+             hints[0] ? ")" : "");
     diagnostic_list_add(data, d->token, d->is_error ? LSP_SEVERITY_ERROR : LSP_SEVERITY_WARNING,
                         msg, d->id);
 }

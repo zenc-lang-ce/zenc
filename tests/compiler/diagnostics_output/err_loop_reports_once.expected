@@ -1,0 +1,41 @@
+   Compiling tests/compiler/diagnostics_output/err_loop_reports_once.zc...
+error: No method 'nope' on 'P'
+  --> tests/compiler/diagnostics_output/err_loop_reports_once.zc:28:11
+   |
+28 |         p.nope();
+   |           ^ here
+   |
+error: Too few arguments: 'one' expects at least 1, got 0
+  --> tests/compiler/diagnostics_output/err_loop_reports_once.zc:29:18
+   |
+29 |         let _y = one();
+   |                  ^ here
+   |
+   = help: Check the function signature for required parameters
+error: Type mismatch: expected 'i32', but found 'f64'
+  --> tests/compiler/diagnostics_output/err_loop_reports_once.zc:30:13
+   |
+30 |         let _z: int = 2.5;
+   |             ^ here
+   |
+   = help: Check if you need an explicit cast
+   = help: Ensure the types match exactly (no implicit conversions for strict types)
+error: Cannot move out of an index expression
+  --> tests/compiler/diagnostics_output/err_loop_reports_once.zc:31:18
+   |
+31 |         let _e = rs[i];
+   |                  ^ here
+   |
+   = help: Cannot move an element out of an array or slice.
+error: Use of moved value 'r'
+  --> tests/compiler/diagnostics_output/err_loop_reports_once.zc:32:14
+   |
+32 |         take(r);
+   |              ^ here
+   |
+   = help: 'r' was moved here in an earlier iteration of the loop
+   = help: This type owns resources and cannot be implicitly copied
+   = help: Consider using a reference ('&') to borrow the value instead
+     error: semantic analysis found 5 errors
+       Check failed with 5 errors
+[exit 1]
