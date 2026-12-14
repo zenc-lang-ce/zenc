@@ -1,0 +1,18 @@
+   Compiling tests/compiler/diagnostics_output/err_for_moves_element.zc...
+error: Cannot move out of an index expression
+  --> tests/compiler/diagnostics_output/err_for_moves_element.zc:18:14
+   |
+18 |     for r in resources {
+   |              ^ here
+   |
+   = help: Cannot move an element out of an array or slice.
+error: Cannot move out of an index expression
+  --> tests/compiler/diagnostics_output/err_for_moves_element.zc:18:14
+   |
+18 |     for r in resources {
+   |              ^ here
+   |
+   = help: Cannot move an element out of an array or slice.
+     error: semantic analysis found 2 errors
+       Check failed with 2 errors
+[exit 1]

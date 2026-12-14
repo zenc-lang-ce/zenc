@@ -232,7 +232,7 @@ impl Drop for Box {
     }
 }
 
-// Note: Slice<T> is defined in std/slice.zc with iteration support
+// Note: Slice<T> is built into the compiler; std/slice.zc adds its methods
 
 fn mem_zero<T>(ptr: T*, count: usize) {
     memset(ptr, 0, sizeof(T) * count);
