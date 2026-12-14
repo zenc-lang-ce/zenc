@@ -1442,10 +1442,49 @@ static int check_compatibility(TypeChecker *tc, Type *target, Type *value, Token
     return 0;
 }
 
+// Whether `value` is an array literal, or a ternary that has one in a branch.
+static int may_be_array_literal(ASTNode *value)
+{
+    if (value->kind == NODE_TERNARY)
+    {
+        return may_be_array_literal(value->ternary.true_expr) ||
+               may_be_array_literal(value->ternary.false_expr);
+    }
+    return value->kind == NODE_EXPR_ARRAY_LITERAL;
+}
+
+// An array literal where the pointer `target` is expected, anywhere but as an argument of a
+// call: the pointer would keep the address of an array that no variable holds. An argument's
+// array lives until the call returns, in C and in C++; no other one does in both.
+static void report_literal_kept_by_pointer(TypeChecker *tc, Type *target, Token t)
+{
+    char *t_str = zen_c_type_spelling(tc->pctx, target);
+    char msg[MAX_ERROR_MSG_LEN];
+    snprintf(
+        msg, sizeof(msg),
+        "An array literal cannot give its address to the pointer '%s': no variable holds the array",
+        t_str);
+    const char *hints[] = {
+        "Keep the array in a variable and point to it: 'let a = [1, 2]; let p = &a[0];'",
+        "An array literal is accepted for a pointer parameter, as an argument of a call", NULL};
+    tc_error(tc, t, msg, hints, NULL);
+    zfree(t_str);
+}
+
 int check_type_compatibility(TypeChecker *tc, Type *target, Type *value, Token t,
                              ASTNode *value_node, int is_call_arg)
 {
-    return check_compatibility(tc, target, value, t, value_node, is_call_arg);
+    if (!check_compatibility(tc, target, value, t, value_node, is_call_arg))
+    {
+        return 0;
+    }
+    if (target && value && value_node && !is_call_arg && pointee_of(resolve_alias(target)) &&
+        may_be_array_literal(value_node))
+    {
+        report_literal_kept_by_pointer(tc, target, t);
+        return 0;
+    }
+    return 1;
 }
 
 // A name no scope declares and that is not of C: an undefined variable or, where a call calls

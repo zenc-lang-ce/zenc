@@ -1261,7 +1261,10 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         break;
     case NODE_TERNARY:
         check_node(tc, node->ternary.cond, depth + 1);
+        // Each branch is the whole's value: it is expected to be of the whole's type.
+        tc->expected_type = expected;
         check_node(tc, node->ternary.true_expr, depth + 1);
+        tc->expected_type = expected;
         check_node(tc, node->ternary.false_expr, depth + 1);
         // Validate condition
         if (node->ternary.cond && type_is_known(node->ternary.cond->type_info))
