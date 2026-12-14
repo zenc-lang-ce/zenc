@@ -70,6 +70,15 @@ typedef struct SymbolUse
  * Holds the state during the semantic analysis pass.
  * Unlike the parser, this focuses on semantic validity (types, definitions, correctness).
  */
+/**
+ * @brief An error tc_error reported: where (Token.start) and its message.
+ */
+typedef struct ReportedError
+{
+    const char *where;
+    const char *message;
+} ReportedError;
+
 typedef struct TypeChecker
 {
     ParserContext *pctx;   ///< Reference to global parser context (for lookups).
@@ -85,10 +94,10 @@ typedef struct TypeChecker
     struct MoveState *loop_continue_state;
     struct MoveState *loop_start_state;
     int in_loop_pass2;
-    LoopFrame *current_loop;       ///< Innermost loop being checked; NULL outside loops.
-    const char **escapes_reported; ///< Where an escape was reported (Token.start), so a loop's
-                                   ///< second pass does not report it again.
-    int escapes_reported_count;
+    LoopFrame *current_loop;        ///< Innermost loop being checked; NULL outside loops.
+    ReportedError *errors_reported; ///< The errors reported (tc_error), so code checked twice
+                                    ///< does not report one again.
+    int errors_reported_count;
     WaitingLambda *waiting_lambdas; ///< Lambdas whose body waits for a call (WaitingLambda).
     int waiting_lambda_count;
     zmap_LocalsByFunction c_functions; ///< The locals of every C function checked, by its node
@@ -156,8 +165,14 @@ int check_program_since(ParserContext *ctx, ASTNode *root, ASTNode *instantiatio
  */
 int analyze_program(ParserContext *ctx, ASTNode *root);
 
-// Error helpers available to move_check.c
-void tc_error(TypeChecker *tc, Token t, const char *msg);
+/**
+ * @brief Reports an error at `t`, with hints (NULL, or a NULL-terminated array) and a note that
+ *        points at another place (NULL for none). Silent in the standard library. An error is
+ *        reported once per place: code checked a second time (a loop's second pass, an
+ *        f-string's expressions) reports only what the first check did not.
+ */
+void tc_error(TypeChecker *tc, Token t, const char *msg, const char *const *hints,
+              const DiagnosticNote *note);
 void tc_warning(TypeChecker *tc, Token t, const char *msg);
 
 /**
@@ -165,11 +180,6 @@ void tc_warning(TypeChecker *tc, Token t, const char *msg);
  */
 void tc_unreachable_code(TypeChecker *tc, Token t);
 
-/**
- * @brief Reports a pointer that escapes, once per place: also in a loop's second pass, which
- *        reads what the end of the body assigned and so can find an escape the first could not.
- */
-void tc_escape_error(TypeChecker *tc, Token t, const char *msg, const char *const *hints);
 int tc_file_in_std(TypeChecker *tc, const char *file);
 /**
  * @brief Where the place `place` lives, for escape analysis: the scope depth of a variable (0 for
@@ -184,17 +194,6 @@ int tc_check_stored_depth(TypeChecker *tc, int place_depth, Type *value, Token t
  *        of `v`, `v.f`, `v[i]`, not reached through a pointer) points at least as deep from then.
  */
 void tc_points_as_deep(TypeChecker *tc, ASTNode *place, int depth);
-void tc_error_with_hints(TypeChecker *tc, Token t, const char *msg, const char *const *hints);
-
-/**
- * @brief Reports an error that stops `zc build` too, in 0.5 as well: one the compiler cannot
- *        write C for. `note`, if not NULL, points at another place.
- */
-void tc_error_stopping_build(TypeChecker *tc, Token t, const char *msg, const char *const *hints,
-                             const DiagnosticNote *note);
-void tc_ctrl_flow_error(TypeChecker *tc, Token t, const char *msg, const char *const *hints);
-void tc_move_error_with_hints(TypeChecker *tc, Token t, const char *msg, const char *const *hints,
-                              const DiagnosticNote *note);
 
 // Exported helpers for modularization
 int tc_expr_has_side_effects(ASTNode *node);

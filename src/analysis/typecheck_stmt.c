@@ -17,7 +17,7 @@ static void report_printing_match_arms(TypeChecker *tc, ASTNode *match)
         if (body->kind == NODE_EXPR_LITERAL && body->literal.kind == LITERAL_STRING)
         {
             const char *hints[] = {"print it with println(\"...\"), from std/io.zc", NULL};
-            tc_ctrl_flow_error(tc, body->token, "a string on its own no longer prints", hints);
+            tc_error(tc, body->token, "a string on its own no longer prints", hints, NULL);
         }
         else if (body->kind == NODE_MATCH)
         {
@@ -55,7 +55,8 @@ void check_block(TypeChecker *tc, ASTNode *block, int depth)
             {
                 if (!tc_expr_has_side_effects(stmt))
                 {
-                    tc_error(tc, stmt->token, "MISRA Rule 2.2: expression statement has no effect");
+                    tc_error(tc, stmt->token, "MISRA Rule 2.2: expression statement has no effect",
+                             NULL, NULL);
                 }
             }
         }
@@ -153,7 +154,7 @@ void check_var_decl(TypeChecker *tc, ASTNode *node, int depth)
                     {
                         if (decl_type->array_size != init_type->array_size)
                         {
-                            tc_error(tc, node->token, "MISRA Rule 9.3");
+                            tc_error(tc, node->token, "MISRA Rule 9.3", NULL, NULL);
                         }
                     }
                 }
@@ -318,7 +319,7 @@ void check_function(TypeChecker *tc, ASTNode *node, int depth)
             const char *hints[] = {"Ensure all execution paths return a value",
                                    "Consider adding a default return at the end of the function",
                                    NULL};
-            tc_ctrl_flow_error(tc, node->token, msg, hints);
+            tc_error(tc, node->token, msg, hints, NULL);
         }
     }
 
@@ -364,7 +365,7 @@ void check_function(TypeChecker *tc, ASTNode *node, int depth)
         snprintf(msg, sizeof(msg),
                  "MISRA Rule 15.5: function '%s' has %d return points (must have 1)",
                  node->func.name ? node->func.name : "anonymous", tc->func_return_count);
-        tc_error(tc, node->token, msg);
+        tc_error(tc, node->token, msg, NULL, NULL);
     }
 
     tc->is_unreachable = prev_unreachable;
@@ -450,7 +451,7 @@ void check_loop_passes(TypeChecker *tc, ASTNode *node, int depth)
     RECURSION_GUARD_TOKEN(tc->pctx, node->token, );
     if (depth > 1024)
     {
-        tc_error(tc, node->token, "Expression too deep");
+        tc_error(tc, node->token, "Expression too deep", NULL, NULL);
         RECURSION_EXIT(tc->pctx);
         return;
     }
@@ -510,8 +511,8 @@ void check_loop_passes(TypeChecker *tc, ASTNode *node, int depth)
             {
                 const char *hints[] = {"While conditions must be boolean, integer, or pointer",
                                        NULL};
-                tc_error_with_hints(tc, node->while_stmt.condition->token,
-                                    "Condition must be a truthy type", hints);
+                tc_error(tc, node->while_stmt.condition->token, "Condition must be a truthy type",
+                         hints, NULL);
             }
         }
         check_node(tc, node->while_stmt.body, depth + 1);
@@ -552,8 +553,8 @@ void check_loop_passes(TypeChecker *tc, ASTNode *node, int depth)
                      cond_type->kind != TYPE_POINTER && cond_type->kind != TYPE_STRING)
             {
                 const char *hints[] = {"For conditions must be boolean, integer, or pointer", NULL};
-                tc_error_with_hints(tc, node->for_stmt.condition->token,
-                                    "Condition must be a truthy type", hints);
+                tc_error(tc, node->for_stmt.condition->token, "Condition must be a truthy type",
+                         hints, NULL);
             }
         }
         check_node(tc, node->for_stmt.body, depth + 1);

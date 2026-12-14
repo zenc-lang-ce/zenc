@@ -85,7 +85,7 @@ static void report_call_of_no_method(TypeChecker *tc, ASTNode *callee)
                  callee->member.field, field_type);
         zfree(field_type);
     }
-    tc_ctrl_flow_error(tc, callee->token, msg, has_field ? hints : NULL);
+    tc_error(tc, callee->token, msg, has_field ? hints : NULL, NULL);
 }
 
 // A call whose callee is a value (a variable, a field read through an expression, the result of
@@ -114,7 +114,7 @@ static void report_call_of_value(TypeChecker *tc, ASTNode *callee)
         snprintf(msg, sizeof(msg), "Cannot call a value of type '%s'", spelled);
     }
     zfree(spelled);
-    tc_ctrl_flow_error(tc, callee->token, msg, NULL);
+    tc_error(tc, callee->token, msg, NULL, NULL);
 }
 
 // Warning W701 (`-Wstyle`): an argument of printf, sprintf, fprintf or dprintf that does not
@@ -911,7 +911,7 @@ void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
                          tc->current_func->func.name, func_name ? func_name : "unknown");
                 const char *hints[] = {
                     "Mark the called function as @pure, or remove @pure from the caller", NULL};
-                tc_error_with_hints(tc, node->call.callee->token, msg, hints);
+                tc_error(tc, node->call.callee->token, msg, hints, NULL);
             }
         }
     }
@@ -954,7 +954,7 @@ void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
                  min_args, count);
 
         const char *hints[] = {"Check the function signature for required parameters", NULL};
-        tc_ctrl_flow_error(tc, node->token, msg, hints);
+        tc_error(tc, node->token, msg, hints, NULL);
     }
     else if (min_args >= 0 && count > max_args && !is_varargs)
     {
@@ -964,7 +964,7 @@ void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
 
         const char *hints[] = {
             "Remove extra arguments or check if you meant to call a different function", NULL};
-        tc_ctrl_flow_error(tc, node->token, msg, hints);
+        tc_error(tc, node->token, msg, hints, NULL);
     }
 
     // Check argument types
