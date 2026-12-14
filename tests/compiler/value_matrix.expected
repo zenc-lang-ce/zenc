@@ -2,7 +2,6 @@
 # Every cell not listed here must be ok. Rewrite with:
 #   UPDATE=1 tests/scripts/run_value_matrix.py
 C-FAIL array/block/return
-C-FAIL array/block/ternary_branch
 C-FAIL array/block/tuple_element
 rejected array/block/variant_payload
 C-FAIL array/call/argument
@@ -22,13 +21,11 @@ rejected array/element/variant_payload
 C-FAIL array/field/return
 rejected array/field/variant_payload
 C-FAIL array/if/return
-C-FAIL array/if/ternary_branch
 C-FAIL array/if/tuple_element
 rejected array/if/variant_payload
 C-FAIL array/literal/return
 rejected array/literal/variant_payload
 C-FAIL array/match/return
-C-FAIL array/match/ternary_branch
 C-FAIL array/match/tuple_element
 rejected array/match/variant_payload
 C-FAIL array/param/return
@@ -50,7 +47,6 @@ C-FAIL array/try/tuple_element
 rejected array/try/variant_payload
 C-FAIL array/variable/return
 rejected array/variable/variant_payload
-C-FAIL drop/block/ternary_branch
 rejected drop/block/tuple_element
 DROPS drop/call/member
 DROPS drop/call/receiver

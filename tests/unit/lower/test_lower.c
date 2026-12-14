@@ -68,6 +68,17 @@ static void print_expression(Printed *out, ASTNode *node)
         put(out, " %s ", operator_spelling(node->binary.op));
         print_expression(out, node->binary.right);
         break;
+    case NODE_EXPR_UNARY:
+        put(out, "%s", operator_spelling(node->unary.op));
+        print_expression(out, node->unary.operand);
+        break;
+    case NODE_TERNARY:
+        print_expression(out, node->ternary.cond);
+        put(out, " ? ");
+        print_expression(out, node->ternary.true_expr);
+        put(out, " : ");
+        print_expression(out, node->ternary.false_expr);
+        break;
     case NODE_EXPR_CALL:
         print_expression(out, node->call.callee);
         put(out, "(");
@@ -165,6 +176,9 @@ static void print_statement(Printed *out, ASTNode *node)
             put(out, " else ");
             print_block(out, node->if_stmt.else_body);
         }
+        break;
+    case NODE_BREAK:
+        put(out, "break;");
         break;
     case NODE_WHILE:
         put(out, "while ");
@@ -341,16 +355,53 @@ UTEST(lower, if_value_in_the_condition_of_an_if_value_is_declared_first)
                          "let x = if (if c { d } else { false }) { 1 } else { 2 }; return x; }"));
 }
 
-UTEST(lower, right_of_and_is_left_as_it_is)
+UTEST(lower, if_value_on_the_right_of_and_is_evaluated_only_when_the_left_is_true)
 {
-    EXPECT_STREQ("{ return c && if d { true; } else { false; }; }",
+    EXPECT_STREQ("{ let _z_value_0: bool = c; if _z_value_0 { if d { _z_value_0 = true; } else { "
+                 "_z_value_0 = false; } } return _z_value_0; }",
                  lowered("fn f(c: bool, d: bool) -> bool { "
                          "return c && (if d { true } else { false }); }"));
 }
 
-UTEST(lower, while_condition_is_left_as_it_is)
+UTEST(lower, if_value_on_the_right_of_or_is_evaluated_only_when_the_left_is_false)
 {
-    EXPECT_STREQ("{ while if c { true; } else { false; } { return 1; } return 0; }",
+    EXPECT_STREQ("{ let _z_value_0: bool = c; if !_z_value_0 { if d { _z_value_0 = true; } else { "
+                 "_z_value_0 = false; } } return _z_value_0; }",
+                 lowered("fn f(c: bool, d: bool) -> bool { "
+                         "return c || (if d { true } else { false }); }"));
+}
+
+UTEST(lower, and_without_values_to_lower_is_left_as_it_is)
+{
+    EXPECT_STREQ("{ return c && d; }",
+                 lowered("fn f(c: bool, d: bool) -> bool { return c && d; }"));
+}
+
+UTEST(lower, ternary_with_an_if_value_in_a_branch_becomes_an_if_value)
+{
+    EXPECT_STREQ(
+        "{ let _z_value_0: i32; if c { if d { _z_value_0 = 1; } else { _z_value_0 = 2; } } "
+        "else { _z_value_0 = 3; } return g(_z_value_0); }",
+        lowered("fn g(n: int) -> int { return n; } "
+                "fn f(c: bool, d: bool) -> int { "
+                "return g(c ? (if d { 1 } else { 2 }) : 3); }"));
+}
+
+UTEST(lower, ternary_without_values_to_lower_is_left_as_it_is)
+{
+    EXPECT_STREQ("{ return c ? 1 : 2; }", lowered("fn f(c: bool) -> int { return c ? 1 : 2; }"));
+}
+
+UTEST(lower, if_value_in_a_while_condition_is_evaluated_on_every_turn)
+{
+    EXPECT_STREQ("{ while true { let _z_value_0: bool; if c { _z_value_0 = true; } else { "
+                 "_z_value_0 = false; } if !_z_value_0 { break; } return 1; } return 0; }",
                  lowered("fn f(c: bool) -> int { "
                          "while (if c { true } else { false }) { return 1; } return 0; }"));
+}
+
+UTEST(lower, while_without_values_to_lower_is_left_as_it_is)
+{
+    EXPECT_STREQ("{ while c { return 1; } return 0; }",
+                 lowered("fn f(c: bool) -> int { while c { return 1; } return 0; }"));
 }

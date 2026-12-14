@@ -218,6 +218,140 @@ static void hoist_value(Lowering *l, ASTNode **slot, Statements *before)
     *slot = ref;
 }
 
+// Whether the expression `node` holds an `if` or `match` with a value that lower turns into
+// statements, anywhere in it (also where it runs only sometimes). Not inside a lambda: its body is
+// lowered on its own.
+static int contains_value(ASTNode *node)
+{
+    if (!node)
+    {
+        return 0;
+    }
+    switch (node->kind)
+    {
+    case NODE_IF:
+    case NODE_MATCH:
+        return has_value_type(node);
+    case NODE_IMPLICIT_CONVERSION:
+        return contains_value(node->conversion.expr);
+    case NODE_EXPR_BINARY:
+        return contains_value(node->binary.left) || contains_value(node->binary.right);
+    case NODE_EXPR_UNARY:
+        return contains_value(node->unary.operand);
+    case NODE_EXPR_CALL:
+        if (contains_value(node->call.callee))
+        {
+            return 1;
+        }
+        for (ASTNode *arg = node->call.args; arg; arg = arg->next)
+        {
+            if (contains_value(arg))
+            {
+                return 1;
+            }
+        }
+        return 0;
+    case NODE_EXPR_MEMBER:
+        return contains_value(node->member.target);
+    case NODE_EXPR_INDEX:
+        return contains_value(node->index.array) || contains_value(node->index.index);
+    case NODE_EXPR_CAST:
+        return contains_value(node->cast.expr);
+    case NODE_TERNARY:
+        return contains_value(node->ternary.cond) || contains_value(node->ternary.true_expr) ||
+               contains_value(node->ternary.false_expr);
+    case NODE_TRY:
+        return contains_value(node->try_stmt.expr);
+    case NODE_EXPR_ARRAY_LITERAL:
+    case NODE_EXPR_TUPLE_LITERAL:
+        for (ASTNode *e = node->kind == NODE_EXPR_ARRAY_LITERAL ? node->array_literal.elements
+                                                                : node->tuple_literal.elements;
+             e; e = e->next)
+        {
+            if (contains_value(e))
+            {
+                return 1;
+            }
+        }
+        return 0;
+    case NODE_EXPR_STRUCT_INIT:
+        for (ASTNode *f = node->struct_init.fields; f; f = f->next)
+        {
+            if (f->kind == NODE_FIELD_INIT && contains_value(f->var_decl.init_expr))
+            {
+                return 1;
+            }
+        }
+        return 0;
+    default:
+        return 0;
+    }
+}
+
+static Type *bool_type(ASTNode *like)
+{
+    return like->type_info && like->type_info->kind == TYPE_BOOL ? like->type_info
+                                                                 : type_new(TYPE_BOOL);
+}
+
+static ASTNode *block_of(ASTNode *stmt)
+{
+    ASTNode *block = make_node(NODE_BLOCK, stmt);
+    stmt->next = NULL;
+    block->block.statements = stmt;
+    return block;
+}
+
+static ASTNode *negation(ASTNode *operand)
+{
+    ASTNode *not = make_node(NODE_EXPR_UNARY, operand);
+    not->unary.op = OP_NOT;
+    not->unary.operand = operand;
+    not->type_info = bool_type(operand);
+    return not;
+}
+
+// `a && b` (or `a || b`) whose right holds a value to lower: the right runs only when the left
+// lets it, so it becomes a variable that holds the left and an `if` that assigns it the right.
+//
+//     a && b   ->   let _z_value_0: bool = a; if _z_value_0 { _z_value_0 = b; }
+static void lower_short_circuit(Lowering *l, ASTNode **slot, Statements *before)
+{
+    ASTNode *node = *slot;
+    char name[32];
+    snprintf(name, sizeof(name), "_z_value_%d", l->next_value++);
+    ASTNode *decl = make_node(NODE_VAR_DECL, node);
+    decl->var_decl.name = xstrdup(name);
+    decl->var_decl.type_info = bool_type(node);
+    decl->type_info = decl->var_decl.type_info;
+    decl->var_decl.init_expr = node->binary.left;
+    append(before, decl);
+
+    ASTNode *ref = reference_to(l, decl, node);
+    ASTNode *cond = copy_reference(ref);
+    ASTNode *branch = make_node(NODE_IF, node);
+    branch->if_stmt.condition = node->binary.op == OP_AND ? cond : negation(cond);
+    branch->if_stmt.then_body = block_of(assignment(copy_reference(ref), node->binary.right));
+    lower_block(l, branch->if_stmt.then_body);
+    append(before, branch);
+
+    ref->next = node->next;
+    *slot = ref;
+}
+
+// `c ? a : b` whose branches hold a value to lower is the `if` with a value it stands for.
+static void ternary_to_if(ASTNode *node)
+{
+    ASTNode *cond = node->ternary.cond;
+    ASTNode *then_value = node->ternary.true_expr;
+    ASTNode *else_value = node->ternary.false_expr;
+    node->kind = NODE_IF;
+    memset(&node->root, 0, sizeof(ASTNode) - offsetof(ASTNode, root));
+    node->if_stmt.condition = cond;
+    node->if_stmt.then_body = block_of(then_value);
+    node->if_stmt.else_body = block_of(else_value);
+}
+
 // Lowers the expression in `*slot`: an `if` or `match` with a value in it is evaluated before the
 // statement, into `before`. Where a part is evaluated only sometimes (the right of `&&`, a branch
 // of `?:`) or more than once, it is left as it is: evaluating it before would change when.
@@ -246,6 +380,10 @@ static void lower_expression(Lowering *l, ASTNode **slot, Statements *before)
         {
             lower_expression(l, &node->binary.right, before);
         }
+        else if (contains_value(node->binary.right))
+        {
+            lower_short_circuit(l, slot, before);
+        }
         break;
     case NODE_EXPR_UNARY:
         lower_expression(l, &node->unary.operand, before);
@@ -269,6 +407,12 @@ static void lower_expression(Lowering *l, ASTNode **slot, Statements *before)
         break;
     case NODE_TERNARY:
         lower_expression(l, &node->ternary.cond, before);
+        if ((contains_value(node->ternary.true_expr) || contains_value(node->ternary.false_expr)) &&
+            has_value_type(node))
+        {
+            ternary_to_if(node);
+            hoist_value(l, slot, before);
+        }
         break;
     case NODE_TRY:
         lower_expression(l, &node->try_stmt.expr, before);
@@ -303,6 +447,38 @@ static void lower_expression(Lowering *l, ASTNode **slot, Statements *before)
     default:
         break;
     }
+}
+
+// A `while` whose condition holds a value to lower: the condition runs on every turn, so it goes
+// at the start of the body, which it leaves when it is false.
+//
+//     while c { body }   ->   while true { ...; if !c { break; } body }
+static void lower_loop_condition(Lowering *l, ASTNode *loop)
+{
+    Statements start = {0};
+    ASTNode *cond = loop->while_stmt.condition;
+    lower_expression(l, &cond, &start);
+    ASTNode *leave = make_node(NODE_IF, cond);
+    leave->if_stmt.condition = negation(cond);
+    leave->if_stmt.then_body = block_of(make_node(NODE_BREAK, cond));
+    append(&start, leave);
+
+    ASTNode *body = loop->while_stmt.body;
+    if (!body || body->kind != NODE_BLOCK)
+    {
+        ASTNode *block = make_node(NODE_BLOCK, loop);
+        block->block.statements = body;
+        body = block;
+        loop->while_stmt.body = body;
+    }
+    start.tail->next = body->block.statements;
+    body->block.statements = start.head;
+
+    ASTNode *always = make_node(NODE_EXPR_LITERAL, cond);
+    always->literal.kind = LITERAL_BOOL;
+    always->literal.int_val = 1;
+    always->type_info = bool_type(cond);
+    loop->while_stmt.condition = always;
 }
 
 // Lowers the statement `stmt`. The statements its values need go into `before`.
@@ -370,6 +546,10 @@ static void lower_statement(Lowering *l, ASTNode *stmt, Statements *before)
         lower_block(l, stmt);
         break;
     case NODE_WHILE:
+        if (contains_value(stmt->while_stmt.condition))
+        {
+            lower_loop_condition(l, stmt);
+        }
         lower_block(l, stmt->while_stmt.body);
         break;
     case NODE_FOR:
