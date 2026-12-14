@@ -466,9 +466,12 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
     {
         return;
     }
-    // The expected type is this expression's, not its operands'.
+    // The expected type is this expression's, not its operands'; so is being a statement (an
+    // `if` or `match` that is one gives no value): its parts are not.
     Type *expected = tc->expected_type;
     tc->expected_type = NULL;
+    int is_statement = tc->is_stmt_context;
+    tc->is_stmt_context = 0;
     RECURSION_GUARD_TOKEN(tc->pctx, node->token, );
     if (depth > 1024)
     {
@@ -555,10 +558,6 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         tc->func_return_count++;
         if (node->ret.value)
         {
-            // A returned expression is used: do not apply the statement-context
-            // rules (notably Rule 17.7, unused return value) to calls inside it.
-            int old_stmt_ctx = tc->is_stmt_context;
-            tc->is_stmt_context = 0;
             if (tc->returns_from)
             {
                 // A returned lambda takes the return type (`return x => x + n;`).
@@ -568,7 +567,6 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                 tc->expected_type = ret_type;
             }
             check_node(tc, node->ret.value, depth + 1);
-            tc->is_stmt_context = old_stmt_ctx;
             // Only this move rule applies to a returned value for now: what returning an index
             // or a dereference does is left to the memory model.
             check_match_binding_move(tc, node->ret.value);
@@ -607,10 +605,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
     // Control flow with nested nodes.
     case NODE_IF:
     {
-        int old_stmt_ctx = tc->is_stmt_context;
-        tc->is_stmt_context = 0;
         check_node(tc, node->if_stmt.condition, depth + 1);
-        tc->is_stmt_context = old_stmt_ctx;
 
         // Validate condition is boolean-compatible
         if (node->if_stmt.condition && type_is_known(node->if_stmt.condition->type_info))
@@ -655,6 +650,8 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         {
             tc->pctx->move_state = move_state_clone(initial_state);
         }
+        // A branch of a statement is one too: an `else if` gives no value.
+        tc->is_stmt_context = is_statement;
         check_node(tc, node->if_stmt.then_body, depth + 1);
         MoveState *after_then = tc->pctx->move_state;
         int then_unreachable = tc->is_unreachable;
@@ -669,6 +666,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
             {
                 tc->pctx->move_state = move_state_clone(initial_state);
             }
+            tc->is_stmt_context = is_statement;
             check_node(tc, node->if_stmt.else_body, depth + 1);
             after_else = tc->pctx->move_state;
             else_unreachable = tc->is_unreachable;
@@ -696,7 +694,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         }
 
         tc->is_unreachable = then_unreachable && else_unreachable;
-        if (!old_stmt_ctx)
+        if (!is_statement)
         {
             check_if_value(tc, node, expected);
         }
@@ -704,7 +702,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
     }
     case NODE_MATCH:
     {
-        int match_is_value = !tc->is_stmt_context;
+        int match_is_value = !is_statement;
         check_node(tc, node->match_stmt.expr, depth + 1);
         check_patterns(tc, node, depth);
         misra_check_match_stmt(tc->pctx, node);
@@ -769,6 +767,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                         }
                     }
 
+                    tc->is_stmt_context = is_statement;
                     check_node(tc, mcase->match_case.body, depth + 1);
                     tc_exit_scope(tc);
 
@@ -890,6 +889,10 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         check_loop_passes(tc, node, depth + 1);
         break;
     case NODE_EXPR_BINARY:
+        if (!is_statement && is_assignment_operator(node->binary.op))
+        {
+            misra_check_assignment_result_used(tc->pctx, node->token);
+        }
         check_expr_binary(tc, node, depth + 1);
         break;
     case NODE_EXPR_UNARY:
@@ -897,6 +900,11 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         break;
     case NODE_EXPR_CALL:
         check_expr_call(tc, node, depth + 1);
+        // Rule 17.7: Unused return values
+        if (tc->pctx->config->misra_mode && is_statement && node->type_info)
+        {
+            misra_check_function_return_usage(tc->pctx, node);
+        }
         break;
     case NODE_EXPR_INDEX:
         check_node(tc, node->index.array, depth + 1);
@@ -1135,6 +1143,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         // The deferred statement runs when the scope ends, not here: a `panic` in it does not
         // make the code after the `defer` unreachable.
         int prev_unreachable = tc->is_unreachable;
+        tc->is_stmt_context = 1;
         check_node(tc, node->defer_stmt.stmt, depth + 1);
         tc->is_unreachable = prev_unreachable;
         break;
@@ -1144,10 +1153,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         misra_check_assertion(tc->pctx, node->token);
         // Check assert/expect condition
         {
-            int old_stmt_ctx = tc->is_stmt_context;
-            tc->is_stmt_context = 0;
             check_node(tc, node->assert_stmt.condition, depth + 1);
-            tc->is_stmt_context = old_stmt_ctx;
         }
         if (node->assert_stmt.condition && type_is_known(node->assert_stmt.condition->type_info))
         {

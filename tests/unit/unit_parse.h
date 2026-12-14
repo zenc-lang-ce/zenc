@@ -14,6 +14,10 @@ ASTNode *parse_source(const char *src);
 // declarations (node->doc_comment).
 ASTNode *parse_source_keeping_comments(const char *src);
 
+// Parses `src` as zc build does (not fault tolerant) and runs the analysis on it
+// (analyze_program). Returns its AST, or NULL if parsing or the analysis reported an error.
+ASTNode *analyze_source(const char *src);
+
 // The parser context of the last parse_source call, to query its registries.
 ParserContext *parse_source_context(void);
 

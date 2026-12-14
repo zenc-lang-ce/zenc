@@ -111,7 +111,8 @@ typedef struct TypeChecker
 
     // Tracking
     int is_assign_lhs;      ///< If true, currently evaluating LHS of assignment.
-    int is_stmt_context;    ///< If true, expression is a top-level statement.
+    int is_stmt_context;    ///< Set just before check_node of a statement, which takes it at entry
+                            ///< (as expected_type): its parts are not statements.
     int is_forget_receiver; ///< If true, receiver of a .forget() call (use-after-move is expected).
     int is_callee;          ///< If true, the name being checked is the one a call calls.
     /// The type the place of the next expression checked expects (a declared `let`, a `return`,

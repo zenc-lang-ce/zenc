@@ -355,15 +355,8 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
 
     if (is_assignment_operator(binop))
     {
-        if (!tc->is_stmt_context)
-        {
-            misra_check_assignment_result_used(tc->pctx, node->token);
-        }
-
         int old_is_assign_lhs = tc->is_assign_lhs;
-        int old_stmt_ctx = tc->is_stmt_context;
         tc->is_assign_lhs = 1;
-        tc->is_stmt_context = 0;
         check_node(tc, node->binary.left, depth + 1);
         tc->is_assign_lhs = old_is_assign_lhs;
 
@@ -373,7 +366,6 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
             tc->expected_type = node->binary.left->type_info;
         }
         check_node(tc, node->binary.right, depth + 1);
-        tc->is_stmt_context = old_stmt_ctx;
 
         // Rule 13.2: Side effect collision detection for assignments
         if (tc->pctx->config->misra_mode)
@@ -435,11 +427,8 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
     }
     else
     {
-        int old_stmt_ctx = tc->is_stmt_context;
-        tc->is_stmt_context = 0;
         check_node(tc, node->binary.left, depth + 1);
         check_node(tc, node->binary.right, depth + 1);
-        tc->is_stmt_context = old_stmt_ctx;
 
         // Rule 13.2: Side effect collision detection for binary operators
         if (binop != OP_AND && binop != OP_OR)
@@ -2052,7 +2041,6 @@ static void check_waiting_lambda(TypeChecker *tc, WaitingLambda w)
     int prev_rechecking = tc->rechecking;
     int prev_pass2 = tc->in_loop_pass2;
     int prev_assign_lhs = tc->is_assign_lhs;
-    int prev_stmt = tc->is_stmt_context;
     int prev_forget = tc->is_forget_receiver;
     int prev_callee = tc->is_callee;
 
@@ -2065,7 +2053,6 @@ static void check_waiting_lambda(TypeChecker *tc, WaitingLambda w)
     tc->rechecking = 0; // The body's first check, even if the call is in a loop's second pass.
     tc->in_loop_pass2 = 0;
     tc->is_assign_lhs = 0;
-    tc->is_stmt_context = 0;
     tc->is_forget_receiver = 0;
     tc->is_callee = 0;
 
@@ -2079,7 +2066,6 @@ static void check_waiting_lambda(TypeChecker *tc, WaitingLambda w)
     tc->rechecking = prev_rechecking;
     tc->in_loop_pass2 = prev_pass2;
     tc->is_assign_lhs = prev_assign_lhs;
-    tc->is_stmt_context = prev_stmt;
     tc->is_forget_receiver = prev_forget;
     tc->is_callee = prev_callee;
 }

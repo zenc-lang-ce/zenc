@@ -66,10 +66,8 @@ void check_block(TypeChecker *tc, ASTNode *block, int depth)
             report_printing_match_arms(tc, stmt);
         }
 
-        int old_stmt_ctx = tc->is_stmt_context;
         tc->is_stmt_context = 1;
         check_node(tc, stmt, depth + 1);
-        tc->is_stmt_context = old_stmt_ctx;
 
         stmt = stmt->next;
     }
@@ -82,11 +80,8 @@ void check_block(TypeChecker *tc, ASTNode *block, int depth)
 static void check_initial_value(TypeChecker *tc, Type *declared, ASTNode **value, Token t,
                                 int depth)
 {
-    int old_stmt_ctx = tc->is_stmt_context;
-    tc->is_stmt_context = 0;
     tc->expected_type = declared;
     check_node(tc, *value, depth + 1);
-    tc->is_stmt_context = old_stmt_ctx;
 
     if (declared && (*value)->type_info)
     {
@@ -485,10 +480,7 @@ void check_loop_passes(TypeChecker *tc, ASTNode *node, int depth)
     case NODE_WHILE:
     {
         misra_check_compound_body(tc->pctx, node->while_stmt.body, "while");
-        int old_stmt_ctx = tc->is_stmt_context;
-        tc->is_stmt_context = 0;
         check_node(tc, node->while_stmt.condition, depth + 1);
-        tc->is_stmt_context = old_stmt_ctx;
 
         if (node->while_stmt.condition && type_is_known(node->while_stmt.condition->type_info))
         {

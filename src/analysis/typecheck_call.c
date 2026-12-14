@@ -1200,12 +1200,6 @@ void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
         }
     }
 
-    // Rule 17.7: Unused return values
-    if (tc->pctx->config->misra_mode && tc->is_stmt_context && node->type_info)
-    {
-        misra_check_function_return_usage(tc->pctx, node);
-    }
-
     // Rule 13.2: Side effect collision detection in arguments
     ASTNode *receiver = (node->call.callee && node->call.callee->kind == NODE_EXPR_MEMBER)
                             ? node->call.callee->member.target
