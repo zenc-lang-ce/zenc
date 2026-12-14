@@ -144,15 +144,16 @@ if ! "$ZC" "$TEST_DIR/$TEST_NAME" --emit-c > /dev/null 2>&1; then
     echo "FAIL (Compilation error)"
     ((FAILED++))
 else
-    # Method receiver, index overload and both operands of ==: four copies of make_bag()
-    NAMED=$(grep -c '(Bag\[\]){make_bag()}' "${TEST_NAME%.zc}.c")
+    # Method receiver, index overload and both operands of ==: lower holds each make_bag() in a
+    # variable declared with its type before the statement
+    NAMED=$(grep -cE 'Bag _z_value_[0-9]+ = make_bag\(\);' "${TEST_NAME%.zc}.c")
     TYPEOF=$(grep -c '__typeof__((make_bag' "${TEST_NAME%.zc}.c")
 
     if [ "$NAMED" -eq 4 ] && [ "$TYPEOF" -eq 0 ]; then
         echo "PASS"
         ((PASSED++))
     else
-        echo "FAIL ($NAMED named, $TYPEOF through __typeof__)"
+        echo "FAIL ($NAMED in a variable, $TYPEOF through __typeof__)"
         ((FAILED++))
     fi
 fi
@@ -171,15 +172,16 @@ if ! "$ZC" "$TEST_DIR/$TEST_NAME" --cpp --emit-c > /dev/null 2>&1; then
     echo "FAIL (Compilation error)"
     ((FAILED++))
 else
-    # A variable declared in a statement expression dies before the call that uses it
-    RVAL=$(grep -c '_z_rval(make_bag())' "${TEST_NAME%.zc}.cpp")
+    # A variable declared in a statement expression dies before the call that uses it: lower
+    # declares it before the statement instead
+    RVAL=$(grep -cE 'Bag _z_value_[0-9]+ = make_bag\(\);' "${TEST_NAME%.zc}.cpp")
     STMT_EXPR=$(grep -c '&_tmp' "${TEST_NAME%.zc}.cpp")
 
     if [ "$RVAL" -eq 4 ] && [ "$STMT_EXPR" -eq 0 ]; then
         echo "PASS"
         ((PASSED++))
     else
-        echo "FAIL ($RVAL through _z_rval, $STMT_EXPR through a statement expression)"
+        echo "FAIL ($RVAL in a variable, $STMT_EXPR through a statement expression)"
         ((FAILED++))
     fi
 fi

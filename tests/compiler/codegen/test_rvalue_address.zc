@@ -1,7 +1,7 @@
 // codegen: test_rvalue_address
 // A temporary that needs an address (the receiver of a method, an index overload, an operand
-// of an overloaded ==) is copied into a compound literal that names its type when the
-// compiler knows it, instead of going through __typeof__.
+// of an overloaded ==) is held in a variable declared with its type before the statement
+// (lower), instead of going through __typeof__ or a statement expression.
 include <stdio.h>
 
 @derive(Eq)
