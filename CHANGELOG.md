@@ -2,7 +2,7 @@
 
 The most significant changes of each release. Every change is listed in the [full changelog](https://zenc-lang-ce.github.io/docs/changelog/).
 
-## 0.5.3 (WIP)
+## 0.5.3
 
 ### Fixes
 - A ternary whose then branch is an array literal is read as one: `c ? [a, b] : d`, also with the literal indexed (`c ? [a, b][i] : d`). It was the error "Unexpected token ':' while parsing expression": a `?` before a `[` was always the unwrap of `r?[i]`, which still reads as before. Inside the then branch of another ternary, write the inner ternary in parentheses. [#625](https://github.com/zenc-lang-ce/zenc/issues/625)
