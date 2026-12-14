@@ -20,6 +20,7 @@ This new release brings breaking changes to the language:
 - A lambda whose parameters take their types from its context (`let f: fn(int) -> string = x => x * 2;`, an argument, a `return`) has a body of known type: `zc check` reports a value that does not fit the return type. The body had no type, so any value was accepted.
 - A system header imported with quotes (`import "math.h"`, `import "math.h" as m`, `include "ctype.h"`) is read as `include <math.h>` is: its functions have their return types (`sqrt(x)` is an `f64`), and `zc check` reports a use where the type does not fit. They had no type, and without an alias the call was the error "Undefined function".
 - A value whose type zc cannot tell, where a type is expected, is the error "zc cannot tell the type of this expression", instead of fitting any type unchecked. A value from C that zc does not know (a macro, a name of a header it does not read) is still accepted, and an expression that already gave an error gives no more.
+- The branches of an `if` returned as a value take the return type, as they take the type of a declared `let`: `return if high { 200 } else { 10 };` in a function that returns a `u8` no longer warns of narrowing.
 
 ## 0.5.3 (WIP)
 

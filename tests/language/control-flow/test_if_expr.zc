@@ -58,6 +58,11 @@ test "else_if_expression_with_string_branches" {
     assert(strcmp(part_of_day(23), "night") == 0, "returned else if expression, last branch");
 }
 
+fn brightness(high: bool) -> u8 {
+    // The literals take the return type, as they do the type of a declared let.
+    return if high { 200 } else { 10 };
+}
+
 test "if_expression_has_the_type_of_its_value" {
     let big = true;
     // Without a declared type, the value of the branches gives it.
@@ -70,4 +75,5 @@ test "if_expression_has_the_type_of_its_value" {
     assert(wide == 5000000000, "the branches should take the declared i64");
     let byte: u8 = if big { 255 } else { 0 };
     assert(byte == 255, "the branches should take the declared u8");
+    assert(brightness(true) == 200, "the branches should take the returned u8");
 }
