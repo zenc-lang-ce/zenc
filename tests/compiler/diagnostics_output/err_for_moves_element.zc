@@ -1,0 +1,24 @@
+// ARGS: check
+// A `for` over an array or a slice copies each element out of it, as `let x = items[i];` does: an
+// element that cannot be copied (it implements Drop) is an error, and `for x in &items` gives its
+// address instead. The loop dropped each copy and then the array dropped the element again.
+struct Resource {
+    id: int;
+}
+
+impl Drop for Resource {
+    fn drop(self) {
+        self.id = 0;
+    }
+}
+
+fn main() {
+    let resources = [Resource{id: 1}, Resource{id: 2}];
+    let total = 0;
+    for r in resources {
+        total = total + r.id;
+    }
+    for r in &resources {
+        total = total + r.id;
+    }
+}

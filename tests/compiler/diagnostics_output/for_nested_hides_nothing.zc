@@ -1,0 +1,17 @@
+// ARGS: check
+// A `for` over an array inside another declares names of its own: no warning that one hides the
+// outer loop's.
+fn main() {
+    let grid = [[1, 2], [3, 4]];
+    let total = 0;
+    for row in grid {
+        for v in row {
+            total = total + v;
+        }
+    }
+    for i, row in grid {
+        for j, v in &row {
+            total = total + *v * i * j;
+        }
+    }
+}

@@ -158,6 +158,188 @@ ASTNode *parse_while(ParserContext *ctx, Lexer *l)
     return n;
 }
 
+// A node of kind `kind` at the token `at`.
+static ASTNode *node_at(NodeType kind, Token at)
+{
+    ASTNode *node = ast_create(kind);
+    node->token = at;
+    return node;
+}
+
+// A reference to the variable `name`, of type `type`.
+static ASTNode *variable_at(const char *name, Type *type, Token at)
+{
+    ASTNode *node = node_at(NODE_EXPR_VAR, at);
+    node->var_ref.name = xstrdup(name);
+    node->type_info = type;
+    return node;
+}
+
+// The integer constant `value`.
+static ASTNode *integer_at(unsigned long long value, Token at)
+{
+    ASTNode *node = node_at(NODE_EXPR_LITERAL, at);
+    node->literal.kind = LITERAL_INT;
+    node->literal.int_val = value;
+    char digits[32];
+    snprintf(digits, sizeof(digits), "%llu", value);
+    node->literal.string_val = xstrdup(digits);
+    return node;
+}
+
+// `let name: type = value;`
+static ASTNode *declaration_at(const char *name, Type *type, ASTNode *value, Token at)
+{
+    ASTNode *node = node_at(NODE_VAR_DECL, at);
+    node->var_decl.name = xstrdup(name);
+    node->type_info = type;
+    node->var_decl.type_info = type;
+    node->var_decl.init_expr = value;
+    return node;
+}
+
+// `target.field`.
+static ASTNode *field_at(ASTNode *target, const char *field, Token at)
+{
+    ASTNode *node = node_at(NODE_EXPR_MEMBER, at);
+    node->member.target = target;
+    node->member.field = xstrdup(field);
+    return node;
+}
+
+// `(type)value`.
+static ASTNode *cast_at(ASTNode *value, Type *type, Token at)
+{
+    ASTNode *node = node_at(NODE_EXPR_CAST, at);
+    node->cast.expr = value;
+    node->type_info = type;
+    return node;
+}
+
+// `for x in items { body }`, where `items` is an array or a slice, is a loop over the indices of
+// its elements, in which `x` is the element (`let x = items[i];`), or its address with
+// `for x in &items`; `for i, x in items` also binds the index. It needs nothing of the standard
+// library, and an element that cannot be copied out of `items` is the error `let x = items[i];`
+// gives. The names it declares are numbered, so a loop inside another hides none of the outer's.
+static ASTNode *parse_for_over_elements(ParserContext *ctx, Lexer *l, Token var,
+                                        const char *var_name, const char *index_name,
+                                        Token index_tok, ASTNode *items, int by_address)
+{
+    Token at = items->token;
+    Type *items_type = items->type_info;
+    int is_array = items_type->kind == TYPE_ARRAY;
+    Type *element = is_array ? items_type->inner : slice_element(items_type);
+    Type *data_type = type_new_ptr(element);
+    Type *usize = type_new(TYPE_USIZE);
+
+    int id = ctx->cg.tmp_counter++;
+    char data_name[48];
+    char position_name[48];
+    snprintf(data_name, sizeof(data_name), "__zc_for_data_%d", id);
+    snprintf(position_name, sizeof(position_name), "__zc_for_i_%d", id);
+
+    // What the loop reads: the address of the first element, and how many there are. A slice is
+    // read once.
+    ASTNode *slice_decl = NULL;
+    ASTNode *data_value;
+    ASTNode *count;
+    if (is_array)
+    {
+        ASTNode *address = node_at(NODE_EXPR_UNARY, at);
+        address->unary.op = OP_ADDRESS;
+        address->unary.operand = items;
+        data_value = cast_at(address, data_type, at);
+        count = integer_at((unsigned long long)items_type->array_size, at);
+    }
+    else
+    {
+        char slice_name[48];
+        snprintf(slice_name, sizeof(slice_name), "__zc_for_slice_%d", id);
+        slice_decl = declaration_at(slice_name, items_type, items, at);
+        data_value = field_at(variable_at(slice_name, items_type, at), "data", at);
+        count = field_at(variable_at(slice_name, items_type, at), "len", at);
+    }
+    ASTNode *data_decl = declaration_at(data_name, data_type, data_value, at);
+
+    // `let x = data[i];`, or `let x = &data[i];`.
+    ASTNode *element_value = node_at(NODE_EXPR_INDEX, at);
+    element_value->index.array = variable_at(data_name, data_type, at);
+    element_value->index.index = variable_at(position_name, usize, at);
+    element_value->index.index_count = 1;
+    Type *var_type = element;
+    if (by_address)
+    {
+        ASTNode *address = node_at(NODE_EXPR_UNARY, at);
+        address->unary.op = OP_ADDRESS;
+        address->unary.operand = element_value;
+        element_value = address;
+        var_type = data_type;
+    }
+    ASTNode *var_decl = declaration_at(var_name, var_type, element_value, var);
+
+    ASTNode *index_decl = NULL;
+    if (index_name)
+    {
+        Type *i32 = type_new(TYPE_I32);
+        index_decl = declaration_at(
+            index_name, i32, cast_at(variable_at(position_name, usize, at), i32, at), index_tok);
+    }
+
+    enter_scope(ctx);
+    add_symbol_with_token(ctx, var_name, var_type, var, 0);
+    if (index_name)
+    {
+        add_symbol_with_token(ctx, index_name, type_new(TYPE_I32), index_tok, 0);
+    }
+    ASTNode *body = parse_statement(ctx, l);
+    if (body && body->kind != NODE_BLOCK)
+    {
+        ASTNode *block = node_at(NODE_BLOCK, body->token);
+        block->block.statements = body;
+        body = block;
+    }
+    exit_scope(ctx);
+
+    ASTNode *loop_body = node_at(NODE_BLOCK, at);
+    var_decl->next = body;
+    if (index_decl)
+    {
+        index_decl->next = var_decl;
+        loop_body->block.statements = index_decl;
+    }
+    else
+    {
+        loop_body->block.statements = var_decl;
+    }
+
+    ASTNode *below = node_at(NODE_EXPR_BINARY, at);
+    below->binary.op = OP_LT;
+    below->binary.left = variable_at(position_name, usize, at);
+    below->binary.right = count;
+    ASTNode *advance = node_at(NODE_EXPR_UNARY, at);
+    advance->unary.op = OP_PRE_INC;
+    advance->unary.operand = variable_at(position_name, usize, at);
+
+    ASTNode *loop = node_at(NODE_FOR, at);
+    loop->for_stmt.init = declaration_at(position_name, usize, integer_at(0, at), at);
+    loop->for_stmt.condition = below;
+    loop->for_stmt.step = advance;
+    loop->for_stmt.body = loop_body;
+
+    ASTNode *outer = node_at(NODE_BLOCK, at);
+    data_decl->next = loop;
+    if (slice_decl)
+    {
+        slice_decl->next = data_decl;
+        outer->block.statements = slice_decl;
+    }
+    else
+    {
+        outer->block.statements = data_decl;
+    }
+    return outer;
+}
+
 ASTNode *parse_for(ParserContext *ctx, Lexer *l)
 {
     Token for_token = lexer_next(l);
@@ -326,7 +508,6 @@ ASTNode *parse_for(ParserContext *ctx, Lexer *l)
 
                 ASTNode *obj_expr = start_expr;
                 char *iter_method = "iterator";
-                ASTNode *slice_decl = NULL;
 
                 if (obj_expr->kind == NODE_EXPR_UNARY && obj_expr->unary.op == OP_ADDRESS)
                 {
@@ -334,71 +515,15 @@ ASTNode *parse_for(ParserContext *ctx, Lexer *l)
                     iter_method = "iter_ref";
                 }
 
-                if (obj_expr->type_info && obj_expr->type_info->kind == TYPE_ARRAY &&
-                    obj_expr->type_info->array_size > 0)
+                if ((obj_expr->type_info && obj_expr->type_info->kind == TYPE_ARRAY &&
+                     obj_expr->type_info->array_size > 0) ||
+                    slice_element(obj_expr->type_info))
                 {
-                    slice_decl = ast_create(NODE_VAR_DECL);
-                    slice_decl->token = tk;
-                    slice_decl->var_decl.name = xstrdup("__zc_arr_slice");
-
-                    // `Slice<T>`, and the iterator and the Option its loop uses.
-                    Type **elem = xmalloc(sizeof(Type *));
-                    elem[0] = obj_expr->type_info->inner;
-                    Type *slice_type = type_new_instance("Slice", elem, 1);
-                    slice_decl->type_info = slice_type;
-                    slice_decl->var_decl.type_info = slice_type;
-
-                    ASTNode *from_array_call = ast_create(NODE_EXPR_CALL);
-                    from_array_call->token = tk;
-                    ASTNode *static_method = ast_create(NODE_EXPR_VAR);
-
-                    static_method->var_ref.name =
-                        mangle_method_symbol(type_def_name(slice_type), NULL, "from_array");
-
-                    from_array_call->call.callee = static_method;
-
-                    ASTNode *arr_addr = ast_create(NODE_EXPR_UNARY);
-                    arr_addr->unary.op = OP_ADDRESS;
-                    arr_addr->unary.operand = obj_expr;
-
-                    ASTNode *arr_cast = ast_create(NODE_EXPR_CAST);
-                    arr_cast->type_info = type_new_ptr(obj_expr->type_info->inner);
-                    arr_cast->cast.expr = arr_addr;
-
-                    ASTNode *size_arg = ast_create(NODE_EXPR_LITERAL);
-                    size_arg->literal.kind = LITERAL_INT;
-                    size_arg->literal.int_val =
-                        (unsigned long long)(obj_expr->type_info->array_size);
-                    char size_buf[32];
-                    snprintf(size_buf, sizeof(size_buf), "%d", obj_expr->type_info->array_size);
-                    size_arg->literal.string_val = xstrdup(size_buf);
-
-                    arr_cast->next = size_arg;
-                    from_array_call->call.args = arr_cast;
-                    from_array_call->call.count = 2;
-
-                    slice_decl->var_decl.init_expr = from_array_call;
-
-                    load_std_module(ctx, "std/slice.zc");
-                    instantiate_type(ctx, slice_type, tk);
-                    instantiate_type(ctx, type_new_instance("SliceIter", elem, 1), tk);
-                    instantiate_type(ctx, type_new_instance("Option", elem, 1), tk);
-
-                    ASTNode *slice_ref = ast_create(NODE_EXPR_VAR);
-                    slice_ref->var_ref.name = xstrdup("__zc_arr_slice");
-                    slice_ref->type_info = slice_type;
-                    obj_expr = slice_ref;
-                }
-
-                else if (slice_element(obj_expr->type_info))
-                {
-                    // A slice iterates with the methods of std/slice.zc.
-                    Type **elem = xmalloc(sizeof(Type *));
-                    elem[0] = slice_element(obj_expr->type_info);
-                    load_std_module(ctx, "std/slice.zc");
-                    instantiate_type(ctx, obj_expr->type_info, tk);
-                    instantiate_type(ctx, type_new_instance("SliceIter", elem, 1), tk);
-                    instantiate_type(ctx, type_new_instance("Option", elem, 1), tk);
+                    ASTNode *loop =
+                        parse_for_over_elements(ctx, l, var, var_name, enum_idx_name, index_tok,
+                                                obj_expr, strcmp(iter_method, "iter_ref") == 0);
+                    ctx->cg.loop_depth--;
+                    return loop;
                 }
 
                 ASTNode *it_decl = ast_create(NODE_VAR_DECL);
@@ -577,35 +702,16 @@ ASTNode *parse_for(ParserContext *ctx, Lexer *l)
                     enum_idx_decl_node->var_decl.init_expr = zero_lit;
                 }
 
-                if (slice_decl)
+                if (enum_idx_decl_node)
                 {
-                    if (enum_idx_decl_node)
-                    {
-                        enum_idx_decl_node->next = slice_decl;
-                        slice_decl->next = it_decl;
-                        it_decl->next = while_loop;
-                        outer_block->block.statements = enum_idx_decl_node;
-                    }
-                    else
-                    {
-                        slice_decl->next = it_decl;
-                        it_decl->next = while_loop;
-                        outer_block->block.statements = slice_decl;
-                    }
+                    enum_idx_decl_node->next = it_decl;
+                    it_decl->next = while_loop;
+                    outer_block->block.statements = enum_idx_decl_node;
                 }
                 else
                 {
-                    if (enum_idx_decl_node)
-                    {
-                        enum_idx_decl_node->next = it_decl;
-                        it_decl->next = while_loop;
-                        outer_block->block.statements = enum_idx_decl_node;
-                    }
-                    else
-                    {
-                        it_decl->next = while_loop;
-                        outer_block->block.statements = it_decl;
-                    }
+                    it_decl->next = while_loop;
+                    outer_block->block.statements = it_decl;
                 }
 
                 ctx->cg.loop_depth--;

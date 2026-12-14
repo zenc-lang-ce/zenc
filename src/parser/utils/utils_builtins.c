@@ -22,7 +22,8 @@ void register_builtins(ParserContext *ctx)
     register_struct_def(ctx, "va_list", va_def);
     register_impl(ctx, "Copy", "va_list");
 
-    // A slice, `[T]`, is an instance of this template; std/slice.zc adds its methods.
+    // A slice, `[T]`, is an instance of this template; std/slice.zc adds methods, imported as any
+    // module (a `for` over a slice uses none of them).
     Lexer slice_lexer;
 #if FF_COMPATIBILITY_0_5
     const char *slice_template = "struct Slice<T> { data: T*; len: usize; cap: usize; }";
