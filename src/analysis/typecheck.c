@@ -130,6 +130,30 @@ FuncSig *find_method_sig(TypeChecker *tc, Type *receiver, const char *name, cons
     return sig;
 }
 
+// The type of the member `node` that no field or method gave one: that of its receiver when the
+// receiver's is unknown, from C when the receiver is a type of C (a struct of a header), and not
+// worked out otherwise.
+static Type *member_of_unknown_type(TypeChecker *tc, ASTNode *node)
+{
+    Type *receiver = node->member.target ? node->member.target->type_info : NULL;
+    Type *t = get_inner_type(receiver);
+    if (t && t->kind == TYPE_POINTER && t->inner)
+    {
+        t = get_inner_type(t->inner);
+    }
+    if (!t || t->kind == TYPE_UNKNOWN)
+    {
+        return type_new_unknown_of(t, NULL);
+    }
+    // A typedef of a header is an alias of the struct it names.
+    t = resolve_alias(t);
+    ASTNode *def = named_type_def(tc->pctx, t);
+    int is_c_type = (t->kind == TYPE_STRUCT || t->kind == TYPE_ENUM) &&
+                    (!def || (def->kind == NODE_STRUCT &&
+                              (def->strct.is_incomplete || def->strct.crepr_c_type)));
+    return type_new_unknown(is_c_type ? UNKNOWN_FROM_C : UNKNOWN_NOT_WORKED_OUT);
+}
+
 int has_all_members_known(TypeChecker *tc, Type *t)
 {
     t = t ? get_inner_type(t) : NULL;
@@ -486,7 +510,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         tc->is_stmt_context = old_stmt_ctx;
 
         // Validate condition is boolean-compatible
-        if (node->if_stmt.condition && node->if_stmt.condition->type_info)
+        if (node->if_stmt.condition && type_is_known(node->if_stmt.condition->type_info))
         {
             Type *cond_type = resolve_alias(node->if_stmt.condition->type_info);
             if (tc->pctx->config->misra_mode)
@@ -829,7 +853,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         }
 
         // Validate index is integer
-        if (node->index.index && node->index.index->type_info)
+        if (node->index.index && type_is_known(node->index.index->type_info))
         {
             if (!is_integer_type(node->index.index->type_info))
             {
@@ -921,6 +945,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                              !is_simple_enum(tc->pctx, type_def_name(target_type)))
                     {
                         is_field = 1;
+                        node->type_info = type_new_unknown(UNKNOWN_FROM_C);
                     }
                 }
                 else if (struct_def)
@@ -969,13 +994,13 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                              node->member.field);
                     // The C compiler would reject the member too: a build stops here.
                     tc_error_stopping_build(tc, node->token, msg, NULL, NULL);
+                    node->type_info = type_new_unknown(UNKNOWN_REPORTED);
                 }
             }
         }
         if (!node->type_info)
         {
-            // Fallback for failed lookups
-            node->type_info = type_new(TYPE_UNKNOWN);
+            node->type_info = member_of_unknown_type(tc, node);
         }
 
         if (!tc->is_assign_lhs)
@@ -1010,7 +1035,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
             check_node(tc, node->assert_stmt.condition, depth + 1);
             tc->is_stmt_context = old_stmt_ctx;
         }
-        if (node->assert_stmt.condition && node->assert_stmt.condition->type_info)
+        if (node->assert_stmt.condition && type_is_known(node->assert_stmt.condition->type_info))
         {
             Type *cond_type = resolve_alias(node->assert_stmt.condition->type_info);
             if (tc->pctx->config->misra_mode)
@@ -1153,7 +1178,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         check_node(tc, node->ternary.true_expr, depth + 1);
         check_node(tc, node->ternary.false_expr, depth + 1);
         // Validate condition
-        if (node->ternary.cond && node->ternary.cond->type_info)
+        if (node->ternary.cond && type_is_known(node->ternary.cond->type_info))
         {
             Type *t = node->ternary.cond->type_info;
             if (tc->pctx->config->misra_mode)

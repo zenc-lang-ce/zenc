@@ -747,6 +747,40 @@ Type *tuple_element_type(Type *tuple, const char *field)
     return index < tuple->count ? tuple->args[index] : NULL;
 }
 
+Type *type_new_unknown(UnknownOrigin origin)
+{
+    Type *t = type_new(TYPE_UNKNOWN);
+    t->unknown_origin = origin;
+    return t;
+}
+
+UnknownOrigin unknown_origin(Type *t)
+{
+    t = resolve_alias(t);
+    return t && t->kind == TYPE_UNKNOWN ? t->unknown_origin : UNKNOWN_NOT_WORKED_OUT;
+}
+
+int type_is_known(Type *t)
+{
+    t = resolve_alias(t);
+    return t && t->kind != TYPE_UNKNOWN;
+}
+
+Type *type_new_unknown_of(Type *a, Type *b)
+{
+    UnknownOrigin from_a = unknown_origin(a);
+    UnknownOrigin from_b = unknown_origin(b);
+    if (from_a == UNKNOWN_REPORTED || from_b == UNKNOWN_REPORTED)
+    {
+        return type_new_unknown(UNKNOWN_REPORTED);
+    }
+    if (from_a == UNKNOWN_FROM_C || from_b == UNKNOWN_FROM_C)
+    {
+        return type_new_unknown(UNKNOWN_FROM_C);
+    }
+    return type_new_unknown(UNKNOWN_NOT_WORKED_OUT);
+}
+
 Type *type_clone(Type *t)
 {
     if (!t)

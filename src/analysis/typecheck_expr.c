@@ -143,6 +143,15 @@ void check_expr_unary(TypeChecker *tc, ASTNode *node, int depth)
         return;
     }
 
+    // An operand of unknown type gives a value of unknown type. Its address is a pointer to it,
+    // and an increment still writes to it.
+    if (!type_is_known(operand_type) && unop != OP_ADDRESS && unop != OP_ADDRESS_RVALUE &&
+        !is_increment_operator(unop))
+    {
+        node->type_info = type_new_unknown_of(operand_type, NULL);
+        return;
+    }
+
     // Numeric negation: -
     if (unop == OP_NEG)
     {
@@ -162,12 +171,6 @@ void check_expr_unary(TypeChecker *tc, ASTNode *node, int depth)
     // Dereference: *
     if (unop == OP_DEREF)
     {
-        if (operand_type->kind == TYPE_UNKNOWN)
-        {
-            node->type_info = type_new(TYPE_UNKNOWN);
-            return;
-        }
-
         Type *pointee = pointee_of(operand_type);
         if (!is_pointer_type(operand_type))
         {
@@ -227,8 +230,8 @@ void check_expr_unary(TypeChecker *tc, ASTNode *node, int depth)
                 }
             }
         }
-        if (!is_integer_type(operand_type) && !is_float_type(operand_type) &&
-            !is_pointer_type(operand_type))
+        if (type_is_known(operand_type) && !is_integer_type(operand_type) &&
+            !is_float_type(operand_type) && !is_pointer_type(operand_type))
         {
             tc_error(tc, node->token, "Increment/decrement requires a numeric or pointer operand");
         }
@@ -674,7 +677,7 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
             {
                 if (left_type->kind == TYPE_UNKNOWN || right_type->kind == TYPE_UNKNOWN)
                 {
-                    node->type_info = type_new(TYPE_UNKNOWN);
+                    node->type_info = type_new_unknown_of(left_type, right_type);
                     return;
                 }
 
@@ -845,7 +848,11 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
             }
         }
 
-        if (left_type && right_type)
+        if (left_type && right_type && (!type_is_known(left_type) || !type_is_known(right_type)))
+        {
+            node->type_info = type_new_unknown_of(left_type, right_type);
+        }
+        else if (left_type && right_type)
         {
             Type *left_vector = vector_type_of(tc->pctx, left_type);
             Type *right_vector = vector_type_of(tc->pctx, right_type);
@@ -1223,9 +1230,30 @@ int tc_check_stored_depth(TypeChecker *tc, int place_depth, Type *value, Token t
     return 0;
 }
 
+// The type of the value `node` is not known where one is expected: zc has no rule that gives it
+// one yet. Its type becomes "reported", so what uses it says nothing more.
+static void report_type_not_worked_out(TypeChecker *tc, ASTNode *node)
+{
+    const char *hints[] = {"Write the type it should have, as in 'let x: int = ...', or cast it "
+                           "('(int)value'), and report the case to zc",
+                           NULL};
+    tc_error_with_hints(tc, node->token, "zc cannot tell the type of this expression", hints);
+    node->type_info = type_new_unknown(UNKNOWN_REPORTED);
+}
+
 static int check_compatibility(TypeChecker *tc, Type *target, Type *value, Token t,
                                ASTNode *value_node, int is_call_arg)
 {
+    // A value whose type the checker did not work out fits anything, so nothing about it would be
+    // checked: it is an error where a type is expected. One that comes from C, or whose
+    // expression already gave an error, is let through.
+    if (target && value_node && unknown_origin(value) == UNKNOWN_NOT_WORKED_OUT &&
+        (!value || resolve_alias(value)->kind == TYPE_UNKNOWN) &&
+        resolve_alias(target)->kind != TYPE_UNKNOWN && resolve_alias(target)->kind != TYPE_GENERIC)
+    {
+        report_type_not_worked_out(tc, value_node);
+        return 1;
+    }
     if (!target || !value)
     {
         return 1; // Can't check incomplete types
@@ -1611,9 +1639,15 @@ void check_expr_var(TypeChecker *tc, ASTNode *node)
             {
                 node->type_info = c_type;
             }
+            else if (is_c_name && !node->type_info)
+            {
+                // A macro, or a name whose header zc did not read (`threadIdx` of CUDA).
+                node->type_info = type_new_unknown(UNKNOWN_FROM_C);
+            }
             else if (!is_c_name && !sym && !find_symbol_in_all(tc->pctx, node->var_ref.name))
             {
                 report_undefined_name(tc, node);
+                node->type_info = type_new_unknown(UNKNOWN_REPORTED);
             }
         }
     }
@@ -1888,6 +1922,14 @@ static void report_untyped_lambda_parameter(TypeChecker *tc, ASTNode *node)
                            "the lambda a function type, as in 'let f: fn(int) -> int = ...'",
                            NULL};
     tc_error_from_0_6(tc, where, msg, hints);
+    // What the body does with the parameters says nothing more.
+    for (int k = 0; t && t->kind == TYPE_FUNCTION && t->args && k < t->count; k++)
+    {
+        if (t->args[k] && t->args[k]->kind == TYPE_UNKNOWN)
+        {
+            t->args[k]->unknown_origin = UNKNOWN_REPORTED;
+        }
+    }
 }
 
 // Checks a lambda's body, in the scope that holds its parameters and captures.

@@ -272,7 +272,7 @@ static void check_format_string(TypeChecker *tc, ASTNode *call)
             // names the type as written.
             Type *written = curr_arg->type_info;
             char *got_type = written ? zen_c_type_spelling(tc->pctx, written) : "?";
-            Type *vt = resolve_alias(written);
+            Type *vt = type_is_known(written) ? resolve_alias(written) : NULL;
 
             if (spec == 'd' || spec == 'i' || spec == 'u' || spec == 'x' || spec == 'X' ||
                 spec == 'o')
@@ -821,9 +821,14 @@ void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
             if ((!sym || !sym->is_local) && should_suppress_undef_warning(tc->pctx, func_name))
             {
                 Type *c_return = c_function_return_type(tc->pctx, func_name);
+                // A macro, or a function whose header zc did not read (one of a `raw` block).
                 if (c_return)
                 {
                     node->type_info = c_return;
+                }
+                else if (!node->type_info)
+                {
+                    node->type_info = type_new_unknown(UNKNOWN_FROM_C);
                 }
             }
         }
