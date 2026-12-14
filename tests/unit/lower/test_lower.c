@@ -213,6 +213,19 @@ static void print_statement(Printed *out, ASTNode *node)
     case NODE_BREAK:
         put(out, "break;");
         break;
+    case NODE_FOR_RANGE:
+        put(out, "for %s in ", node->for_range.var_name);
+        print_expression(out, node->for_range.start);
+        put(out, node->for_range.is_inclusive ? "..=" : "..");
+        print_expression(out, node->for_range.end);
+        if (node->for_range.step)
+        {
+            put(out, " step ");
+            print_expression(out, node->for_range.step);
+        }
+        put(out, " ");
+        print_block(out, node->for_range.body);
+        break;
     case NODE_DESTRUCT_VAR:
         put(out, "let (");
         for (int i = 0; i < node->destruct.count; i++)
@@ -592,4 +605,37 @@ UTEST(lower, temporary_with_drop_of_a_destructuring_let_keeps_the_names_visible)
     EXPECT_STREQ(
         "{ let _z_value_0: D = make(); let (x, y) = (_z_value_0.a, 2); return x + y; }",
         lowered(with_drop_type("fn f() -> int { let (x, y) = (make().a, 2); return x + y; }")));
+}
+
+UTEST(lower, end_of_a_range_is_read_once_before_the_loop)
+{
+    EXPECT_STREQ(
+        "{ let s: i32 = 0; let _z_value_0: i32 = n; for i in 0.._z_value_0 { s = s + i; } return "
+        "s; }",
+        lowered("fn f(n: int) -> int { let s = 0; for i in 0..n { s = s + i; } return s; }"));
+}
+
+UTEST(lower, literal_bounds_of_a_range_are_left_as_they_are)
+{
+    EXPECT_STREQ(
+        "{ let s: i32 = 0; for i in 0..=10 step 2 { s = s + i; } return s; }",
+        lowered("fn f() -> int { let s = 0; for i in 0..=10 step 2 { s = s + i; } return s; }"));
+}
+
+UTEST(lower, negated_step_of_a_range_is_read_once_and_still_counts_down)
+{
+    EXPECT_STREQ(
+        "{ let s: i32 = 0; let _z_value_0: i32 = k; for i in 10..0 step -_z_value_0 { s = s + i; } "
+        "return s; }",
+        lowered(
+            "fn f(k: int) -> int { let s = 0; for i in 10..0 step -k { s = s + i; } return s; }"));
+}
+
+UTEST(lower, if_value_in_the_end_of_a_range_is_evaluated_once_before_the_loop)
+{
+    EXPECT_STREQ(
+        "{ let s: i32 = 0; let _z_value_0: i32; if c { _z_value_0 = 3; } else { _z_value_0 = 4; } "
+        "for i in 0.._z_value_0 { s = s + i; } return s; }",
+        lowered("fn f(c: bool) -> int { let s = 0; for i in 0..if c { 3 } else { 4 } { s = s + i; "
+                "} return s; }"));
 }

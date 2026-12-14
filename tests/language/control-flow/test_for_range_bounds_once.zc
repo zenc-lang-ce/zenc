@@ -1,0 +1,42 @@
+// control-flow: the bounds and the step of a range are read once, before the loop. Changing
+// what they read inside the body does not change how many turns it takes.
+
+test "the end of a range is read once" {
+    let n = 3;
+    let turns = 0;
+    for i in 0..n {
+        n = n + i + 1;
+        turns = turns + 1;
+    }
+    assert(turns == 3, "three turns");
+}
+
+test "the step of a range is read once" {
+    let k = 1;
+    let turns = 0;
+    for i in 0..10 step k {
+        k = k + i + 1;
+        turns = turns + 1;
+    }
+    assert(turns == 10, "ten turns");
+}
+
+test "a negated step is read once and counts down" {
+    let k = 2;
+    let last = 0;
+    for i in 10..0 step -k {
+        k = 5;
+        last = i;
+    }
+    assert(last == 2, "10, 8, 6, 4, 2");
+}
+
+test "an if in the end of a range is evaluated once" {
+    let c = true;
+    let turns = 0;
+    for i in 0..if c { 3 } else { 4 } {
+        c = i > 100;
+        turns = turns + 1;
+    }
+    assert(turns == 3, "three turns");
+}
