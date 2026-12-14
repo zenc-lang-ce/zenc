@@ -1753,45 +1753,6 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
                 }
             }
 
-#if FF_COMPATIBILITY_0_5
-            // A lambda parameter without a type takes the type of what it is combined with
-            // (`x => x * 2` makes `x` an i32). From 0.6 a parameter without a type needs one
-            // from the lambda's context, and nothing is guessed.
-            // LHS is Unknown Var, RHS is Known
-            if (lhs->kind == NODE_EXPR_VAR && lhs->type_info &&
-                lhs->type_info->kind == TYPE_UNKNOWN && rhs->type_info &&
-                rhs->type_info->kind != TYPE_UNKNOWN)
-            {
-                // Infer LHS type from RHS
-                ZenSymbol *sym = find_symbol_entry(ctx, lhs->var_ref.name);
-                if (sym)
-                {
-                    // Update ZenSymbol
-                    sym->type_info = rhs->type_info;
-
-                    // Update AST Node
-                    lhs->type_info = rhs->type_info;
-                }
-            }
-
-            // RHS is Unknown Var, LHS is Known
-            if (rhs->kind == NODE_EXPR_VAR && rhs->type_info &&
-                rhs->type_info->kind == TYPE_UNKNOWN && lhs->type_info &&
-                lhs->type_info->kind != TYPE_UNKNOWN)
-            {
-                // Infer RHS type from LHS
-                ZenSymbol *sym = find_symbol_entry(ctx, rhs->var_ref.name);
-                if (sym)
-                {
-                    // Update ZenSymbol
-                    sym->type_info = lhs->type_info;
-
-                    // Update AST Node
-                    rhs->type_info = lhs->type_info;
-                }
-            }
-#endif
-
             if (is_comparison_operator(bin->binary.op))
             {
                 bin->type_info = type_new(TYPE_I32); // bool

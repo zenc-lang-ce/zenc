@@ -519,20 +519,6 @@ void tc_error_with_hints(TypeChecker *tc, Token t, const char *msg, const char *
     zerror_with_hints(t, msg, hints);
 }
 
-void tc_error_from_0_6(TypeChecker *tc, Token t, const char *msg, const char *const *hints)
-{
-#if FF_COMPATIBILITY_0_5
-    if (tc->rechecking || tc_in_std(tc, t))
-    {
-        return;
-    }
-    zwarn_until_0_6(t, DIAG_ERROR_FROM_0_6, msg, hints);
-    tc->warning_count++;
-#else
-    tc_error_with_hints(tc, t, msg, hints);
-#endif
-}
-
 void tc_ctrl_flow_error(TypeChecker *tc, Token t, const char *msg, const char *const *hints)
 {
     // Control flow errors (missing return, unreachable code, etc.)

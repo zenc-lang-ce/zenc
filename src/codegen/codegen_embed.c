@@ -92,38 +92,22 @@ void handle_embed(ParserContext *ctx, ASTNode *node)
             if (ctx->config->use_cpp)
             {
                 char *inner_ts = embed_c_type(ctx, slice_elem);
-#if FF_COMPATIBILITY_0_5
-                EMIT(ctx, "}; (%s){(%s*)__tmp, %ld, %ld}; })", ts, inner_ts, len, len);
-#else
                 EMIT(ctx, "}; (%s){(%s*)__tmp, %ld}; })", ts, inner_ts, len);
-#endif
                 zfree(inner_ts);
             }
             else
             {
-#if FF_COMPATIBILITY_0_5
-                EMIT(ctx, "}; (%s){.data=__tmp, .len=%ld, .cap=%ld}; })", ts, len, len);
-#else
                 EMIT(ctx, "}; (%s){.data=__tmp, .len=%ld}; })", ts, len);
-#endif
             }
             zfree(ts);
         }
         else if (ctx->config->use_cpp)
         {
-#if FF_COMPATIBILITY_0_5
-            EMIT(ctx, "}, %ld, %ld}", len, len);
-#else
             EMIT(ctx, "}, %ld}", len);
-#endif
         }
         else
         {
-#if FF_COMPATIBILITY_0_5
-            EMIT(ctx, "},.len=%ld,.cap=%ld}", len, len);
-#else
             EMIT(ctx, "},.len=%ld}", len);
-#endif
         }
     }
     else if (array_elem && use_cpp_stmt)

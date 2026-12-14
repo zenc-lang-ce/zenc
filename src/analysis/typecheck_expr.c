@@ -985,7 +985,7 @@ void settle_returned_self(TypeChecker *tc, ASTNode **value, Type *expected_type)
              expected->kind == TYPE_POINTER)
     {
         const char *hints[] = {"`self` is already a pointer to the receiver: return `self`", NULL};
-        tc_error_from_0_6(tc, v->token, "`&self` is the address of the pointer `self`", hints);
+        tc_error_with_hints(tc, v->token, "`&self` is the address of the pointer `self`", hints);
         ASTNode *self = v->unary.operand;
         self->next = v->next;
         *value = self;
@@ -1831,7 +1831,7 @@ static void report_untyped_lambda_parameter(TypeChecker *tc, ASTNode *node)
     const char *hints[] = {"Write the type of each parameter, as in '(x: int) => x * 2', or give "
                            "the lambda a function type, as in 'let f: fn(int) -> int = ...'",
                            NULL};
-    tc_error_from_0_6(tc, where, msg, hints);
+    tc_error_with_hints(tc, where, msg, hints);
     // What the body does with the parameters says nothing more.
     for (int k = 0; t && t->kind == TYPE_FUNCTION && t->args && k < t->count; k++)
     {

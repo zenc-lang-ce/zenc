@@ -205,28 +205,6 @@ Type *instantiate_slice(ParserContext *ctx, Type *elem, Token token)
     return slice;
 }
 
-#if FF_COMPATIBILITY_0_5
-Type *compat_slice_from_name(ParserContext *ctx, const char *name, Token token)
-{
-    if (strncmp(name, "Slice_", 6) != 0 || name[6] == '_' || name[6] == '\0')
-    {
-        return NULL;
-    }
-    const char *elem_name = name + 6;
-    TypeKind kind = find_primitive_kind(elem_name);
-    Type *elem = NULL;
-    if (kind != TYPE_UNKNOWN)
-    {
-        elem = type_new(kind);
-    }
-    else if (find_type_alias_node(ctx, elem_name) || find_struct_def(ctx, elem_name))
-    {
-        elem = type_from_name(ctx, elem_name);
-    }
-    return elem ? instantiate_slice(ctx, elem, token) : NULL;
-}
-#endif
-
 void register_tuple(ParserContext *ctx, Type *tuple)
 {
     // A lookahead records nothing: in `c ? a : (n)`, `(n)` is no tuple of a type `n`.
@@ -455,13 +433,6 @@ Module *imported_module(ParserContext *ctx, const char *scope)
         found = zmap_get(&ctx->imports.file_modules, key);
         zfree(key);
     }
-#if FF_COMPATIBILITY_0_5
-    // In 0.5 an alias imported by any file is seen by every file.
-    if (!found)
-    {
-        found = zmap_get(&ctx->imports.modules, scope);
-    }
-#endif
     return found ? *found : NULL;
 }
 
@@ -489,17 +460,9 @@ static const char *declaration_c_name(ASTNode *decl)
 }
 
 // The import, one by one or with `as *`, that brings `name` into `file`; NULL when none: the
-// file's own imports, then the modules it imports with `as *`. In 0.5 (FF_COMPATIBILITY_0_5) a
-// file that is not a module parsed with a prefix sees the program's table instead, where `as *`
-// registers each name of the module: what any such file imports, every one of them sees.
+// file's own imports, then the modules it imports with `as *`.
 static SelectiveImport *imported_by_name(ParserContext *ctx, const char *file, const char *name)
 {
-#if FF_COMPATIBILITY_0_5
-    if (!ctx->imports.current_module_prefix)
-    {
-        return find_selective_import(ctx, name);
-    }
-#endif
     if (!file)
     {
         return NULL;
@@ -705,19 +668,6 @@ static void resolve_pending_type_name(ParserContext *ctx, PendingTypeName *list,
     }
     else
     {
-#if FF_COMPATIBILITY_0_5
-        // `Slice_Point`, read before `Point` was registered.
-        Type *compat_slice = t->kind == TYPE_STRUCT && t->count == 0
-                                 ? compat_slice_from_name(ctx, p->name, p->token)
-                                 : NULL;
-        if (compat_slice)
-        {
-            int is_const = t->is_const;
-            *t = *compat_slice;
-            t->is_const = t->is_const || is_const;
-        }
-        else
-#endif
         {
             char *c_name = type_declaration_name(ctx, p->name);
             if (c_name)

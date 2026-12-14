@@ -187,11 +187,6 @@ void tc_points_as_deep(TypeChecker *tc, ASTNode *place, int depth);
 void tc_error_with_hints(TypeChecker *tc, Token t, const char *msg, const char *const *hints);
 
 /**
- * @brief Reports what 0.6 makes an error: in 0.5 (FF_COMPATIBILITY_0_5) a warning that says
- *        so, in `zc check` and in a build, since the program was valid; from 0.6 an error.
- */
-void tc_error_from_0_6(TypeChecker *tc, Token t, const char *msg, const char *const *hints);
-/**
  * @brief Reports an error that stops `zc build` too, in 0.5 as well: one the compiler cannot
  *        write C for. `note`, if not NULL, points at another place.
  */
