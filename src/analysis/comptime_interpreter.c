@@ -1180,6 +1180,11 @@ static void exec_stmt(CInterp *ci, ASTNode *node)
         ci->flow = FLOW_RETURN;
         break;
     }
+    case NODE_FOR_EACH:
+        zerror_at(node->token, "comptime: `for ... in` over a collection is not supported; "
+                               "use a range (`for i in 0..n`)");
+        ci->error_happened = 1;
+        break;
     default:
         // Skip unsupported statement types silently (they may be comptime-only constructs)
         break;

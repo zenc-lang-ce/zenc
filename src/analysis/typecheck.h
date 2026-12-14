@@ -131,6 +131,26 @@ typedef struct TypeChecker
 SymbolUse *tc_symbol_use(TypeChecker *tc, const struct ZenSymbol *sym);
 const SymbolUse *tc_symbol_use_found(const TypeChecker *tc, const struct ZenSymbol *sym);
 
+/** The method a `for ... in` needs and the type it is not found on (for_each_walk). */
+typedef struct MissingMethod
+{
+    const char *method; ///< NULL when no method is missing.
+    Type *receiver;
+} MissingMethod;
+
+/**
+ * @brief How a `for x in items` walks a value of type `items`, by value or by address (`&items`):
+ *        an array or a slice by the index of each element; any other value by the iteration
+ *        protocol, `iterator()` (`iter_ref()` by address), then `next()` on what that gives
+ *        until `is_none()`, and `unwrap()` of each.
+ *
+ * FOR_EACH_UNRESOLVED when the type is not known, has no methods to look up (a type of C, a
+ * trait), or lacks a method of the protocol: that one goes into `*missing`. The typechecker
+ * tells it once and keeps it in the loop; the language server asks it where the check did not
+ * run (a file that does not parse).
+ */
+ForEachWalk for_each_walk(ParserContext *ctx, Type *items, int by_address, MissingMethod *missing);
+
 /**
  * @brief Main Type Checking Entry Point.
  *

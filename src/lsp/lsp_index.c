@@ -2,6 +2,7 @@
 #include "../constants.h"
 
 #include "lsp_index.h"
+#include "lsp_locals.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -340,6 +341,20 @@ static void lsp_index_add_params(ParserContext *ctx, LSPIndex *idx, int count, c
 
 // A `let` or `def` named `name` and written at `t`, with its type when it is known. A declaration
 // the parser generates under a name that is not the token's (`__it` of a `for ... in`) is none.
+// `let name: type`, or `let name` when the type is not known.
+static void variable_hover(ParserContext *ctx, char *hover, size_t size, const char *keyword,
+                           const char *name, Type *type)
+{
+    if (type && type->kind != TYPE_UNKNOWN)
+    {
+        snprintf(hover, size, "%s %s: %s", keyword, name, zen_c_type_spelling(ctx, type));
+    }
+    else
+    {
+        snprintf(hover, size, "%s %s", keyword, name);
+    }
+}
+
 static void add_variable_def(ParserContext *ctx, LSPIndex *idx, Token t, const char *name,
                              Type *type, DeclarationKind kind, ASTNode *node)
 {
@@ -347,17 +362,23 @@ static void add_variable_def(ParserContext *ctx, LSPIndex *idx, Token t, const c
     {
         return;
     }
-    const char *keyword = kind == DECLARATION_CONSTANT ? "def" : "let";
     char hover[MAX_SHORT_MSG_LEN];
-    if (type && type->kind != TYPE_UNKNOWN)
-    {
-        snprintf(hover, sizeof(hover), "%s %s: %s", keyword, name, zen_c_type_spelling(ctx, type));
-    }
-    else
-    {
-        snprintf(hover, sizeof(hover), "%s %s", keyword, name);
-    }
+    variable_hover(ctx, hover, sizeof(hover), kind == DECLARATION_CONSTANT ? "def" : "let", name,
+                   type);
     lsp_index_add_def(idx, t, kind, hover, node);
+}
+
+char *lsp_definition_hover(ParserContext *ctx, LSPRange *def)
+{
+    ASTNode *loop = def->node;
+    Type *type = loop && loop->kind == NODE_FOR_EACH ? lsp_loop_variable_type(ctx, loop) : NULL;
+    if (!type)
+    {
+        return def->hover_text;
+    }
+    char hover[MAX_SHORT_MSG_LEN];
+    variable_hover(ctx, hover, sizeof(hover), "let", loop->for_each.var_name, type);
+    return xstrdup(hover);
 }
 
 // The enum named `name` as `ctx` registered it: a declared one, an instance, or a template.
@@ -493,6 +514,23 @@ static void lsp_walk_node(ParserContext *ctx, LSPIndex *idx, ASTNode *node, int 
             // `for i in 0..n`: no node declares `i`.
             add_variable_def(ctx, idx, node->for_range.var_token, node->for_range.var_name,
                              type_new(TYPE_I32), DECLARATION_VARIABLE, NULL);
+            if (node->for_range.index_name)
+            {
+                add_variable_def(ctx, idx, node->for_range.index_token, node->for_range.index_name,
+                                 type_new(TYPE_I32), DECLARATION_VARIABLE, NULL);
+            }
+        }
+        else if (node->kind == NODE_FOR_EACH)
+        {
+            // `for i, x in items`: the index is built before the check, which tells the type of
+            // `x`; the definition keeps the loop, which the hover reads (lsp_definition_hover).
+            add_variable_def(ctx, idx, node->for_each.var_token, node->for_each.var_name,
+                             node->for_each.walk.element_type, DECLARATION_VARIABLE, node);
+            if (node->for_each.index_name)
+            {
+                add_variable_def(ctx, idx, node->for_each.index_token, node->for_each.index_name,
+                                 type_new(TYPE_I32), DECLARATION_VARIABLE, NULL);
+            }
         }
         else if (node->kind == NODE_STRUCT)
         {

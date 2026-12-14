@@ -106,7 +106,11 @@ static void check_patterns(TypeChecker *tc, ASTNode *match, int depth)
     }
 }
 
-FuncSig *find_method_sig(TypeChecker *tc, Type *receiver, const char *name, const char **owner_out)
+static int members_known(ParserContext *ctx, Type *t);
+
+// The method `name` of the type `receiver` is or points to, as find_method_sig.
+static FuncSig *method_signature(ParserContext *ctx, Type *receiver, const char *name,
+                                 const char **owner_out)
 {
     if (!receiver)
     {
@@ -115,12 +119,12 @@ FuncSig *find_method_sig(TypeChecker *tc, Type *receiver, const char *name, cons
     const char *base = type_impl_name(receiver->kind == TYPE_POINTER ? receiver->inner : receiver);
     const char *owner = NULL;
     char *method = NULL;
-    if (!base || !find_method_call_target(tc->pctx, base, name, &owner, &method))
+    if (!base || !find_method_call_target(ctx, base, name, &owner, &method))
     {
         return NULL;
     }
     char *mangled = mangle_method_symbol(owner, NULL, method);
-    FuncSig *sig = find_func(tc->pctx, mangled);
+    FuncSig *sig = find_func(ctx, mangled);
     zfree(mangled);
     zfree(method);
     if (owner_out)
@@ -128,6 +132,73 @@ FuncSig *find_method_sig(TypeChecker *tc, Type *receiver, const char *name, cons
         *owner_out = owner;
     }
     return sig;
+}
+
+FuncSig *find_method_sig(TypeChecker *tc, Type *receiver, const char *name, const char **owner_out)
+{
+    return method_signature(tc->pctx, receiver, name, owner_out);
+}
+
+static MethodRef method_of(ParserContext *ctx, Type *receiver, const char *name)
+{
+    MethodRef method = {0};
+    method.sig = method_signature(ctx, receiver, name, &method.owner);
+    return method;
+}
+
+// Whether the methods of `t` can be looked up: it is no struct or enum of C, nor a trait.
+static int has_methods_to_look_up(ParserContext *ctx, Type *t)
+{
+    Type *value = t->kind == TYPE_POINTER ? get_inner_type(t->inner) : t;
+    return !(value && (value->kind == TYPE_STRUCT || value->kind == TYPE_ENUM)) ||
+           members_known(ctx, value);
+}
+
+ForEachWalk for_each_walk(ParserContext *ctx, Type *items, int by_address, MissingMethod *missing)
+{
+    ForEachWalk walk = {0};
+    *missing = (MissingMethod){0};
+    Type *t = items ? resolve_alias(items) : NULL;
+    if (!type_is_known(t) || !has_methods_to_look_up(ctx, t))
+    {
+        return walk;
+    }
+    Type *element = t->kind == TYPE_ARRAY && t->array_size > 0 ? t->inner : slice_element(t);
+    if (element)
+    {
+        walk.form = FOR_EACH_ELEMENTS;
+        walk.element_type = by_address ? type_new_ptr(element) : element;
+        return walk;
+    }
+
+    const char *start = by_address ? "iter_ref" : "iterator";
+    MethodRef iterator = method_of(ctx, t, start);
+    if (!iterator.sig)
+    {
+        *missing = (MissingMethod){start, t};
+        return walk;
+    }
+    MethodRef next = method_of(ctx, iterator.sig->ret_type, "next");
+    if (!next.sig)
+    {
+        *missing = (MissingMethod){"next", iterator.sig->ret_type};
+        return walk;
+    }
+    Type *option = next.sig->ret_type;
+    MethodRef is_none = method_of(ctx, option, "is_none");
+    MethodRef unwrap = method_of(ctx, option, "unwrap");
+    if (!is_none.sig || !unwrap.sig)
+    {
+        *missing = (MissingMethod){is_none.sig ? "unwrap" : "is_none", option};
+        return walk;
+    }
+    walk.form = FOR_EACH_ITERATOR;
+    walk.element_type = unwrap.sig->ret_type;
+    walk.iterator = iterator;
+    walk.next = next;
+    walk.is_none = is_none;
+    walk.unwrap = unwrap;
+    return walk;
 }
 
 // The type of the member `node` that no field or method gave one: that of its receiver when the
@@ -156,15 +227,20 @@ static Type *member_of_unknown_type(TypeChecker *tc, ASTNode *node)
 
 int has_all_members_known(TypeChecker *tc, Type *t)
 {
+    return members_known(tc->pctx, t);
+}
+
+static int members_known(ParserContext *ctx, Type *t)
+{
     t = t ? get_inner_type(t) : NULL;
     if (!t || (t->kind != TYPE_STRUCT && t->kind != TYPE_ENUM) || !t->name ||
-        type_is_generic_dependent(tc->pctx, t))
+        type_is_generic_dependent(ctx, t))
     {
         return 0;
     }
     const char *name = type_def_name(t);
-    ASTNode *def = find_struct_def(tc->pctx, name);
-    if (!def || is_trait(tc->pctx, name))
+    ASTNode *def = find_struct_def(ctx, name);
+    if (!def || is_trait(ctx, name))
     {
         return 0;
     }
@@ -1401,6 +1477,7 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         node->type_info = type_new(TYPE_I32);
         break;
     case NODE_FOR_RANGE:
+    case NODE_FOR_EACH:
         check_loop_passes(tc, node, depth + 1);
         break;
     case NODE_EXPR_SLICE:

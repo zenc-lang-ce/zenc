@@ -82,6 +82,7 @@ static const char *dot_edge_label(ASTNode *node, int slot)
     static const char *const while_labels[] = {"cond", NULL};
     static const char *const for_labels[] = {"init", "cond", "step", NULL};
     static const char *const for_range_labels[] = {"from", "to", NULL};
+    static const char *const for_each_labels[] = {"in", "body", NULL};
 
     switch (node->kind)
     {
@@ -95,6 +96,8 @@ static const char *dot_edge_label(ASTNode *node, int slot)
         return for_labels[slot];
     case NODE_FOR_RANGE:
         return for_range_labels[slot];
+    case NODE_FOR_EACH:
+        return for_each_labels[slot];
     default:
         return NULL;
     }

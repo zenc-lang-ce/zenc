@@ -458,6 +458,12 @@ static void copy_children_replacing(ParserContext *ctx, ASTNode *new_node, ASTNo
         new_node->for_range.step = copy_ast_replacing(ctx, n->for_range.step, b, os, ns);
         new_node->for_range.body = copy_ast_replacing(ctx, n->for_range.body, b, os, ns);
         break;
+    case NODE_FOR_EACH:
+        new_node->for_each.iterable = copy_ast_replacing(ctx, n->for_each.iterable, b, os, ns);
+        new_node->for_each.body = copy_ast_replacing(ctx, n->for_each.body, b, os, ns);
+        // Each instance tells its own: `items` may have another type in it.
+        new_node->for_each.walk = (ForEachWalk){0};
+        break;
 
     case NODE_MATCH_CASE:
         new_node->match_case.patterns =

@@ -74,7 +74,12 @@ static ASTNode *read_var_value(ParserContext *ctx, Lexer *l, char **type_io, Typ
     // ** Type Inference Logic **
     if (!type && init)
     {
-        if (init->type_info)
+        if (init->type_info && init->type_info->kind == TYPE_UNKNOWN)
+        {
+            // The parser cannot tell it (`let y = x;` where `x` is the variable of a `for`):
+            // the typechecker infers it from the value.
+        }
+        else if (init->type_info)
         {
             // Create new type to avoid inheriting is_const from builtins like true/false
             type_obj = type_new(init->type_info->kind);

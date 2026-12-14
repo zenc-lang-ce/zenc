@@ -1,0 +1,110 @@
+// features/iterators: what a `for ... in` walks. It reads its value once, before the loop, and
+// keeps it until the loop ends: a returned Vec or array, an array parameter. The index of
+// `for i, x in` counts the turns, also those a `continue` ends.
+import "std/vec.zc"
+
+fn numbers() -> Vec<int> {
+    let v = Vec<int>::new();
+    v.push(10);
+    v.push(20);
+    v.push(30);
+    return v;
+}
+
+fn trio() -> int[3] {
+    return [1, 2, 3];
+}
+
+fn total(a: int[3]) -> int {
+    let s = 0;
+    for x in a {
+        s = s + x;
+    }
+    return s;
+}
+
+struct Counter {
+    n: int;
+}
+
+impl Counter {
+    fn get(self) -> int {
+        return self.n;
+    }
+}
+
+test "a returned Vec lives until the loop ends" {
+    let s = 0;
+    for x in numbers() {
+        s = s + x;
+    }
+    assert(s == 60, "sum of the returned Vec");
+}
+
+test "a returned array is walked" {
+    let s = 0;
+    for i, x in trio() {
+        s = s + x * (i + 1);
+    }
+    assert(s == 14, "1*1 + 2*2 + 3*3");
+}
+
+test "an array parameter is walked" {
+    let a: int[3] = [4, 5, 6];
+    assert(total(a) == 15, "sum of the parameter");
+}
+
+test "the index of a range moves on when a turn continues" {
+    let seen = 0;
+    for i, x in 10..15 {
+        if x == 12 {
+            continue;
+        }
+        seen = seen * 10 + i;
+    }
+    assert(seen == 134, "turns 0, 1, 3 and 4 after the one skipped");
+}
+
+test "the index of a Vec moves on when a turn continues" {
+    let v = numbers();
+    let seen = 0;
+    for i, x in v {
+        if x == 20 {
+            continue;
+        }
+        seen = seen * 10 + i;
+    }
+    assert(seen == 2, "turns 0 and 2");
+}
+
+test "an element by address writes into the array" {
+    let a: int[3] = [1, 2, 3];
+    for x in &a {
+        *x = *x * 10;
+    }
+    assert(a[0] + a[1] + a[2] == 60, "every element written");
+}
+
+test "a labelled loop over an array is left from an inner one" {
+    let a: int[3] = [1, 2, 3];
+    let s = 0;
+    outer: for x in a {
+        for y in 0..10 {
+            if y == x {
+                continue outer;
+            }
+            s = s + 1;
+        }
+    }
+    assert(s == 6, "1 + 2 + 3 inner turns");
+}
+
+test "a copy of the variable keeps its type" {
+    let cs: Counter[2] = [Counter { n: 2 }, Counter { n: 3 }];
+    let s = 0;
+    for c in cs {
+        let d = c;
+        s = s + d.get();
+    }
+    assert(s == 5, "get() on the copy");
+}

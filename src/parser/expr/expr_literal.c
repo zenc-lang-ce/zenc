@@ -54,6 +54,8 @@ static int collect_return_types(ASTNode *node, Type **found, int count, int max)
         return collect_return_types(node->for_stmt.body, found, count, max);
     case NODE_FOR_RANGE:
         return collect_return_types(node->for_range.body, found, count, max);
+    case NODE_FOR_EACH:
+        return collect_return_types(node->for_each.body, found, count, max);
     case NODE_MATCH:
         for (ASTNode *c = node->match_stmt.cases; c; c = c->next)
         {

@@ -325,6 +325,10 @@ void codegen_node_single(ParserContext *ctx, ASTNode *node)
         codegen_loop_exit(ctx, node->loop_stmt.loop_label);
         break;
     }
+    case NODE_FOR_EACH:
+        zpanic_at(node->token, "internal error: a `for ... in` reached C generation without "
+                               "being lowered");
+        break;
     case NODE_FOR_RANGE:
     {
         // A loop variable that hides a name its bounds or step read (`for i in 0..i`) has a C

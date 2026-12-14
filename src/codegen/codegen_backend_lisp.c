@@ -844,6 +844,24 @@ static void lemit_stmt(ParserContext *ctx, ASTNode *node, int depth, int *first)
         emitter_printf(&ctx->cg.emitter, ")");
         break;
 
+    case NODE_FOR_EACH:
+        emitter_printf(&ctx->cg.emitter, "(loop for %s",
+                       node->for_each.var_name ? node->for_each.var_name : "?");
+        if (node->for_each.index_name)
+        {
+            emitter_printf(&ctx->cg.emitter, " for %s from 0", node->for_each.index_name);
+        }
+        emitter_printf(&ctx->cg.emitter, " across ");
+        lemit_expr(ctx, node->for_each.iterable, depth);
+        emitter_printf(&ctx->cg.emitter, " do\n");
+        lemit_i(ctx, depth + 1);
+        {
+            int bf = 1;
+            lemit_stmt(ctx, node->for_each.body, depth + 1, &bf);
+        }
+        emitter_printf(&ctx->cg.emitter, ")");
+        break;
+
     case NODE_LOOP:
         emitter_printf(&ctx->cg.emitter, "(loop do\n");
         lemit_i(ctx, depth + 1);
@@ -1290,6 +1308,11 @@ static void lemit_func(ParserContext *ctx, ASTNode *node, int depth, int *first)
                         walk_sp < WALK_STACK_SIZE)
                     {
                         walk_stack[walk_sp++] = cur->for_range.body;
+                    }
+                    if (cur->kind == NODE_FOR_EACH && cur->for_each.body &&
+                        walk_sp < WALK_STACK_SIZE)
+                    {
+                        walk_stack[walk_sp++] = cur->for_each.body;
                     }
                     if (cur->kind == NODE_IF && cur->if_stmt.then_body && walk_sp < WALK_STACK_SIZE)
                     {

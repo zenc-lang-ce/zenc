@@ -376,20 +376,28 @@ static void lower_short_circuit(Lowering *l, ASTNode **slot, Statements *before)
     *slot = ref;
 }
 
+// `let _z_value_<n>: type = value;`, a variable of lower's own.
+static ASTNode *new_variable(Lowering *l, Type *type, ASTNode *value, ASTNode *like)
+{
+    char name[32];
+    snprintf(name, sizeof(name), "_z_value_%d", l->next_value++);
+    ASTNode *decl = make_node(NODE_VAR_DECL, like);
+    decl->var_decl.name = xstrdup(name);
+    decl->var_decl.type_info = type;
+    decl->type_info = type;
+    decl->var_decl.init_expr = value;
+    return decl;
+}
+
 // Puts the value in `*slot` into a variable declared before the statement, which `*slot` reads.
 static void hold_in_variable(Lowering *l, ASTNode **slot, Statements *before)
 {
     ASTNode *value = *slot;
-    char name[32];
-    snprintf(name, sizeof(name), "_z_value_%d", l->next_value++);
-    ASTNode *decl = make_node(NODE_VAR_DECL, value);
-    decl->var_decl.name = xstrdup(name);
-    decl->var_decl.type_info = value->type_info;
-    decl->type_info = value->type_info;
-    ASTNode *ref = reference_to(l, decl, value);
-    ref->next = value->next;
+    ASTNode *next = value->next;
     value->next = NULL;
-    decl->var_decl.init_expr = value;
+    ASTNode *decl = new_variable(l, value->type_info, value, value);
+    ASTNode *ref = reference_to(l, decl, value);
+    ref->next = next;
     append(before, decl);
     before->holds_drop |= type_needs_drop(l->ctx, value->type_info);
     *slot = ref;
@@ -616,6 +624,251 @@ static void read_once(Lowering *l, ASTNode **slot, Statements *before)
     }
 }
 
+// --- `for x in items` and the index of `for i, x in a..b` -----------------------------------
+
+static ASTNode *typed_node(NodeType kind, Type *type, ASTNode *like)
+{
+    ASTNode *node = make_node(kind, like);
+    node->type_info = type;
+    return node;
+}
+
+static ASTNode *integer_literal(unsigned long long value, Type *type, ASTNode *like)
+{
+    ASTNode *literal = typed_node(NODE_EXPR_LITERAL, type, like);
+    literal->literal.kind = LITERAL_INT;
+    literal->literal.int_val = value;
+    return literal;
+}
+
+static ASTNode *cast_to(Type *type, ASTNode *value)
+{
+    ASTNode *cast = typed_node(NODE_EXPR_CAST, type, value);
+    cast->cast.expr = value;
+    return cast;
+}
+
+static ASTNode *binary(OperatorKind op, ASTNode *left, ASTNode *right, Type *type)
+{
+    ASTNode *node = typed_node(NODE_EXPR_BINARY, type, left);
+    node->binary.op = op;
+    node->binary.left = left;
+    node->binary.right = right;
+    return node;
+}
+
+static ASTNode *unary(OperatorKind op, ASTNode *operand, Type *type)
+{
+    ASTNode *node = typed_node(NODE_EXPR_UNARY, type, operand);
+    node->unary.op = op;
+    node->unary.operand = operand;
+    return node;
+}
+
+static ASTNode *field_of(ASTNode *target, const char *field, Type *type)
+{
+    ASTNode *member = typed_node(NODE_EXPR_MEMBER, type, target);
+    member->member.target = target;
+    member->member.field = (char *)field;
+    return member;
+}
+
+// `receiver.name()`, calling the method the typechecker resolved.
+static ASTNode *method_call(MethodRef method, const char *name, ASTNode *receiver)
+{
+    ASTNode *callee = field_of(receiver, name, method.sig->ret_type);
+    callee->member.method = method.sig;
+    callee->member.method_owner = method.owner;
+    ASTNode *call = typed_node(NODE_EXPR_CALL, method.sig->ret_type, receiver);
+    call->call.callee = callee;
+    return call;
+}
+
+// `let name: type = value;`, a variable the program names where `at` is: the typechecker gave its
+// C name there (tc_declare_local).
+static ASTNode *program_variable(const char *name, Token at, Type *type, ASTNode *value)
+{
+    ASTNode *decl = typed_node(NODE_VAR_DECL, type, value);
+    decl->token = at;
+    decl->var_decl.name = (char *)name;
+    decl->var_decl.type_info = type;
+    decl->var_decl.init_expr = value;
+    return decl;
+}
+
+static ASTNode *block_of_statements(Statements *list, ASTNode *like)
+{
+    ASTNode *block = make_node(NODE_BLOCK, like);
+    block->block.statements = list->head;
+    return block;
+}
+
+// Turns `stmt` into the block `statements`, in its place.
+static void replace_with_block(ASTNode *stmt, Statements *statements)
+{
+    ASTNode *block = block_of_statements(statements, stmt);
+    block->next = stmt->next;
+    *stmt = *block;
+}
+
+// The value `items` is read from: itself when it is a place, read where it is; else a variable
+// that holds it until the end of the loop (`for x in make()`).
+static ASTNode *read_items(Lowering *l, ASTNode *items, Statements *outer)
+{
+    if (expr_has_address(l->ctx, items))
+    {
+        return items;
+    }
+    ASTNode *held = new_variable(l, items->type_info, items, items);
+    append(outer, held);
+    return reference_to(l, held, items);
+}
+
+// `for x in items` over an array or a slice: by the index of each element.
+//   { let data: T* = (T*)items; for (let n: usize = 0; n < N; ++n) { let x = data[n]; body } }
+// A slice is held in a variable, and its `data` and `len` read; `x` is `&data[n]` by address.
+// Returns the loop; `index` gets the value of `i` of `for i, x in`, `element` that of `x`.
+static ASTNode *walk_elements(Lowering *l, ASTNode *stmt, Statements *outer, ASTNode **index,
+                              ASTNode **element)
+{
+    ASTNode *items = stmt->for_each.iterable;
+    Type *t = resolve_alias(items->type_info);
+    int is_array = t->kind == TYPE_ARRAY && t->array_size > 0;
+    Type *data_type = type_new_ptr(is_array ? t->inner : slice_element(t));
+    Type *usize = type_new(TYPE_USIZE);
+
+    ASTNode *data_value;
+    ASTNode *count;
+    if (is_array)
+    {
+        // The array decays to a pointer to its first element, also when it is a parameter.
+        data_value = cast_to(data_type, read_items(l, items, outer));
+        count = integer_literal((unsigned long long)t->array_size, usize, items);
+    }
+    else
+    {
+        ASTNode *slice = new_variable(l, items->type_info, items, items);
+        append(outer, slice);
+        data_value = field_of(reference_to(l, slice, items), "data", data_type);
+        count = field_of(reference_to(l, slice, items), "len", usize);
+    }
+    ASTNode *data = new_variable(l, data_type, data_value, items);
+    append(outer, data);
+
+    ASTNode *position = new_variable(l, usize, integer_literal(0, usize, items), items);
+    ASTNode *loop = make_node(NODE_FOR, stmt);
+    loop->for_stmt.init = position;
+    loop->for_stmt.condition =
+        binary(OP_LT, reference_to(l, position, items), count, bool_type(items));
+    loop->for_stmt.step = unary(OP_PRE_INC, reference_to(l, position, items), usize);
+
+    *index = cast_to(type_new(TYPE_I32), reference_to(l, position, items));
+    ASTNode *at = typed_node(NODE_EXPR_INDEX, data_type->inner, items);
+    at->index.array = reference_to(l, data, items);
+    at->index.index = reference_to(l, position, items);
+    at->index.index_count = 1;
+    *element = stmt->for_each.by_address ? unary(OP_ADDRESS, at, data_type) : at;
+    return loop;
+}
+
+// `for x in items` by the iteration protocol, with the methods the typechecker found:
+//   { let it = items.iterator(); for (;;) { let o = it.next(); if o.is_none() { break; }
+//     let x = o.unwrap(); body } }
+// `i` of `for i, x in` counts in the loop's step, which a `continue` runs too.
+static ASTNode *walk_iterator(Lowering *l, ASTNode *stmt, Statements *outer, Statements *turn,
+                              ASTNode **index, ASTNode **element)
+{
+    ASTNode *items = stmt->for_each.iterable;
+    MethodRef start = stmt->for_each.walk.iterator;
+    ASTNode *iterator =
+        new_variable(l, start.sig->ret_type,
+                     method_call(start, stmt->for_each.by_address ? "iter_ref" : "iterator",
+                                 read_items(l, items, outer)),
+                     items);
+    append(outer, iterator);
+
+    ASTNode *loop = make_node(NODE_FOR, stmt);
+    loop->for_stmt.condition = bool_literal(items, 1);
+    if (stmt->for_each.index_name)
+    {
+        Type *i32 = type_new(TYPE_I32);
+        ASTNode *count = new_variable(l, i32, integer_literal(0, i32, items), items);
+        loop->for_stmt.init = count;
+        loop->for_stmt.step = unary(OP_PRE_INC, reference_to(l, count, items), i32);
+        *index = reference_to(l, count, items);
+    }
+
+    MethodRef next = stmt->for_each.walk.next;
+    ASTNode *option = new_variable(
+        l, next.sig->ret_type, method_call(next, "next", reference_to(l, iterator, items)), items);
+    append(turn, option);
+    ASTNode *stop = make_node(NODE_IF, items);
+    stop->if_stmt.condition =
+        method_call(stmt->for_each.walk.is_none, "is_none", reference_to(l, option, items));
+    ASTNode *leave = make_node(NODE_BREAK, items);
+    stop->if_stmt.then_body = block_of_statements(&(Statements){leave, leave, 0}, items);
+    append(turn, stop);
+    *element = method_call(stmt->for_each.walk.unwrap, "unwrap", reference_to(l, option, items));
+    return loop;
+}
+
+// `for x in items` (NODE_FOR_EACH) becomes, in its place, the block that walks `items` as the
+// typechecker told (check_for_each_header). `items` is read once, before the loop.
+static void lower_for_each(Lowering *l, ASTNode *stmt)
+{
+    if (stmt->for_each.walk.form == FOR_EACH_UNRESOLVED)
+    {
+        zpanic_at(stmt->token, "internal error: a `for ... in` reached lowering without the "
+                               "typechecker telling how it walks its value");
+    }
+    Statements outer = {0};
+    Statements turn = {0};
+    ASTNode *index = NULL;
+    ASTNode *element = NULL;
+    ASTNode *loop = stmt->for_each.walk.form == FOR_EACH_ELEMENTS
+                        ? walk_elements(l, stmt, &outer, &index, &element)
+                        : walk_iterator(l, stmt, &outer, &turn, &index, &element);
+    loop->for_stmt.loop_label = stmt->for_each.loop_label;
+    if (stmt->for_each.index_name)
+    {
+        append(&turn, program_variable(stmt->for_each.index_name, stmt->for_each.index_token,
+                                       type_new(TYPE_I32), index));
+    }
+    append(&turn, program_variable(stmt->for_each.var_name, stmt->for_each.var_token,
+                                   stmt->for_each.walk.element_type, element));
+    append(&turn, stmt->for_each.body);
+    loop->for_stmt.body = block_of_statements(&turn, stmt);
+    append(&outer, loop);
+    replace_with_block(stmt, &outer);
+    lower_block(l, stmt);
+}
+
+// `for i, x in a..b`: `i` counts the turns. It moves on at the start of each turn, as soon as it
+// is read, so a `continue` keeps it:
+//   { let n: i32 = 0; for x in a..b { let i = n; n = n + 1; body } }
+static void count_range_turns(Lowering *l, ASTNode *stmt)
+{
+    Type *i32 = type_new(TYPE_I32);
+    ASTNode *count = new_variable(l, i32, integer_literal(0, i32, stmt), stmt);
+    Statements turn = {0};
+    append(&turn, program_variable(stmt->for_range.index_name, stmt->for_range.index_token, i32,
+                                   reference_to(l, count, stmt)));
+    append(&turn,
+           assignment(reference_to(l, count, stmt), binary(OP_ADD, reference_to(l, count, stmt),
+                                                           integer_literal(1, i32, stmt), i32)));
+    append(&turn, stmt->for_range.body);
+
+    ASTNode *range = make_node(NODE_FOR_RANGE, stmt);
+    *range = *stmt;
+    range->next = NULL;
+    range->for_range.index_name = NULL;
+    range->for_range.body = block_of_statements(&turn, stmt);
+    Statements outer = {0};
+    append(&outer, count);
+    append(&outer, range);
+    replace_with_block(stmt, &outer);
+}
+
 // Lowers the statement `stmt`. The statements its values need go into `before`.
 static void lower_statement(Lowering *l, ASTNode *stmt, Statements *before)
 {
@@ -707,25 +960,34 @@ static void lower_statement(Lowering *l, ASTNode *stmt, Statements *before)
             lower_loop_condition(l, &stmt->for_stmt.condition, &stmt->for_stmt.body, stmt);
         }
         break;
-    case NODE_FOR_RANGE:
-    {
-        // The bounds and the step are read once, before the loop, in the order they are
-        // written (as comptime runs it): the body may change what they read. A negated step
-        // keeps its `-`, which says the loop counts down (for_range_counts_down).
-        ASTNode *step = stmt->for_range.step;
-        read_once(l, &stmt->for_range.start, before);
-        read_once(l, &stmt->for_range.end, before);
-        if (step && step->kind == NODE_EXPR_UNARY && step->unary.op == OP_NEG)
-        {
-            read_once(l, &step->unary.operand, before);
-        }
-        else
-        {
-            read_once(l, &stmt->for_range.step, before);
-        }
-        lower_block(l, stmt->for_range.body);
+    case NODE_FOR_EACH:
+        lower_for_each(l, stmt);
         break;
-    }
+    case NODE_FOR_RANGE:
+        if (stmt->for_range.index_name)
+        {
+            count_range_turns(l, stmt);
+            lower_block(l, stmt);
+            break;
+        }
+        {
+            // The bounds and the step are read once, before the loop, in the order they are
+            // written (as comptime runs it): the body may change what they read. A negated step
+            // keeps its `-`, which says the loop counts down (for_range_counts_down).
+            ASTNode *step = stmt->for_range.step;
+            read_once(l, &stmt->for_range.start, before);
+            read_once(l, &stmt->for_range.end, before);
+            if (step && step->kind == NODE_EXPR_UNARY && step->unary.op == OP_NEG)
+            {
+                read_once(l, &step->unary.operand, before);
+            }
+            else
+            {
+                read_once(l, &stmt->for_range.step, before);
+            }
+            lower_block(l, stmt->for_range.body);
+            break;
+        }
     case NODE_LOOP:
         lower_block(l, stmt->loop_stmt.body);
         break;

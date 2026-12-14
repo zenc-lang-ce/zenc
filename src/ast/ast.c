@@ -117,6 +117,10 @@ ASTChildren ast_children(ASTNode *node)
         add_child(&c, &node->for_range.step);
         add_child(&c, &node->for_range.body);
         break;
+    case NODE_FOR_EACH:
+        add_child(&c, &node->for_each.iterable);
+        add_child(&c, &node->for_each.body);
+        break;
     case NODE_LOOP:
         add_child(&c, &node->loop_stmt.body);
         break;
@@ -282,6 +286,8 @@ const char *ast_kind_name(NodeType kind)
         return "FOR";
     case NODE_FOR_RANGE:
         return "FOR_RANGE";
+    case NODE_FOR_EACH:
+        return "FOR_EACH";
     case NODE_LOOP:
         return "LOOP";
     case NODE_BREAK:

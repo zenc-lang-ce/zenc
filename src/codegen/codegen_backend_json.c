@@ -244,6 +244,23 @@ static void json_emit_node(ParserContext *ctx, ASTNode *node, int pretty, int de
             emitter_printf(&ctx->cg.emitter, ",\"inclusive\":true");
         }
     }
+    if (node->kind == NODE_FOR_EACH)
+    {
+        if (node->for_each.var_name)
+        {
+            emitter_printf(&ctx->cg.emitter, ",\"var\":");
+            json_escape(ctx, node->for_each.var_name);
+        }
+        if (node->for_each.index_name)
+        {
+            emitter_printf(&ctx->cg.emitter, ",\"index\":");
+            json_escape(ctx, node->for_each.index_name);
+        }
+        if (node->for_each.by_address)
+        {
+            emitter_printf(&ctx->cg.emitter, ",\"by_address\":true");
+        }
+    }
 
     // RAW content preview
     if (node->kind == NODE_RAW_STMT)
@@ -429,6 +446,23 @@ static void json_emit_node(ParserContext *ctx, ASTNode *node, int pretty, int de
         if (node->for_stmt.body)
         {
             json_emit_named_children(ctx, node->for_stmt.body, "body", pretty, child_depth);
+        }
+        break;
+    }
+    case NODE_FOR_EACH:
+    {
+        int fc = 0;
+        if (node->for_each.iterable)
+        {
+            json_emit_separator(ctx, pretty, child_depth, &fc);
+            json_emit_maybe_newline(ctx, pretty, child_depth);
+            emitter_printf(&ctx->cg.emitter, "\"iterable\":");
+            int inf = 1;
+            json_emit_node(ctx, node->for_each.iterable, pretty, child_depth + 1, &inf);
+        }
+        if (node->for_each.body)
+        {
+            json_emit_named_children(ctx, node->for_each.body, "body", pretty, child_depth);
         }
         break;
     }

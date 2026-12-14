@@ -20,18 +20,36 @@ static ASTNode *function_in(const char *src, const char *name)
     return NULL;
 }
 
-UTEST(lsp_find_local_decl, a_let_in_the_body)
+// Whether `func` has a local called `name`.
+static int found(ASTNode *func, const char *name)
+{
+    LSPLocal local;
+    return lsp_find_local(parse_source_context(), func, name, &local);
+}
+
+// The type of the local `name` of `func`, as written: "" when it has none.
+static const char *type_of_local(ASTNode *func, const char *name)
+{
+    LSPLocal local;
+    if (!lsp_find_local(parse_source_context(), func, name, &local) || !local.type)
+    {
+        return "";
+    }
+    return type_to_string(local.type);
+}
+
+UTEST(lsp_find_local, a_let_in_the_body)
 {
     ASTNode *func = function_in("fn main() {\n"
                                 "    let v = 5;\n"
                                 "}\n",
                                 "main");
-    ASTNode *decl = lsp_find_local_decl(func, "v");
-    ASSERT_TRUE(decl != NULL);
-    ASSERT_STREQ("v", decl->var_decl.name);
+    LSPLocal local;
+    ASSERT_TRUE(lsp_find_local(parse_source_context(), func, "v", &local));
+    ASSERT_STREQ("v", local.name);
 }
 
-UTEST(lsp_find_local_decl, a_let_inside_if)
+UTEST(lsp_find_local, a_let_inside_if)
 {
     ASTNode *func = function_in("fn main() {\n"
                                 "    if !(1 > 2) {\n"
@@ -39,10 +57,10 @@ UTEST(lsp_find_local_decl, a_let_inside_if)
                                 "    }\n"
                                 "}\n",
                                 "main");
-    ASSERT_TRUE(lsp_find_local_decl(func, "v") != NULL);
+    ASSERT_TRUE(found(func, "v"));
 }
 
-UTEST(lsp_find_local_decl, a_let_inside_a_match_case)
+UTEST(lsp_find_local, a_let_inside_a_match_case)
 {
     ASTNode *func = function_in("fn main() {\n"
                                 "    match 1 {\n"
@@ -52,10 +70,10 @@ UTEST(lsp_find_local_decl, a_let_inside_a_match_case)
                                 "    }\n"
                                 "}\n",
                                 "main");
-    ASSERT_TRUE(lsp_find_local_decl(func, "v") != NULL);
+    ASSERT_TRUE(found(func, "v"));
 }
 
-UTEST(lsp_find_local_decl, a_let_inside_loop)
+UTEST(lsp_find_local, a_let_inside_loop)
 {
     ASTNode *func = function_in("fn main() {\n"
                                 "    loop {\n"
@@ -64,25 +82,61 @@ UTEST(lsp_find_local_decl, a_let_inside_loop)
                                 "    }\n"
                                 "}\n",
                                 "main");
-    ASSERT_TRUE(lsp_find_local_decl(func, "v") != NULL);
+    ASSERT_TRUE(found(func, "v"));
 }
 
-UTEST(lsp_find_local_decl, a_parameter_is_left_to_the_caller)
+UTEST(lsp_find_local, a_parameter_is_left_to_the_caller)
 {
     ASTNode *func = function_in("fn take(v: int) {\n"
                                 "    let w = v;\n"
                                 "}\n",
                                 "take");
-    ASSERT_TRUE(lsp_find_local_decl(func, "v") == NULL);
+    ASSERT_FALSE(found(func, "v"));
 }
 
-UTEST(lsp_find_local_decl, a_missing_name)
+UTEST(lsp_find_local, a_missing_name)
 {
     ASTNode *func = function_in("fn main() {\n"
                                 "    let v = 5;\n"
                                 "}\n",
                                 "main");
-    ASSERT_TRUE(lsp_find_local_decl(func, "w") == NULL);
+    ASSERT_FALSE(found(func, "w"));
+}
+
+UTEST(lsp_find_local, the_variable_of_a_for_over_an_array_has_the_element_type)
+{
+    // Without a check, as in a file that does not parse: the walk is told from the type the
+    // parser gave the array.
+    ASTNode *func = function_in("fn main() {\n"
+                                "    let a: int[3] = [1, 2, 3];\n"
+                                "    for i, x in a {\n"
+                                "    }\n"
+                                "}\n",
+                                "main");
+    ASSERT_STREQ("i32", type_of_local(func, "x"));
+    ASSERT_STREQ("i32", type_of_local(func, "i"));
+}
+
+UTEST(lsp_find_local, the_variable_of_a_for_by_address_points_to_the_element)
+{
+    ASTNode *func = function_in("fn main() {\n"
+                                "    let a: int[3] = [1, 2, 3];\n"
+                                "    for x in &a {\n"
+                                "    }\n"
+                                "}\n",
+                                "main");
+    ASSERT_STREQ("i32*", type_of_local(func, "x"));
+}
+
+UTEST(lsp_find_local, the_variables_of_a_range)
+{
+    ASTNode *func = function_in("fn main() {\n"
+                                "    for i, x in 0..3 {\n"
+                                "    }\n"
+                                "}\n",
+                                "main");
+    ASSERT_STREQ("i32", type_of_local(func, "x"));
+    ASSERT_STREQ("i32", type_of_local(func, "i"));
 }
 
 UTEST(lsp_has_loop_before, a_loop_in_the_body)

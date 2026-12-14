@@ -604,7 +604,7 @@ cJSON *lsp_hover(const char *uri, int line, int col)
         LSPRange *def = lsp_project_definition(pf, r, NULL);
         if (def)
         {
-            text = def->hover_text;
+            text = lsp_definition_hover(g_project->ctx, def);
         }
 
         // Plugin-Specific Hover Support
@@ -705,7 +705,7 @@ cJSON *lsp_hover(const char *uri, int line, int col)
 }
 
 // Helper to resolve type of local var or arg
-static Type *resolve_local_type(ASTNode *func, const char *name)
+static Type *resolve_local_type(ParserContext *ctx, ASTNode *func, const char *name)
 {
     if (!func)
     {
@@ -723,12 +723,8 @@ static Type *resolve_local_type(ASTNode *func, const char *name)
         }
     }
     // Check body vars
-    ASTNode *decl = lsp_find_local_decl(func, name);
-    if (decl && decl->kind == NODE_VAR_DECL)
-    {
-        return decl->var_decl.type_info;
-    }
-    return NULL;
+    LSPLocal local;
+    return lsp_find_local(ctx, func, name, &local) ? local.type : NULL;
 }
 
 // Helper to determine completion context
@@ -1930,12 +1926,12 @@ static int add_type_declaration_completion(ASTNode *node, void *data)
 }
 
 // Adds the completion item of a local, `decl`, to the array `data`.
-static void add_local_completion(ASTNode *decl, void *data)
+static void add_local_completion(const LSPLocal *local, void *data)
 {
     cJSON *item = cJSON_CreateObject();
-    cJSON_AddStringToObject(item, "label", decl->var_decl.name);
-    cJSON_AddNumberToObject(
-        item, "kind", decl->kind == NODE_CONST ? LSP_COMPLETION_CONSTANT : LSP_COMPLETION_VARIABLE);
+    cJSON_AddStringToObject(item, "label", local->name);
+    cJSON_AddNumberToObject(item, "kind",
+                            local->is_constant ? LSP_COMPLETION_CONSTANT : LSP_COMPLETION_VARIABLE);
     cJSON_AddStringToObject(item, "sortText", "002"); // Local priority
     cJSON_AddItemToArray((cJSON *)data, item);
 }
@@ -2449,19 +2445,11 @@ cJSON *lsp_completion(const char *uri, int line, int col, const char *trigger)
                 {
                     char *base_name = parts[0];
                     // The type of the base as the parser declared it.
-                    Type *type = resolve_local_type(target_func, base_name);
+                    Type *type = resolve_local_type(g_project->ctx, target_func, base_name);
                     if (!type)
                     {
-                        ASTNode *decl = lsp_find_local_decl(target_func, base_name);
-                        if (decl && decl->kind == NODE_VAR_DECL && decl->type_info)
-                        {
-                            type = decl->type_info;
-                        }
-                        else
-                        {
-                            ZenSymbol *sym = find_symbol_in_all(g_project->ctx, base_name);
-                            type = sym ? sym->type_info : NULL;
-                        }
+                        ZenSymbol *sym = find_symbol_in_all(g_project->ctx, base_name);
+                        type = sym ? sym->type_info : NULL;
                     }
 
                     // A struct of a C header is no type of the program: it goes by its name.

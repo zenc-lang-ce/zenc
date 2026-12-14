@@ -666,6 +666,11 @@ ASTNode *parse_statement(ParserContext *ctx, Lexer *l)
                             next->for_range.loop_label = label_name;
                             return next;
                         }
+                        else if (next->kind == NODE_FOR_EACH)
+                        {
+                            next->for_each.loop_label = label_name;
+                            return next;
+                        }
                         else if (next->kind == NODE_LOOP)
                         {
                             next->loop_stmt.loop_label = label_name;

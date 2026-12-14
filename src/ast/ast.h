@@ -159,6 +159,7 @@ typedef enum
     NODE_WHILE,               ///< While loop.
     NODE_FOR,                 ///< For loop.
     NODE_FOR_RANGE,           ///< For-range loop (iterator).
+    NODE_FOR_EACH,            ///< `for x in items`: over a collection, lowered by lower.
     NODE_LOOP,                ///< Infinite loop.
     NODE_BREAK,               ///< Break statement.
     NODE_CONTINUE,            ///< Continue statement.
@@ -260,6 +261,34 @@ typedef struct FunctionInstance
     Type **args; ///< One type per generic parameter: `int`.
     int count;
 } FunctionInstance;
+
+/** A method as the typechecker resolves it: its function and the type that declares it. */
+typedef struct MethodRef
+{
+    struct FuncSig *sig; ///< NULL until resolved.
+    const char *owner;   ///< The receiver's type, or a struct it mixes in.
+} MethodRef;
+
+/** How a `for x in items` walks `items`, as the typechecker tells. */
+typedef enum
+{
+    FOR_EACH_UNRESOLVED, ///< Not told: the type of `items` is unknown or generic.
+    FOR_EACH_ELEMENTS,   ///< An array or a slice: by the index of each element.
+    FOR_EACH_ITERATOR,   ///< `iterator()`, then `next()` until `is_none()`, `unwrap()` each.
+} ForEachForm;
+
+/** How a `for x in items` walks `items` (for_each_walk): the typechecker tells, lower writes it. */
+typedef struct ForEachWalk
+{
+    ForEachForm form;
+    Type *element_type; ///< The type of `x`: the element, or a pointer to it.
+    // FOR_EACH_ITERATOR: `items.iterator()` (`iter_ref()` by address), `next()` on what it gives,
+    // `is_none()` and `unwrap()` on what that gives.
+    MethodRef iterator;
+    MethodRef next;
+    MethodRef is_none;
+    MethodRef unwrap;
+} ForEachWalk;
 
 /** The kind of one alternative of a match case. */
 typedef enum
@@ -463,7 +492,24 @@ struct ASTNode
             int is_inclusive;
             ASTNode *body;
             char *loop_label;
+            char *index_name;  ///< `i` of `for i, x in a..b` (counts the turns), or NULL.
+            Token index_token; ///< Where the index is written: its declaration.
         } for_range;
+
+        // `for x in items`, `for x in &items`, `for i, x in items`. The parser reads it; the
+        // typechecker tells how it walks `items` and with which methods; lower writes the loop.
+        struct
+        {
+            char *var_name;
+            Token var_token;   ///< Where the variable is written: its declaration.
+            char *index_name;  ///< `i` of `for i, x in items`, or NULL.
+            Token index_token; ///< Where the index is written: its declaration.
+            ASTNode *iterable; ///< `items`, without the `&` of `for x in &items`.
+            int by_address;    ///< `for x in &items`: `x` points to each element.
+            ASTNode *body;
+            char *loop_label;
+            ForEachWalk walk; ///< Set by the typechecker.
+        } for_each;
 
         struct
         {

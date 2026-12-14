@@ -67,3 +67,51 @@ UTEST(typecheck, if_statement_with_an_else_if_is_no_value)
     EXPECT_STREQ("<none>", type_of(stmt));
     EXPECT_STREQ("<none>", type_of(stmt->if_stmt.else_body));
 }
+
+// The `for` of the function `name`, the statement after its first `let`.
+static ASTNode *second_statement(ASTNode *root, const char *name)
+{
+    ASTNode *first = first_statement(root, name);
+    return first ? first->next : NULL;
+}
+
+UTEST(typecheck, for_over_an_array_walks_its_elements)
+{
+    ASTNode *root =
+        analyze_source("fn f(a: int[3]) -> int { let s = 0; for x in a { s = s + x; } return s; }");
+    ASTNode *loop = second_statement(root, "f");
+    ASSERT_TRUE(loop && loop->kind == NODE_FOR_EACH);
+    EXPECT_EQ(FOR_EACH_ELEMENTS, loop->for_each.walk.form);
+    EXPECT_STREQ("i32", type_to_string(loop->for_each.walk.element_type));
+}
+
+UTEST(typecheck, for_by_address_over_a_slice_gives_pointers_to_its_elements)
+{
+    ASTNode *root = analyze_source(
+        "fn f(a: [int]) -> int { let s = 0; for x in &a { s = s + *x; } return s; }");
+    ASTNode *loop = second_statement(root, "f");
+    ASSERT_TRUE(loop && loop->kind == NODE_FOR_EACH);
+    EXPECT_EQ(FOR_EACH_ELEMENTS, loop->for_each.walk.form);
+    EXPECT_STREQ("i32*", type_to_string(loop->for_each.walk.element_type));
+}
+
+UTEST(typecheck, for_over_an_iterator_resolves_the_methods_of_the_protocol)
+{
+    ASTNode *root = analyze_source("struct Maybe { v: int; } "
+                                   "impl Maybe { fn is_none(self) -> bool { return self.v < 0; } "
+                                   "fn unwrap(self) -> int { return self.v; } } "
+                                   "struct It { n: int; } "
+                                   "impl It { fn next(self) -> Maybe { return Maybe { v: 0 }; } } "
+                                   "struct C { n: int; } "
+                                   "impl C { fn iterator(self) -> It { return It { n: 1 }; } } "
+                                   "fn f(c: C) -> int { let s = 0; for x in c { s = s + x; } "
+                                   "return s; }");
+    ASTNode *loop = second_statement(root, "f");
+    ASSERT_TRUE(loop && loop->kind == NODE_FOR_EACH);
+    EXPECT_EQ(FOR_EACH_ITERATOR, loop->for_each.walk.form);
+    EXPECT_STREQ("i32", type_to_string(loop->for_each.walk.element_type));
+    ASSERT_TRUE(loop->for_each.walk.iterator.sig && loop->for_each.walk.next.sig &&
+                loop->for_each.walk.is_none.sig && loop->for_each.walk.unwrap.sig);
+    EXPECT_STREQ("C__iterator", loop->for_each.walk.iterator.sig->name);
+    EXPECT_STREQ("Maybe__unwrap", loop->for_each.walk.unwrap.sig->name);
+}

@@ -412,6 +412,8 @@ static const char *loop_label(ASTNode *loop)
         return loop->for_stmt.loop_label;
     case NODE_FOR_RANGE:
         return loop->for_range.loop_label;
+    case NODE_FOR_EACH:
+        return loop->for_each.loop_label;
     case NODE_LOOP:
         return loop->loop_stmt.loop_label;
     default:
@@ -432,8 +434,118 @@ static void check_range_body(TypeChecker *tc, ASTNode *node, int depth)
         tc_declare_local(tc, node->for_range.var_name,
                          start && start->kind != TYPE_UNKNOWN ? start : type_new(TYPE_I32),
                          node->for_range.var_token, 0, header, 3);
+        if (node->for_range.index_name)
+        {
+            tc_declare_local(tc, node->for_range.index_name, type_new(TYPE_I32),
+                             node->for_range.index_token, 0, header, 3);
+        }
     }
     check_node(tc, node->for_range.body, depth + 1);
+    tc_exit_scope(tc);
+}
+
+// Whether `t` is the type of a template's code, told in each of its instances.
+static int is_told_in_instances(TypeChecker *tc, Type *t)
+{
+    return t && (t->kind == TYPE_GENERIC || type_is_generic_dependent(tc->pctx, t));
+}
+
+// `for x in items` where zc cannot tell how to walk `items`: its type is not known, or its
+// methods cannot be looked up.
+static void report_not_walkable(TypeChecker *tc, ASTNode *items, Type *t)
+{
+    if (t && t->kind == TYPE_UNKNOWN && t->unknown_origin == UNKNOWN_REPORTED)
+    {
+        return;
+    }
+    char msg[MAX_SHORT_MSG_LEN];
+    if (type_is_known(t))
+    {
+        char *spelled = zen_c_type_spelling(tc->pctx, t);
+        snprintf(msg, sizeof(msg), "zc cannot tell how to walk a value of type '%s'", spelled);
+        zfree(spelled);
+    }
+    else
+    {
+        snprintf(msg, sizeof(msg), "zc cannot tell the type of what this `for` walks");
+    }
+    const char *hints[] = {"A `for ... in` walks an array, a slice, or a value whose `iterator()` "
+                           "gives something with `next()`",
+                           NULL};
+    tc_error(tc, items->token, msg, hints, NULL);
+}
+
+static void report_no_loop_method(TypeChecker *tc, Token at, const char *method, Type *receiver)
+{
+    char *spelled = zen_c_type_spelling(tc->pctx, receiver);
+    char msg[MAX_SHORT_MSG_LEN];
+    snprintf(msg, sizeof(msg), "No method '%s' on '%s'", method, spelled);
+    zfree(spelled);
+    const char *hints[] = {"A `for ... in` walks an array, a slice, or a value whose `iterator()` "
+                           "gives something with `next()`, and `next()` something with "
+                           "`is_none()` and `unwrap()`",
+                           NULL};
+    tc_error(tc, at, msg, hints, NULL);
+}
+
+// `for x in items`: how the loop walks `items`, told from its type. An array or a slice is walked
+// by the index of each element; any other value by the iteration protocol: `iterator()`
+// (`iter_ref()` for `&items`), then `next()` on what that gives until `is_none()`, and `unwrap()`
+// of each. The node keeps the form, the type of `x` and the methods, which lower calls. Checked
+// once, before the loop: `items` is read once.
+static void check_for_each_header(TypeChecker *tc, ASTNode *node, int depth)
+{
+    ASTNode *items = node->for_each.iterable;
+    check_node(tc, items, depth + 1);
+    Type *t = items ? items->type_info : NULL;
+    Type *resolved = t ? resolve_alias(t) : NULL;
+    if (!items || is_told_in_instances(tc, resolved))
+    {
+        return;
+    }
+    MissingMethod missing;
+    ForEachWalk walk = for_each_walk(tc->pctx, resolved, node->for_each.by_address, &missing);
+    if (missing.method)
+    {
+        report_no_loop_method(tc, items->token, missing.method, missing.receiver);
+        return;
+    }
+    if (walk.form == FOR_EACH_UNRESOLVED)
+    {
+        report_not_walkable(tc, items, resolved);
+        return;
+    }
+    node->for_each.walk = walk;
+    // `x` is a copy of each element, as `let x = items[i];`.
+    if (walk.form == FOR_EACH_ELEMENTS && !node->for_each.by_address &&
+        !is_type_copy(tc->pctx, walk.element_type))
+    {
+        const char *hints[] = {"Cannot move an element out of an array or slice.", NULL};
+        tc_error(tc, items->token, "Cannot move out of an index expression", hints, NULL);
+    }
+}
+
+// The body of a `for x in items`, in a scope where `x` (and the index of `for i, x in`) is
+// declared: in each pass of the loop.
+static void check_for_each_body(TypeChecker *tc, ASTNode *node, int depth)
+{
+    tc_enter_scope(tc);
+    ASTNode *header[] = {node->for_each.iterable};
+    Type *element = node->for_each.walk.element_type;
+    // `x` takes a new value each turn: a move in the last turn does not reach it.
+    ZenSymbol *variable =
+        tc_declare_local(tc, node->for_each.var_name, element ? element : type_new(TYPE_UNKNOWN),
+                         node->for_each.var_token, 0, header, 1);
+    if (variable)
+    {
+        mark_symbol_valid(tc->pctx, variable, node);
+    }
+    if (node->for_each.index_name)
+    {
+        tc_declare_local(tc, node->for_each.index_name, type_new(TYPE_I32),
+                         node->for_each.index_token, 0, header, 1);
+    }
+    check_node(tc, node->for_each.body, depth + 1);
     tc_exit_scope(tc);
 }
 
@@ -583,6 +695,21 @@ void check_loop_passes(TypeChecker *tc, ASTNode *node, int depth)
         check_range_body(tc, node, depth);
         break;
 
+    case NODE_FOR_EACH:
+        misra_check_compound_body(tc->pctx, node->for_each.body, "for");
+        check_for_each_header(tc, node, depth);
+
+        // Loop start conceptually here
+        if (loop_start)
+        {
+            move_state_free(loop_start);
+        }
+        loop_start = tc->pctx->move_state ? move_state_clone(tc->pctx->move_state) : NULL;
+        tc->loop_start_state = loop_start;
+
+        check_for_each_body(tc, node, depth);
+        break;
+
     case NODE_LOOP:
         check_node(tc, node->loop_stmt.body, depth + 1);
         break;
@@ -634,6 +761,9 @@ void check_loop_passes(TypeChecker *tc, ASTNode *node, int depth)
             break;
         case NODE_FOR_RANGE:
             check_range_body(tc, node, depth);
+            break;
+        case NODE_FOR_EACH:
+            check_for_each_body(tc, node, depth);
             break;
         case NODE_LOOP:
             check_node(tc, node->loop_stmt.body, depth + 1);

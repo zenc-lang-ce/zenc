@@ -140,6 +140,10 @@ static void print_expression(Printed *out, ASTNode *node)
         // A tuple of one element, as a reader tells it from parentheses: `(a,)`.
         put(out, node->tuple_literal.elements && !node->tuple_literal.elements->next ? ",)" : ")");
         break;
+    case NODE_EXPR_CAST:
+        put(out, "(%s)", type_to_string(node->type_info));
+        print_expression(out, node->cast.expr);
+        break;
     case NODE_LAMBDA:
         put(out, "(");
         for (int i = 0; i < node->lambda.count; i++)
@@ -216,6 +220,9 @@ static void print_statement(Printed *out, ASTNode *node)
     case NODE_BREAK:
         put(out, "break;");
         break;
+    case NODE_CONTINUE:
+        put(out, "continue;");
+        break;
     case NODE_FOR_RANGE:
         put(out, "for %s in ", node->for_range.var_name);
         print_expression(out, node->for_range.start);
@@ -250,8 +257,15 @@ static void print_statement(Printed *out, ASTNode *node)
         break;
     case NODE_FOR:
         put(out, "for (");
-        print_statement(out, node->for_stmt.init);
-        put(out, " ");
+        if (node->for_stmt.init)
+        {
+            print_statement(out, node->for_stmt.init);
+            put(out, " ");
+        }
+        else
+        {
+            put(out, "; ");
+        }
         if (node->for_stmt.condition)
         {
             print_expression(out, node->for_stmt.condition);
@@ -789,4 +803,78 @@ UTEST(lower, field_returning_an_array_registers_its_tuple)
 {
     lowered("struct S { g: fn*() -> int[4]; } fn f(s: S) -> int { return 0; }");
     EXPECT_TRUE(registered_tuple("Tuple__int32_t_4_"));
+}
+
+UTEST(lower, for_over_an_array_walks_its_elements_by_index)
+{
+    EXPECT_STREQ(
+        "{ let s: i32 = 0; { let _z_value_0: i32* = (i32*)a; for (let _z_value_1: usize = 0; "
+        "_z_value_1 < 3; ++_z_value_1) { let x: i32 = _z_value_0[_z_value_1]; { s = s + x; } "
+        "} } return s; }",
+        lowered("fn f(a: int[3]) -> int { let s = 0; for x in a { s = s + x; } return s; }"));
+}
+
+UTEST(lower, for_with_an_index_over_an_array_binds_the_position)
+{
+    EXPECT_STREQ(
+        "{ let s: i32 = 0; { let _z_value_0: i32* = (i32*)a; for (let _z_value_1: usize = 0; "
+        "_z_value_1 < 3; ++_z_value_1) { let i: i32 = (i32)_z_value_1; let x: i32* = "
+        "&_z_value_0[_z_value_1]; { s = s + i; } } } return s; }",
+        lowered("fn f(a: int[3]) -> int { let s = 0; for i, x in &a { s = s + i; } return s; }"));
+}
+
+UTEST(lower, for_over_an_array_that_is_no_place_holds_it_first)
+{
+    EXPECT_STREQ(
+        "{ let s: i32 = 0; { let _z_value_0: i32[2] = g().0; let _z_value_1: i32* = "
+        "(i32*)_z_value_0; for (let _z_value_2: usize = 0; _z_value_2 < 2; ++_z_value_2) { "
+        "let x: i32 = _z_value_1[_z_value_2]; { s = s + x; } } } return s; }",
+        lowered("fn g() -> int[2] { return [3, 4]; } "
+                "fn f() -> int { let s = 0; for x in g() { s = s + x; } return s; }"));
+}
+
+UTEST(lower, for_over_an_iterator_calls_the_methods_the_typechecker_found)
+{
+    EXPECT_STREQ(
+        "{ let s: i32 = 0; { let _z_value_0: It = c.iterator(); for (; true; ) { let "
+        "_z_value_1: Maybe = _z_value_0.next(); if _z_value_1.is_none() { break; } let x: i32 "
+        "= _z_value_1.unwrap(); { s = s + x; } } } return s; }",
+        lowered("struct Maybe { v: int; } "
+                "impl Maybe { fn is_none(self) -> bool { return self.v < 0; } "
+                "fn unwrap(self) -> int { return self.v; } } "
+                "struct It { n: int; } "
+                "impl It { fn next(self) -> Maybe { self.n = self.n - 1; "
+                "return Maybe { v: self.n }; } } "
+                "struct C { n: int; } "
+                "impl C { fn iterator(self) -> It { return It { n: self.n }; } } "
+                "fn f(c: C) -> int { let s = 0; for x in c { s = s + x; } return s; }"));
+}
+
+UTEST(lower, for_over_an_iterable_that_is_no_place_holds_it_for_the_whole_loop)
+{
+    EXPECT_STREQ(
+        "{ let s: i32 = 0; { let _z_value_0: C = make(); let _z_value_1: It = "
+        "_z_value_0.iterator(); for (let _z_value_2: i32 = 0; true; ++_z_value_2) { let "
+        "_z_value_3: Maybe = _z_value_1.next(); if _z_value_3.is_none() { break; } let i: i32 "
+        "= _z_value_2; let x: i32 = _z_value_3.unwrap(); { s = s + i; } } } return s; }",
+        lowered("struct Maybe { v: int; } "
+                "impl Maybe { fn is_none(self) -> bool { return self.v < 0; } "
+                "fn unwrap(self) -> int { return self.v; } } "
+                "struct It { n: int; } "
+                "impl It { fn next(self) -> Maybe { self.n = self.n - 1; "
+                "return Maybe { v: self.n }; } } "
+                "struct C { n: int; } "
+                "impl C { fn iterator(self) -> It { return It { n: self.n }; } } "
+                "fn make() -> C { return C { n: 3 }; } "
+                "fn f() -> int { let s = 0; for i, x in make() { s = s + i; } return s; }"));
+}
+
+UTEST(lower, index_of_a_range_moves_on_before_the_body_so_continue_keeps_it)
+{
+    EXPECT_STREQ(
+        "{ let s: i32 = 0; { let _z_value_0: i32 = 0; for x in 10..15 { let i: i32 = "
+        "_z_value_0; _z_value_0 = _z_value_0 + 1; { if x == 12 { continue; } s = s + i; } } } "
+        "return s; }",
+        lowered("fn f() -> int { let s = 0; "
+                "for i, x in 10..15 { if x == 12 { continue; } s = s + i; } return s; }"));
 }
