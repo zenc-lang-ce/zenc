@@ -2,6 +2,11 @@
 
 The most significant changes of each release. Every change is listed in the [full changelog](https://zenc-lang-ce.github.io/docs/changelog/).
 
+## 0.5.4 (WIP)
+
+### Fixes
+- The language server no longer crashes on a `sizeof` or a `typeof` of a type whose `<` is not closed before a `(`, as while it is typed: `sizeof(Pair<int(1))`. It reports `Expected > after generic` and goes on; `zc check`, `zc build` and `zc run` were not affected. [#665](https://github.com/zenc-lang-ce/zenc/issues/665)
+
 ## 0.5.3
 
 ### Fixes
