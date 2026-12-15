@@ -1,0 +1,137 @@
+// stdlib/networking: WebSocket::recv answers a message it cannot allocate with a close 1011 and the error "Out of memory", and ends the connection; a message that fits in the memory left is read with one allocation
+import "std/net/websocket.zc"
+import "std/thread.zc"
+
+// Makes the allocations fail by limiting the address space to what is mapped
+// now plus `extra` bytes. Only on Linux, where the size mapped is read from
+// /proc; elsewhere it returns 0 and the tests check nothing.
+raw {
+#ifdef __linux__
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/resource.h>
+    int _ws_test_limit_memory(size_t extra) {
+        FILE *f = fopen("/proc/self/statm", "r");
+        if (!f) return 0;
+        unsigned long pages = 0;
+        int ok = fscanf(f, "%lu", &pages) == 1;
+        fclose(f);
+        struct rlimit rl;
+        if (!ok || getrlimit(RLIMIT_AS, &rl) != 0) return 0;
+        rl.rlim_cur = (rlim_t)pages * (rlim_t)sysconf(_SC_PAGESIZE) + extra;
+        return setrlimit(RLIMIT_AS, &rl) == 0;
+    }
+    void _ws_test_unlimit_memory(void) {
+        struct rlimit rl;
+        if (getrlimit(RLIMIT_AS, &rl) == 0) {
+            rl.rlim_cur = rl.rlim_max;
+            setrlimit(RLIMIT_AS, &rl);
+        }
+    }
+#else
+    int _ws_test_limit_memory(size_t extra) { (void)extra; return 0; }
+    void _ws_test_unlimit_memory(void) {}
+#endif
+}
+extern fn _ws_test_limit_memory(extra: usize) -> int;
+extern fn _ws_test_unlimit_memory();
+
+def BIG: usize = 16777216;
+
+// A masked frame with a 64-bit length and a zero mask, whose payload is `len`
+// times 'a'. `b0` holds FIN and the opcode.
+fn put_frame(out: u8*, b0: u8, len: usize) -> usize {
+    out[0] = b0;
+    out[1] = 0x80 | 127;
+    for (let i = 0; i < 8; i = i + 1) {
+        out[2 + i] = (u8)(((u64)len >> ((7 - i) * 8)) & 0xFF);
+    }
+    for (let i = 0; i < 4; i = i + 1) {
+        out[10 + i] = 0;
+    }
+    memset(out + 14, 'a', len);
+    return 14 + len;
+}
+
+// The client sends a message of BIG bytes: one text frame, or when `first` is
+// set a text frame of 2 bytes without FIN and a continuation of the rest. It returns the status code of the close it gets
+// back, or -1 when it gets none. Its frames are allocated before it connects, so before the
+// server limits the memory, and in the client's thread.
+fn client(port: int, first: bool) -> int {
+    let frames = alloc_n<u8>(2 * 14 + 2 + BIG);
+    let len: usize = 0;
+    if (first) {
+        len = put_frame(frames, 0x01, 2);
+    }
+    len = len + put_frame(frames + len, first ? (u8)0x80 : (u8)0x81, first ? BIG - 2 : BIG);
+
+    let c = TcpStream::connect("127.0.0.1", port).unwrap();
+    let req = "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    c.write_all((u8*)req, strlen(req)).unwrap();
+    let reply: char[1024];
+    c.read(&reply[0], 1024);
+    c.write_all(frames, len);
+
+    let close: u8[4];
+    let code = -1;
+    if (c.read_exact((char*)&close[0], 4).is_ok() && close[0] == 0x88 && close[1] == 2) {
+        code = ((int)close[2] << 8) | (int)close[3];
+    }
+    c.close();
+    dealloc<u8>(frames);
+    return code;
+}
+
+// Runs the server in this thread, so that its allocation comes from the arena
+// the limit applies to, with `room` bytes of address space left for `recv`.
+// Without `err`, `recv` should return the whole message and send no close;
+// with it, `recv` should return `err` and answer with a close 1011. Returns
+// false only when a check fails.
+fn recv_with_room(port: int, first: bool, room: usize, err: char*) -> bool {
+    let l = TcpListener::bind("127.0.0.1", port).unwrap();
+    let code = 0;
+    let code_p = &code;
+    let t = Thread::spawn(fn() { *code_p = client(port, first); }).unwrap();
+    let stream = l.accept().unwrap();
+    let req: char[1024];
+    stream.read(&req[0], 1024);
+    let ws = WebSocket::handshake(stream, String::new("dGhlIHNhbXBsZSBub25jZQ==")).unwrap();
+
+    let ok = true;
+    let limited = _ws_test_limit_memory(room) != 0;
+    if (limited) {
+        let r = ws.recv();
+        _ws_test_unlimit_memory();
+        if (err == NULL) {
+            ok = r.is_ok();
+            if (ok) {
+                let m = r.unwrap();
+                ok = m.length() == BIG && m.c_str()[0] == 'a' && m.c_str()[BIG - 1] == 'a' && m.c_str()[BIG] == 0;
+            }
+        } else {
+            ok = r.is_err() && strcmp(r.err, err) == 0;
+            let again = ws.recv();
+            ok = ok && again.is_err() && strcmp(again.err, "Closed") == 0;
+        }
+    }
+    // Lets the client stop waiting for a close that was not sent.
+    ws.stream.close();
+    t.join();
+    l.close();
+    return !limited || (ok && code == (err == NULL ? -1 : 1011));
+}
+
+test "a frame whose payload cannot be allocated is answered with a close 1011" {
+    assert(recv_with_room(9301, false, (usize)4 << 20, "Out of memory"), "a 16 MiB text frame without memory should give Out of memory and a close 1011");
+}
+
+test "a fragment whose payload cannot be allocated is answered with a close 1011" {
+    assert(recv_with_room(9302, true, (usize)4 << 20, "Out of memory"), "a 16 MiB continuation without memory should give Out of memory and a close 1011");
+}
+
+// The payload is read into the message: there is no second buffer of 16 MiB
+// to copy it from, and the message does not grow past what it needs.
+test "a 16 MiB message is read with 20 MiB of memory left" {
+    assert(recv_with_room(9303, false, (usize)20 << 20, NULL), "a 16 MiB text frame should be read with 20 MiB left");
+    assert(recv_with_room(9304, true, (usize)20 << 20, NULL), "a 16 MiB message in two fragments should be read with 20 MiB left");
+}

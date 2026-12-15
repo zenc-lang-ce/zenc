@@ -2,7 +2,7 @@
 
 The most significant changes of each release. Every change is listed in the [full changelog](https://zenc-lang-ce.github.io/docs/changelog/).
 
-## 0.5.3 (WIP)
+## 0.5.3
 
 ### Fixes
 - A ternary whose then branch is an array literal is read as one: `c ? [a, b] : d`, also with the literal indexed (`c ? [a, b][i] : d`). It was the error "Unexpected token ':' while parsing expression": a `?` before a `[` was always the unwrap of `r?[i]`, which still reads as before. Inside the then branch of another ternary, write the inner ternary in parentheses. [#625](https://github.com/zenc-lang-ce/zenc/issues/625)
@@ -12,6 +12,7 @@ The most significant changes of each release. Every change is listed in the [ful
 - A pointer to const can point elsewhere: `let s: const char* = "a"; s = "bc";`, `p = p + 1` and `p += 1` on a `const char*` parameter. It was the error "Cannot assign to const variable", though `p++` was accepted: zc read the `const` of `const char*` as the variable's, where C and the generated code read it as the chars'. What it points to is still not written through it: `zc check` reports `p[0] = c`, `p.id = 1`, `*p = c`, `s.p[0] = c` and `p[0]++` as "Cannot write through 'p', a pointer to const" (in a build it is a warning until 0.6, and the C compiler rejects the write). A variable that takes its type from a `const char*` (`let t = p;`) is a `const char*` too, as one taken from a C function's `const char*` already was; it was a `char*`, with a warning from the C compiler. [#644](https://github.com/zenc-lang-ce/zenc/issues/644)
 - Standard library:
   - A write to a socket whose peer has closed returns an error. `TcpStream::write` ended the program with `SIGPIPE` (exit status 141), so a server built on `std/net` stopped when one client disconnected while it was answering. The new `TcpStream::write_all` writes until every byte is written or a write fails. `WebSocket::send` and `WebSocket::handshake` write the whole frame or response and return the error of a write that fails, where they returned `Ok`; after a failed `send`, the connection is over and `recv` and `send` return "Closed". The HTTP `Server` and `fetch` write the whole response and request, and `fetch` returns a response with status 0 when the request cannot be written [#540](https://github.com/zenc-lang-ce/zenc/issues/540).
+  - `WebSocket::recv` returns the error "Out of memory" when a message cannot be allocated, and answers it with a close 1011. It returned "Read failed" and sent no close, wrote through a NULL pointer for an empty payload, and ended the program with a panic when the frame fit in memory but the message it was copied into did not. The payload is now read straight into the message, so a 16 MiB message takes 16 MiB, where it took a frame buffer of 16 MiB and a message of 32 MiB. A text message holding U+0000 is read whole: it was cut at the first zero byte [#541](https://github.com/zenc-lang-ce/zenc/issues/541).
 
 ## 0.5.2
 
