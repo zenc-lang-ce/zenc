@@ -511,7 +511,7 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
             right_type = node->binary.right->type_info;
             if (right_type)
             {
-                tc_points_as_deep(tc, node->binary.left, right_type->lifetime_depth);
+                tc_points_as_deep(tc, node->binary.left, right_type);
             }
 
             // Mark LHS as written to
