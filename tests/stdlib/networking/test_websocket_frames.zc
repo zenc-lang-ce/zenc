@@ -342,6 +342,24 @@ test "a code point split between two fragments is read" {
     c.close();
 }
 
+test "a text message holding U+0000 is read whole" {
+    let t = Thread::spawn(fn() {
+        let ws = accept_ws(9237);
+        let r = ws.recv();
+        assert(r.is_ok(), "a message holding U+0000 should be read");
+        let m = r.unwrap();
+        let s = m.c_str();
+        assert(m.length() == 5 && s[0] == 'a' && s[1] == 0 && s[2] == 'b' && s[3] == 0 && s[4] == 'c', "the bytes after U+0000 should be kept, in each fragment");
+    }).unwrap();
+    let c = connect_ws(9237);
+    let first: u8[3] = ['a', 0, 'b'];
+    let second: u8[2] = [0, 'c'];
+    send_frame(&c, 0x01, (char*)&first[0], 3);
+    send_frame(&c, 0x80, (char*)&second[0], 2);
+    t.join();
+    c.close();
+}
+
 test "a close with a status code that is not allowed is answered with a close 1002" {
     let c999: u8[2] = [0x03, 0xE7];
     assert(fails_with_close(9225, "Invalid close code", 0x88, (char*)&c999[0], 2, 1002), "a close 999 should be answered with close 1002");

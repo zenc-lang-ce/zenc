@@ -41,12 +41,13 @@ def _WS_OP_CLOSE: u8 = 8;
 def _WS_OP_PING: u8 = 9;
 def _WS_OP_PONG: u8 = 10;
 
-// One frame, read whole: `data` holds `len` unmasked bytes and a terminating 0.
+// One frame whose header is read: its payload, `len` bytes masked with `mask`,
+// is still in the stream.
 struct _WsFrame {
     fin: bool;
     opcode: u8;
-    data: u8*;
     len: usize;
+    mask: u8[4];
 }
 
 impl WebSocket {
@@ -161,15 +162,34 @@ impl WebSocket {
         self._send_frame(_WS_OP_CLOSE, &payload[0], 2);
     }
 
-    // Reads one frame to its end, whatever its opcode, so that the next read
-    // starts at the next frame. A frame that breaks the protocol is skipped
-    // and answered with a close 1002: one with a reserved bit set (RFC 6455,
-    // 5.2: no extension is negotiated), one that is not masked (5.1: every
-    // frame from a client is), and a control frame (close, ping, pong) longer
-    // than 125 bytes or without FIN, or a close with a 1-byte payload (5.5).
-    // A frame larger than `_WS_MAX_PAYLOAD` is answered with a close 1009 and
-    // not read. A frame whose payload cannot be allocated is skipped and
-    // answered with a close 1011.
+    // Reads the payload of `f` into `dst` and unmasks it.
+    fn _read_payload(self, f: _WsFrame*, dst: u8*) -> Result<int> {
+        if (self.stream.read_exact((char*)dst, f.len).is_err()) {
+            return Result<int>::Err("Read failed");
+        }
+        for (let i: usize = 0; i < f.len; i = i + 1) {
+            dst[i] = dst[i] ^ f.mask[i % 4];
+        }
+        return Result<int>::Ok(0);
+    }
+
+    // Skips the payload of `f`, so that the close is not lost in a reset
+    // caused by unread data, answers with a close `code` and returns `err`.
+    fn _reject(self, f: _WsFrame*, code: u16, err: char*) -> Result<String> {
+        if (self._skip((u64)f.len).is_err()) {
+            return Result<String>::Err("Read failed");
+        }
+        self._send_close(code);
+        return Result<String>::Err(err);
+    }
+
+    // Reads the header of one frame; the caller reads or skips its payload. A
+    // frame that breaks the protocol is skipped and answered with a close
+    // 1002: one with a reserved bit set (RFC 6455, 5.2: no extension is
+    // negotiated), one that is not masked (5.1: every frame from a client is),
+    // and a control frame (close, ping, pong) longer than 125 bytes or without
+    // FIN, or a close with a 1-byte payload (5.5). A frame larger than
+    // `_WS_MAX_PAYLOAD` is answered with a close 1009 and not read.
     fn _read_frame(self) -> Result<_WsFrame> {
         let head: u8[2];
         if (self.stream.read_exact((char*)&head[0], 2).is_err()) {
@@ -195,9 +215,9 @@ impl WebSocket {
             }
         }
 
-        let mask_key: u8[4];
+        let f = _WsFrame { fin: fin, opcode: opcode, len: 0 };
         if (masked) {
-            if (self.stream.read_exact((char*)&mask_key[0], 4).is_err()) {
+            if (self.stream.read_exact((char*)&f.mask[0], 4).is_err()) {
                 return Result<_WsFrame>::Err("Read mask failed");
             }
         }
@@ -219,26 +239,8 @@ impl WebSocket {
             return Result<_WsFrame>::Err("Frame too large");
         }
 
-        let len = (usize)len64;
-        let buf = alloc_n<u8>(len + 1);
-        if (buf == NULL) {
-            if (self._skip(len64).is_err()) {
-                return Result<_WsFrame>::Err("Read failed");
-            }
-            self._send_close(_WS_CLOSE_INTERNAL_ERROR);
-            return Result<_WsFrame>::Err("Out of memory");
-        }
-        if (self.stream.read_exact((char*)buf, len).is_err()) {
-            dealloc<u8>(buf);
-            return Result<_WsFrame>::Err("Read failed");
-        }
-
-        for (let i: usize = 0; i < len; i = i + 1) {
-            buf[i] = buf[i] ^ mask_key[i % 4];
-        }
-        buf[len] = 0;
-
-        return Result<_WsFrame>::Ok(_WsFrame { fin: fin, opcode: opcode, data: buf, len: len });
+        f.len = (usize)len64;
+        return Result<_WsFrame>::Ok(f);
     }
 
     // Returns the next text message, joined from its fragments. Answers a ping
@@ -246,8 +248,8 @@ impl WebSocket {
     // connection: `recv` answers it with a close when there is one to send
     // (1002 for a frame that breaks the protocol, 1003 for a binary message,
     // 1007 for text that is not UTF-8, 1009 for a frame or message larger than
-    // 16 MiB, 1011 for a frame whose payload cannot be allocated), and later calls to `recv` and `send` return "Closed" without
-    // touching the stream.
+    // 16 MiB, 1011 for a message that cannot be allocated), and later calls to
+    // `recv` and `send` return "Closed" without touching the stream.
     fn recv(self) -> Result<String> {
         if (self.closed) {
             return Result<String>::Err("Closed");
@@ -260,7 +262,10 @@ impl WebSocket {
     }
 
     fn _recv_message(self) -> Result<String> {
-        let msg = String::new("");
+        // The payloads of the message are read straight into `msg`, which gets
+        // its terminating 0 when the message is whole. `msg` is freed on every
+        // error, by its Drop.
+        let msg = Vec<char>::new();
         let in_message = false;
 
         while (true) {
@@ -270,79 +275,95 @@ impl WebSocket {
             }
             let f = fr.unwrap();
 
-            if (f.opcode == _WS_OP_PING) {
-                let p = self._send_frame(_WS_OP_PONG, f.data, f.len);
-                dealloc<u8>(f.data);
-                if (p.is_err()) {
-                    return Result<String>::Err(p.err);
+            if ((f.opcode & 0x08) != 0) {
+                if (f.opcode != _WS_OP_PING && f.opcode != _WS_OP_PONG && f.opcode != _WS_OP_CLOSE) {
+                    return self._reject(&f, _WS_CLOSE_PROTOCOL_ERROR, "Unknown opcode");
                 }
-                continue;
-            }
-            if (f.opcode == _WS_OP_PONG) {
-                dealloc<u8>(f.data);
-                continue;
-            }
-            if (f.opcode == _WS_OP_CLOSE) {
+                // `_read_frame` has checked that a control payload fits.
+                let body: u8[125];
+                if (self._read_payload(&f, &body[0]).is_err()) {
+                    return Result<String>::Err("Read failed");
+                }
+                if (f.opcode == _WS_OP_PING) {
+                    let p = self._send_frame(_WS_OP_PONG, &body[0], f.len);
+                    if (p.is_err()) {
+                        return Result<String>::Err(p.err);
+                    }
+                    continue;
+                }
+                if (f.opcode == _WS_OP_PONG) {
+                    continue;
+                }
                 // A close payload is empty, or a status code and a UTF-8 reason.
                 if (f.len >= 2) {
-                    let code = ((u16)f.data[0] << 8) | (u16)f.data[1];
+                    let code = ((u16)body[0] << 8) | (u16)body[1];
                     if (!_ws_close_code_allowed(code)) {
-                        dealloc<u8>(f.data);
                         self._send_close(_WS_CLOSE_PROTOCOL_ERROR);
                         return Result<String>::Err("Invalid close code");
                     }
-                    if (!Utf8::is_valid((char*)f.data + 2, f.len - 2)) {
-                        dealloc<u8>(f.data);
+                    if (!Utf8::is_valid((char*)&body[2], f.len - 2)) {
                         self._send_close(_WS_CLOSE_INVALID_DATA);
                         return Result<String>::Err("Invalid UTF-8");
                     }
                 }
                 // The answer carries the status code of the close it answers.
-                self._send_frame(_WS_OP_CLOSE, f.data, f.len < 2 ? f.len : 2);
-                dealloc<u8>(f.data);
+                self._send_frame(_WS_OP_CLOSE, &body[0], f.len < 2 ? f.len : 2);
                 return Result<String>::Err("Closed");
             }
 
             if (f.opcode == _WS_OP_CONTINUATION) {
                 if (!in_message) {
-                    dealloc<u8>(f.data);
-                    self._send_close(_WS_CLOSE_PROTOCOL_ERROR);
-                    return Result<String>::Err("Continuation without a message");
+                    return self._reject(&f, _WS_CLOSE_PROTOCOL_ERROR, "Continuation without a message");
                 }
             } else if (f.opcode == _WS_OP_TEXT || f.opcode == _WS_OP_BINARY) {
                 if (in_message) {
-                    dealloc<u8>(f.data);
-                    self._send_close(_WS_CLOSE_PROTOCOL_ERROR);
-                    return Result<String>::Err("New message before the end of the last one");
+                    return self._reject(&f, _WS_CLOSE_PROTOCOL_ERROR, "New message before the end of the last one");
                 }
                 if (f.opcode == _WS_OP_BINARY) {
-                    dealloc<u8>(f.data);
-                    self._send_close(_WS_CLOSE_UNSUPPORTED_DATA);
-                    return Result<String>::Err("Not text");
+                    return self._reject(&f, _WS_CLOSE_UNSUPPORTED_DATA, "Not text");
                 }
                 in_message = true;
             } else {
-                dealloc<u8>(f.data);
-                self._send_close(_WS_CLOSE_PROTOCOL_ERROR);
-                return Result<String>::Err("Unknown opcode");
+                return self._reject(&f, _WS_CLOSE_PROTOCOL_ERROR, "Unknown opcode");
             }
 
-            if ((u64)(msg.length() + f.len) > _WS_MAX_PAYLOAD) {
-                dealloc<u8>(f.data);
-                self._send_close(_WS_CLOSE_TOO_BIG);
-                return Result<String>::Err("Message too large");
+            if ((u64)(msg.len + f.len) > _WS_MAX_PAYLOAD) {
+                return self._reject(&f, _WS_CLOSE_TOO_BIG, "Message too large");
             }
-            msg.append_c((char*)f.data);
-            dealloc<u8>(f.data);
+            // One byte more for the terminating 0. The capacity doubles for the
+            // fragments of a message, but never past what the largest message
+            // needs, and a message of one frame takes what it needs.
+            let need = msg.len + f.len + 1;
+            if (need > msg.cap) {
+                let cap = msg.cap * 2;
+                if ((u64)cap > _WS_MAX_PAYLOAD + 1) {
+                    cap = (usize)(_WS_MAX_PAYLOAD + 1);
+                }
+                if (cap < need) {
+                    cap = need;
+                }
+                let data = realloc_n<char>(msg.data, msg.cap, cap);
+                if (data == NULL) {
+                    return self._reject(&f, _WS_CLOSE_INTERNAL_ERROR, "Out of memory");
+                }
+                msg.data = data;
+                msg.cap = cap;
+            }
+            if (self._read_payload(&f, (u8*)msg.data + msg.len).is_err()) {
+                return Result<String>::Err("Read failed");
+            }
+            msg.len = msg.len + f.len;
 
             // Checked on the whole message: a code point can be split between
             // two fragments.
             if (f.fin) {
-                if (!Utf8::is_valid(msg.c_str(), msg.length())) {
+                if (!Utf8::is_valid(msg.data, msg.len)) {
                     self._send_close(_WS_CLOSE_INVALID_DATA);
                     return Result<String>::Err("Invalid UTF-8");
                 }
-                return Result<String>::Ok(msg);
+                msg.data[msg.len] = 0;
+                msg.len = msg.len + 1;
+                return Result<String>::Ok(String { vec: msg });
             }
         }
     }
