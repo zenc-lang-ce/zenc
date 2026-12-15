@@ -125,7 +125,6 @@ ASTChildren ast_children(ASTNode *node)
         add_child(&c, &node->match_stmt.cases);
         break;
     case NODE_MATCH_CASE:
-        add_child(&c, &node->match_case.guard);
         add_child(&c, &node->match_case.body);
         break;
     case NODE_DEFER:

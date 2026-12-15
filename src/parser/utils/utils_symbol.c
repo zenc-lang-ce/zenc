@@ -440,15 +440,11 @@ EnumVariantReg *find_enum_variant_of(ParserContext *ctx, const char *enum_name,
     return found ? *found : NULL;
 }
 
-// Whether a case without a guard names `variant` in one of its alternatives.
+// Whether a case names `variant` in one of its alternatives.
 static int match_covers(ASTNode *match, const char *variant)
 {
     for (ASTNode *c = match->match_stmt.cases; c; c = c->next)
     {
-        if (c->match_case.guard)
-        {
-            continue;
-        }
         for (MatchPattern *p = c->match_case.patterns; p; p = p->next)
         {
             if (p->kind == PATTERN_NAME && strcmp(p->name.name, variant) == 0)
@@ -483,10 +479,10 @@ const char *match_missing_variant(ParserContext *ctx, ASTNode *match, Type *scru
 {
     Type *subject = match_subject_type(scrutinee);
     const char *subject_type = subject ? type_def_name(subject) : NULL;
-    // A default case without a guard covers everything.
+    // A default case covers everything.
     for (ASTNode *c = match->match_stmt.cases; c; c = c->next)
     {
-        for (MatchPattern *p = c->match_case.patterns; p && !c->match_case.guard; p = p->next)
+        for (MatchPattern *p = c->match_case.patterns; p; p = p->next)
         {
             if (p->kind == PATTERN_WILDCARD)
             {

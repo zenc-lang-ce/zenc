@@ -1,0 +1,9 @@
+   Compiling tests/compiler/diagnostics_output/err_match_arm_guard.zc...
+error: a match arm has no guard; write the condition in an `if` inside the arm
+  --> tests/compiler/diagnostics_output/err_match_arm_guard.zc:6:11
+   |
+6  |         3 if n > 100 => { return 1; },
+   |           ^ here
+   |
+     error: semantic analysis found 1 error
+[exit 1]

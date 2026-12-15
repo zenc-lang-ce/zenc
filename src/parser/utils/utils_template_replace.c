@@ -490,10 +490,6 @@ static void copy_children_replacing(ParserContext *ctx, ASTNode *new_node, ASTNo
         new_node->match_case.is_destructuring = n->match_case.is_destructuring;
 
         new_node->match_case.body = copy_ast_replacing(ctx, n->match_case.body, b, os, ns);
-        if (n->match_case.guard)
-        {
-            new_node->match_case.guard = copy_ast_replacing(ctx, n->match_case.guard, b, os, ns);
-        }
         break;
 
     case NODE_IMPL:
