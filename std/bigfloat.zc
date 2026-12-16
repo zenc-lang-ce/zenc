@@ -48,9 +48,9 @@ impl BigFloat {
     }
 
     fn align_scale(self, target_scale: int) {
-        while self.scale < target_scale {
-            self.magnitude.digits.insert(0, 0);
-            self.scale = self.scale + 1;
+        if self.scale < target_scale {
+            self.magnitude._mul_pow10_in_place(target_scale - self.scale);
+            self.scale = target_scale;
         }
     }
 
@@ -68,13 +68,6 @@ impl BigFloat {
         let res = BigFloat::from_bigint(s.magnitude.clone(), s.scale);
         
         return res;
-    }
-
-    // internal: multiply the magnitude by 10^n
-    fn _mul_pow10(self, n: int) {
-        for (let i: int = 0; i < n; i = i + 1) {
-            self.magnitude.digits.insert(0, 0);
-        }
     }
 
     // Returns 0 if equal, -1 if this < other, +1 if this > other.
@@ -117,9 +110,9 @@ impl BigFloat {
         let b = other.clone();
         let shift = precision + b.scale - a.scale;
         if (shift > 0) {
-            a._mul_pow10(shift);
+            a.magnitude._mul_pow10_in_place(shift);
         } else if (shift < 0) {
-            b._mul_pow10(-shift);
+            b.magnitude._mul_pow10_in_place(-shift);
         }
         let q = a.magnitude.div(&b.magnitude);
         return BigFloat::from_bigint(q, precision);
