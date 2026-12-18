@@ -145,7 +145,7 @@ impl BigFloat {
         }
         let mag = ri.unwrap();
 
-        let scale = (int)(len - dot - 1);
+        let scale = dot < len ? (int)(len - dot - 1) : 0;
         if (scale > 0) {
             let frac_buf: char* = alloc_n<char>(scale + 1);
             for (let i: usize = 0; i < (usize)scale; i = i + 1) {
