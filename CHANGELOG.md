@@ -2,14 +2,10 @@
 
 The most significant changes of each release. Every change is listed in the [full changelog](https://zenc-lang-ce.github.io/docs/changelog/).
 
-## 0.5.4 (WIP)
+## 0.5.3 (WIP)
 
 ### Fixes
 - A pointer to const can point elsewhere: `let s: const char* = "a"; s = "bc";`, `p = p + 1` and `p += 1` on a `const char*` parameter. It was the error "Cannot assign to const variable", though `p++` was accepted: zc read the `const` of `const char*` as the variable's, where C and the generated code read it as the chars'. What it points to is still not written through it: `zc check` reports `p[0] = c`, `p.id = 1`, `*p = c`, `s.p[0] = c` and `p[0]++` as "Cannot write through 'p', a pointer to const" (in a build it is a warning until 0.6, and the C compiler rejects the write). A variable that takes its type from a `const char*` (`let t = p;`) is a `const char*` too, as one taken from a C function's `const char*` already was; it was a `char*`, with a warning from the C compiler. [#644](https://github.com/zenc-lang-ce/zenc/issues/644)
-
-## 0.5.3
-
-### Fixes
 - A ternary whose then branch is an array literal is read as one: `c ? [a, b] : d`, also with the literal indexed (`c ? [a, b][i] : d`). It was the error "Unexpected token ':' while parsing expression": a `?` before a `[` was always the unwrap of `r?[i]`, which still reads as before. Inside the then branch of another ternary, write the inner ternary in parentheses. [#625](https://github.com/zenc-lang-ce/zenc/issues/625)
 - An enum variant whose payload is a fixed-size array, or a tuple that holds one (`Two([int; 2])`, `Both(int, [int; 2])`), keeps a copy of the array given to its constructor. Values that need dropping move into the variant with the array, and are dropped once. The constructor initialized the array from the pointer it receives, so the payload held the pointer's bits where its elements should be, and did not build with `--cpp`. A variant with an array of structs (`Line([Point; 2])`) no longer stops the build with "array type has incomplete element type", which it did even when the program never constructed it. With tcc, a `match` that binds an array payload builds. [#521](https://github.com/zenc-lang-ce/zenc/issues/521)
 - `zc check` reports an array literal where a pointer is expected, anywhere but as an argument of a call: `let q: int* = [n, 7];`, a struct's field, an assignment, a `return`. It was accepted, and the program crashed, or did not build with `--cpp`: no variable holds the array the pointer would point to. Keep the array in a variable and point to it (`let a = [n, 7]; let q = &a[0];`). `second([n, 7])` for a pointer parameter is accepted as before. An array literal in a ternary's branch is reported too, and takes the element type expected: `c ? [1, 2] : [3, 4]` for a `u8*` or a `[u8; 2]` was an array of `int` read as bytes. In a build it is a warning until 0.6. [#632](https://github.com/zenc-lang-ce/zenc/issues/632)
