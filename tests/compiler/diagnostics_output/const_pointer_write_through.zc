@@ -1,0 +1,35 @@
+// ARGS: check
+// What a pointer to const points to cannot be written through it: an element, a field, `*p`, a
+// compound assignment, `++` and `--`, through a field that is a pointer to const, and through a
+// variable that took its type from one. The pointers themselves can be assigned and stepped.
+
+struct Item {
+    id: int;
+}
+
+struct Holder {
+    name: const char*;
+}
+
+fn main() {
+    let buf: [char; 3] = ['a', 'b', 0];
+    let items: [Item; 2] = [Item{id: 1}, Item{id: 2}];
+    let p: const char* = &buf[0];
+    let it: const Item* = &items[0];
+    let h = Holder{name: &buf[0]};
+    p = p + 1;
+    it += 1;
+    p++;
+    --it;
+    p[0] = 'x';
+    *p = 'y';
+    it.id = 5;
+    it.id += 1;
+    p[0]++;
+    (*p)--;
+    ++it.id;
+    h.name[0] = 'z';
+    h.name[1]--;
+    let copy = p;
+    copy[0] = 'w';
+}

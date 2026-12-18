@@ -1,0 +1,64 @@
+   Compiling tests/compiler/diagnostics_output/const_pointer_write_through.zc...
+error: Cannot write through 'p', a pointer to const
+  --> tests/compiler/diagnostics_output/const_pointer_write_through.zc:24:5
+   |
+24 |     p[0] = 'x';
+   |     ^ here
+   |
+error: Cannot write through 'p', a pointer to const
+  --> tests/compiler/diagnostics_output/const_pointer_write_through.zc:25:5
+   |
+25 |     *p = 'y';
+   |     ^ here
+   |
+error: Cannot write through 'it', a pointer to const
+  --> tests/compiler/diagnostics_output/const_pointer_write_through.zc:26:8
+   |
+26 |     it.id = 5;
+   |        ^ here
+   |
+error: Cannot write through 'it', a pointer to const
+  --> tests/compiler/diagnostics_output/const_pointer_write_through.zc:27:8
+   |
+27 |     it.id += 1;
+   |        ^ here
+   |
+error: Cannot write through 'p', a pointer to const
+  --> tests/compiler/diagnostics_output/const_pointer_write_through.zc:28:5
+   |
+28 |     p[0]++;
+   |     ^ here
+   |
+error: Cannot write through 'p', a pointer to const
+  --> tests/compiler/diagnostics_output/const_pointer_write_through.zc:29:6
+   |
+29 |     (*p)--;
+   |      ^ here
+   |
+error: Cannot write through 'it', a pointer to const
+  --> tests/compiler/diagnostics_output/const_pointer_write_through.zc:30:10
+   |
+30 |     ++it.id;
+   |          ^ here
+   |
+error: Cannot write through a pointer to const
+  --> tests/compiler/diagnostics_output/const_pointer_write_through.zc:31:5
+   |
+31 |     h.name[0] = 'z';
+   |     ^ here
+   |
+error: Cannot write through a pointer to const
+  --> tests/compiler/diagnostics_output/const_pointer_write_through.zc:32:5
+   |
+32 |     h.name[1]--;
+   |     ^ here
+   |
+error: Cannot write through 'copy', a pointer to const
+  --> tests/compiler/diagnostics_output/const_pointer_write_through.zc:34:5
+   |
+34 |     copy[0] = 'w';
+   |     ^ here
+   |
+     error: semantic analysis found 10 errors
+       Check failed with 10 errors
+[exit 1]

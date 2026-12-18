@@ -2,6 +2,11 @@
 
 The most significant changes of each release. Every change is listed in the [full changelog](https://zenc-lang-ce.github.io/docs/changelog/).
 
+## 0.5.4 (WIP)
+
+### Fixes
+- A pointer to const can point elsewhere: `let s: const char* = "a"; s = "bc";`, `p = p + 1` and `p += 1` on a `const char*` parameter. It was the error "Cannot assign to const variable", though `p++` was accepted: zc read the `const` of `const char*` as the variable's, where C and the generated code read it as the chars'. What it points to is still not written through it: `zc check` reports `p[0] = c`, `p.id = 1`, `*p = c`, `s.p[0] = c` and `p[0]++` as "Cannot write through 'p', a pointer to const" (in a build it is a warning until 0.6, and the C compiler rejects the write). A variable that takes its type from a `const char*` (`let t = p;`) is a `const char*` too, as one taken from a C function's `const char*` already was; it was a `char*`, with a warning from the C compiler. [#644](https://github.com/zenc-lang-ce/zenc/issues/644)
+
 ## 0.5.3
 
 ### Fixes
