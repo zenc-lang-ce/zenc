@@ -13,6 +13,23 @@ test "BigInt New and FromInt" {
     free(bs);
 }
 
+test "BigInt New is equal to a zero made in another way" {
+    let zero = BigInt::new();
+    let made = BigInt::from_int(0);
+    let parsed = BigInt::from_string("000").unwrap();
+    assert(zero.compare(&made) == 0, "new() should be equal to from_int(0)");
+    assert(made.compare(&zero) == 0, "from_int(0) should be equal to new()");
+    assert(zero.compare(&parsed) == 0, "new() should be equal to 000");
+
+    let squared = zero.mul(&zero);
+    assert(squared.compare(&made) == 0, "new() * new() should be equal to from_int(0)");
+    let five = BigInt::from_int(5);
+    let sum = zero.add(&five);
+    assert(sum.compare(&five) == 0, "new() + 5 should be equal to 5");
+    let rest = zero.sub(&made);
+    assert(rest.compare(&zero) == 0, "new() - from_int(0) should be equal to new()");
+}
+
 test "BigInt FromInt Values" {
     let b = BigInt::from_int(12345);
     let s = b.to_string();

@@ -172,6 +172,13 @@ static Type *parse_type_formal_impl(ParserContext *ctx, Lexer *l)
         }
 
         lexer_next(l); // consume '*' or '**'
+        // A leading `const` is the base type's, as in C: `const char*` points to const
+        // chars and can itself point elsewhere (type_from_string_helper reads it so too).
+        if (is_const)
+        {
+            t->is_const = 1;
+            is_const = 0;
+        }
         for (size_t i = 0; i < st.len; i++)
         {
             t = type_new_ptr(t);

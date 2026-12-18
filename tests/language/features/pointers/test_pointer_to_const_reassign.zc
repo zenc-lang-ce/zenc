@@ -1,0 +1,74 @@
+// A pointer to const (`const T*`) points to values that cannot be written through it; the
+// pointer itself is a variable and can point elsewhere, as in C (#644).
+
+struct Item {
+    id: int;
+}
+
+fn length(p: const char*) -> int {
+    let n = 0;
+    while *p != 0 {
+        p = p + 1;
+        n++;
+    }
+    return n;
+}
+
+fn last_id(items: const Item*, count: int) -> int {
+    let end: const Item* = items + count;
+    let id = 0;
+    while items != end {
+        id = items.id;
+        items += 1;
+    }
+    return id;
+}
+
+test "a const char* variable points to another string" {
+    let s: const char* = "a";
+    s = "bc";
+    assert(s[1] == 'c', "s should point to the second string");
+}
+
+test "a const char* variable walks a string" {
+    let q: const char* = "abc";
+    let n = 0;
+    while *q != 0 {
+        q = q + 1;
+        n++;
+    }
+    assert(n == 3, "the walk should count three characters");
+}
+
+test "a const char* parameter walks its string" {
+    assert(length("abcd") == 4, "length should count four characters");
+    assert(length("") == 0, "length of an empty string should be 0");
+}
+
+test "a const pointer to a struct moves along an array" {
+    let items: [Item; 3] = [Item{id: 1}, Item{id: 2}, Item{id: 3}];
+    let it: const Item* = &items[0];
+    it += 1;
+    assert(it.id == 2, "it should point to the second item");
+    it = &items[2];
+    assert(it.id == 3, "it should point to the third item");
+    assert(last_id(&items[0], 3) == 3, "last_id should walk to the third item");
+}
+
+test "a const int* takes the address of a variable, then of another" {
+    let a = 1;
+    let b = 2;
+    let p: const int* = &a;
+    p = &b;
+    b = 5;
+    assert(*p == 5, "p should see b's new value");
+}
+
+test "an element of a pointer to a pointer to const can be reassigned" {
+    let s: const char* = "ab";
+    let pp: const char** = &s;
+    *pp = "cd";
+    assert(s[0] == 'c', "s should point to the string written through pp");
+    pp[0] = "ef";
+    assert(s[0] == 'e', "s should point to the string written through pp[0]");
+}
