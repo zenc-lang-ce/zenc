@@ -601,10 +601,12 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
     else
     {
         lhs = parse_primary(ctx, l);
-        if (!lhs)
-        {
-            return NULL;
-        }
+    }
+    // A branch that reported an error returns NULL (`sizeof(Pair<int(1))`); with fault tolerance
+    // (the LSP) the parse goes on, so no operator or postfix is applied to it.
+    if (!lhs)
+    {
+        return NULL;
     }
 
     // --- MAIN LOOP: binary operators + postfix operations ---
