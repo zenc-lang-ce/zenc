@@ -50,6 +50,80 @@ test "bigfloat compare" {
     assert(a.compare(&c) == 0, "1.5 == 1.50");
 }
 
+test "bigfloat compare of a difference below 1 with the same number parsed" {
+    let a = BigFloat::from_string("1.5").unwrap();
+    let b = BigFloat::from_string("1.0").unwrap();
+    let half = BigFloat::from_string("0.5").unwrap();
+    let diff = a.sub(&b);
+    assert(diff.compare(&half) == 0, "1.5 - 1.0 should be equal to 0.5");
+    assert(half.compare(&diff) == 0, "0.5 should be equal to 1.5 - 1.0");
+
+    let c = BigFloat::from_string("2.005").unwrap();
+    let d = BigFloat::from_string("2.0").unwrap();
+    let small = BigFloat::from_string("0.005").unwrap();
+    let small_diff = c.sub(&d);
+    assert(small_diff.compare(&small) == 0, "2.005 - 2.0 should be equal to 0.005");
+}
+
+test "bigfloat compare with zero at another scale" {
+    let a = BigFloat::from_string("1.5").unwrap();
+    let b = BigFloat::from_string("1.0").unwrap();
+    let diff = a.sub(&b);
+    let zero = BigFloat::from_int(0);
+    assert(zero.compare(&diff) == -1, "0 should be less than 1.5 - 1.0");
+    assert(diff.compare(&zero) == 1, "1.5 - 1.0 should be greater than 0");
+
+    let parsed = BigFloat::from_string("0.05").unwrap();
+    assert(zero.compare(&parsed) == -1, "0 should be less than 0.05");
+    let zeros = BigFloat::from_string("0.000").unwrap();
+    assert(zero.compare(&zeros) == 0, "0 should be equal to 0.000");
+    assert(zeros.compare(&zero) == 0, "0.000 should be equal to 0");
+}
+
+test "bigfloat zero made from BigInt::new" {
+    let zero = BigFloat::from_bigint(BigInt::new(), 0);
+    let x = BigFloat::from_string("1.5").unwrap();
+    let diff = x.sub(&x);
+    assert(zero.compare(&diff) == 0, "0 should be equal to 1.5 - 1.5");
+    assert(diff.compare(&zero) == 0, "1.5 - 1.5 should be equal to 0");
+    let rest = zero.sub(&diff);
+    let s = rest.to_string();
+    assert(strcmp(s, "0.0") == 0, "0 - (1.5 - 1.5) should be 0.0");
+    free(s);
+}
+
+test "bigfloat div of and by a number below 1" {
+    let a = BigFloat::from_string("0.005").unwrap();
+    let one = a.div(&a, 3);
+    let s1 = one.to_string();
+    assert(strcmp(s1, "1.000") == 0, "0.005 / 0.005 should be 1.000");
+    free(s1);
+
+    let b = BigFloat::from_string("1.5").unwrap();
+    let c = BigFloat::from_string("0.04").unwrap();
+    let quot = b.div(&c, 2);
+    let s2 = quot.to_string();
+    assert(strcmp(s2, "37.50") == 0, "1.5 / 0.04 should be 37.50");
+    free(s2);
+
+    let zero = BigFloat::from_string("0.0").unwrap();
+    let none = zero.div(&c, 2);
+    let s3 = none.to_string();
+    assert(strcmp(s3, "0.00") == 0, "0.0 / 0.04 should be 0.00");
+    free(s3);
+}
+
+test "bigfloat sub of a number below 1 from a difference" {
+    let a = BigFloat::from_string("1.5").unwrap();
+    let b = BigFloat::from_string("1.0").unwrap();
+    let half = BigFloat::from_string("0.5").unwrap();
+    let diff = a.sub(&b);
+    let rest = diff.sub(&half);
+    let s = rest.to_string();
+    assert(strcmp(s, "0.0") == 0, "(1.5 - 1.0) - 0.5 should be 0.0");
+    free(s);
+}
+
 test "bigfloat from_string" {
     let r = BigFloat::from_string("12.5");
     assert(r.is_ok(), "valid parse");
@@ -96,4 +170,67 @@ test "bigfloat arithmetic" {
     let rs = r.to_string();
     assert(rs[0] == '1' && rs[1] == '4' && rs[2] == '.' && rs[3] == '2' && rs[4] == '8', "100/7=14.28");
     free(rs);
+}
+
+fn prints_as(v: BigFloat*, expected: char*) -> bool {
+    let s = v.to_string();
+    let same = strcmp(s, expected) == 0;
+    free(s);
+    return same;
+}
+
+test "bigfloat from_string without a decimal point" {
+    let a = BigFloat::from_string("12").unwrap();
+    let b = BigFloat::from_string("1.5").unwrap();
+    assert(a.scale == 0, "the scale of 12 should be 0");
+
+    let sum = a.add(b.clone());
+    assert(prints_as(&sum, "13.5"), "12 + 1.5 should be 13.5");
+    let diff = a.sub(&b);
+    assert(prints_as(&diff, "10.5"), "12 - 1.5 should be 10.5");
+    let prod = a.mul(&b);
+    assert(prints_as(&prod, "18.0"), "12 * 1.5 should be 18.0");
+    let quot = a.div(&b, 2);
+    assert(prints_as(&quot, "8.00"), "12 / 1.5 should be 8.00");
+
+    let c = BigFloat::from_string("12.0").unwrap();
+    assert(a.compare(&c) == 0, "12 should be equal to 12.0");
+    assert(c.compare(&a) == 0, "12.0 should be equal to 12");
+}
+
+test "bigfloat from_string without a decimal point, as the second operand" {
+    let a = BigFloat::from_string("20.25").unwrap();
+    let b = BigFloat::from_string("3").unwrap();
+    let sum = a.add(b.clone());
+    assert(prints_as(&sum, "23.25"), "20.25 + 3 should be 23.25");
+    let diff = a.sub(&b);
+    assert(prints_as(&diff, "17.25"), "20.25 - 3 should be 17.25");
+    let prod = a.mul(&b);
+    assert(prints_as(&prod, "60.75"), "20.25 * 3 should be 60.75");
+    let quot = a.div(&b, 2);
+    assert(prints_as(&quot, "6.75"), "20.25 / 3 should be 6.75");
+    assert(a.compare(&b) == 1, "20.25 should be greater than 3");
+}
+
+test "bigfloat from_string gives the scale of from_int, and of a point with no digits after it" {
+    let parsed = BigFloat::from_string("42").unwrap();
+    let made = BigFloat::from_int(42);
+    let pointed = BigFloat::from_string("42.").unwrap();
+    assert(parsed.scale == made.scale, "42 should have the scale of from_int(42)");
+    assert(parsed.scale == pointed.scale, "42 should have the scale of 42.");
+    assert(parsed.compare(&made) == 0, "42 should be equal to from_int(42)");
+
+    let squared = parsed.mul(&parsed);
+    let half = BigFloat::from_string("0.5").unwrap();
+    let sum = squared.add(half);
+    assert(prints_as(&sum, "1764.5"), "42 * 42 + 0.5 should be 1764.5");
+}
+
+test "bigfloat from_string of zero without a decimal point" {
+    let zero = BigFloat::from_string("0").unwrap();
+    let half = BigFloat::from_string("0.5").unwrap();
+    assert(zero.scale == 0, "the scale of 0 should be 0");
+    assert(prints_as(&zero, "0"), "0 should print as 0");
+    let sum = zero.add(half);
+    assert(prints_as(&sum, "0.5"), "0 + 0.5 should be 0.5");
 }
