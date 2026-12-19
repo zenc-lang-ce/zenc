@@ -1,0 +1,138 @@
+// compiler/check_clean: `zc check` must accept this file with no errors.
+// A pointer to a local points into that local, but what the local holds points where it
+// points: a heap or global pointer read back through a pointer to the local does not escape.
+import "std/mem.zc"
+
+struct Node {
+    v: int;
+    next: Node*;
+}
+
+struct Cell<T> {
+    value: T;
+}
+
+impl<T> Cell<T> {
+    fn get(self) -> T {
+        return self.value;
+    }
+}
+
+let ANSWER: int = 42;
+
+fn first<T>(x: T*) -> T {
+    return *x;
+}
+
+fn make(v: int) -> Node* {
+    let n = alloc<Node>();
+    n.v = v;
+    n.next = NULL;
+    return n;
+}
+
+fn method_through_pointer() -> Node* {
+    let c = Cell<Node*>{ value: make(1) };
+    let p = &c;
+    return p.get();
+}
+
+fn as_argument() -> Node* {
+    let c = Cell<Node*>{ value: make(2) };
+    let p = &c;
+    return Cell<Node*>::get(p);
+}
+
+fn through_deref() -> Node* {
+    let c = Cell<Node*>{ value: make(3) };
+    let p = &c;
+    return (*p).get();
+}
+
+fn field_through_pointer() -> int* {
+    let c = Cell<int*>{ value: &ANSWER };
+    let p = &c;
+    return p.value;
+}
+
+fn two_levels() -> Node* {
+    let c = Cell<Node*>{ value: make(4) };
+    let p = &c;
+    let pp = &p;
+    return pp.get();
+}
+
+fn declared_type() -> Node* {
+    let c = Cell<Node*>{ value: make(7) };
+    let p: Cell<Node*>* = &c;
+    return p.get();
+}
+
+fn assigned_pointer() -> Node* {
+    let c = Cell<Node*>{ value: make(8) };
+    let d = Cell<Node*>{ value: make(9) };
+    let p = &c;
+    p = &d;
+    return p.get();
+}
+
+fn through_cast() -> Node* {
+    let c = Cell<Node*>{ value: make(10) };
+    let p = (Cell<Node*>*)&c;
+    return p.get();
+}
+
+fn pointer_by_address() -> int* {
+    let p = &ANSWER;
+    return first(&p);
+}
+
+fn pointer_to_pointer() -> int* {
+    let p = &ANSWER;
+    let pp = &p;
+    return first(pp);
+}
+
+fn one_level_at_a_time() -> int* {
+    let p = &ANSWER;
+    let pp = &p;
+    let ppp = &pp;
+    return first(first(ppp));
+}
+
+fn list_after_local_head() -> Node* {
+    let head = Node{ v: 0, next: NULL };
+    let first = &head;
+    let tail = &head;
+    for i in 0..3 {
+        tail.next = make(i);
+        tail = tail.next;
+    }
+    return first.next;
+}
+
+fn last(n: Node*) -> Node* {
+    let cur = n;
+    while cur.next != NULL {
+        cur = cur.next;
+    }
+    return cur;
+}
+
+test "values held by a local, read through a pointer to it" {
+    assert(method_through_pointer().v == 1, "method");
+    assert(as_argument().v == 2, "argument");
+    assert(through_deref().v == 3, "deref");
+    assert(*field_through_pointer() == 42, "field");
+    assert(two_levels().v == 4, "two levels");
+    assert(declared_type().v == 7, "declared type");
+    assert(assigned_pointer().v == 9, "assigned pointer");
+    assert(through_cast().v == 10, "cast");
+    assert(*pointer_by_address() == 42, "pointer by address");
+    assert(*pointer_to_pointer() == 42, "pointer to pointer");
+    assert(*one_level_at_a_time() == 42, "one level at a time");
+    assert(list_after_local_head().next.next.v == 2, "local head");
+    let a = make(5);
+    a.next = make(6);
+    assert(last(a).v == 6, "list");
+}

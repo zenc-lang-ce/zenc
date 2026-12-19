@@ -98,6 +98,7 @@ static void check_initial_value(TypeChecker *tc, Type *declared, ASTNode **value
         // A variable points where its value points, so a declaration cannot make its value
         // escape; where the variable lives is its symbol's scope depth (tc_storage_depth).
         declared->lifetime_depth = (*value)->type_info->lifetime_depth;
+        declared->inner = tc_as_deep_as(declared, (*value)->type_info)->inner;
         check_type_compatibility(tc, declared, (*value)->type_info, t, *value, 0);
     }
 }

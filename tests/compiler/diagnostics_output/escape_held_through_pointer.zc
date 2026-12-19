@@ -1,0 +1,138 @@
+// ARGS: check
+// What a pointer reaches points as deep as what was kept through it: a pointer to a local
+// kept through `c` is read back by `c.get()`, `(*c).get()`, `Cell::get(c)` and `c.value`, and
+// a local holding one is read back through a pointer to it, also when that local is itself a
+// pointer (`first(&p)`). The valid cases at the end must not be reported.
+import "std/mem.zc"
+
+let ANSWER: int = 42;
+
+struct Node {
+    v: int;
+}
+
+struct Cell<T> {
+    value: T;
+}
+
+impl<T> Cell<T> {
+    fn get(self) -> T {
+        return self.value;
+    }
+
+    fn set(self, v: T) {
+        self.value = v;
+    }
+}
+
+fn first<T>(x: T*) -> T {
+    return *x;
+}
+
+fn read_through_deref(c: Cell<int*>*) -> int* {
+    let x = 1;
+    c.set(&x);
+    return (*c).get();
+}
+
+fn read_as_argument(c: Cell<int*>*) -> int* {
+    let y = 2;
+    c.set(&y);
+    return Cell<int*>::get(c);
+}
+
+fn read_field(c: Cell<int*>*) -> int* {
+    let z = 3;
+    c.set(&z);
+    return c.value;
+}
+
+fn local_through_pointer() -> int* {
+    let x = 4;
+    let cell = Cell<int*>{ value: &x };
+    let p = &cell;
+    return p.get();
+}
+
+fn local_field_through_pointer() -> int* {
+    let x = 5;
+    let cell = Cell<int*>{ value: &x };
+    let p = &cell;
+    return p.value;
+}
+
+fn declared_type() -> int* {
+    let x = 6;
+    let cell = Cell<int*>{ value: &x };
+    let p: Cell<int*>* = &cell;
+    return p.get();
+}
+
+fn assigned_pointer() -> int* {
+    let x = 6;
+    let global = Cell<int*>{ value: &ANSWER };
+    let cell = Cell<int*>{ value: &x };
+    let p = &global;
+    p = &cell;
+    return p.get();
+}
+
+fn assigned_through_pointer() -> int* {
+    let x = 6;
+    let cell = Cell<int*>{ value: &ANSWER };
+    let p = &cell;
+    p.value = &x;
+    return p.get();
+}
+
+fn assigned_through_deref() -> int* {
+    let x = 6;
+    let cell = Cell<int*>{ value: &ANSWER };
+    let p = &cell;
+    *p = Cell<int*>{ value: &x };
+    return p.get();
+}
+
+fn through_cast() -> int* {
+    let x = 6;
+    let cell = Cell<int*>{ value: &x };
+    let p = (Cell<int*>*)&cell;
+    return p.get();
+}
+
+fn pointer_by_address() -> int* {
+    let n = 5;
+    let p = &n;
+    return first(&p);
+}
+
+fn pointer_to_pointer() -> int* {
+    let n = 5;
+    let p = &n;
+    let pp = &p;
+    return first(pp);
+}
+
+fn pointer_to_pointer_declared() -> int* {
+    let n = 5;
+    let p: int* = &n;
+    let pp: int** = &p;
+    return first(pp);
+}
+
+fn middle_level() -> int** {
+    let q = &ANSWER;
+    let a = &q;
+    return first(&a);
+}
+
+fn valid_cases(c: Cell<Node*>*) -> Node* {
+    let x = 7;
+    let local = Cell<int*>{ value: &x };
+    let p = &local;
+    *p.get() = 8;
+    return c.get();
+}
+
+fn main() {
+}

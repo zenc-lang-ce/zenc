@@ -864,9 +864,17 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                             // Propagate lifetime from struct container to the member access result
                             is_field = 1;
                             node->type_info = type_clone(field->type_info);
-                            // Through a pointer the field is not in the container: it keeps
-                            // its own depth (where escape analysis looks is its own question).
-                            if (node->type_info && !through_pointer)
+                            // Through a pointer the field is not in the container: it points
+                            // as deep as what the pointer reaches.
+                            if (node->type_info && through_pointer)
+                            {
+                                int held = tc_held_depth(node->member.target->type_info);
+                                if (held > node->type_info->lifetime_depth)
+                                {
+                                    node->type_info->lifetime_depth = held;
+                                }
+                            }
+                            else if (node->type_info)
                             {
                                 // Depth must be at least that of the container.
                                 // (If field itself is static/global, it will be 0, but container's
@@ -999,11 +1007,15 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
             mark_type_as_used(tc, target_type);
         }
         // A cast points where its operand points.
-        if (node->type_info && node->cast.expr && node->cast.expr->type_info &&
-            node->cast.expr->type_info->lifetime_depth != node->type_info->lifetime_depth)
+        if (node->type_info && node->cast.expr && node->cast.expr->type_info)
         {
-            node->type_info = type_clone(node->type_info);
-            node->type_info->lifetime_depth = node->cast.expr->type_info->lifetime_depth;
+            Type *operand = node->cast.expr->type_info;
+            if (operand->lifetime_depth != node->type_info->lifetime_depth)
+            {
+                node->type_info = type_clone(node->type_info);
+                node->type_info->lifetime_depth = operand->lifetime_depth;
+            }
+            node->type_info = tc_as_deep_as(node->type_info, operand);
         }
         break;
     case NODE_EXPR_ARRAY_LITERAL:
