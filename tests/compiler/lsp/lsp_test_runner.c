@@ -1065,6 +1065,40 @@ static void test_unclosed_vector_literal_keeps_server_alive(void)
     printf("PASS: test_unclosed_vector_literal_keeps_server_alive\n");
 }
 
+static void test_sizeof_unclosed_generic_keeps_server_alive(void)
+{
+    printf("Running test_sizeof_unclosed_generic_keeps_server_alive...\n");
+    // `sizeof(Pair<int(1))`, a `<` not closed before `(` as while it is typed: the type is an
+    // error, `sizeof` gave no node, and the `(` after it was read as a call of that missing node
+    // (the server died). The same for `typeof` used as a value.
+    const char *texts[] = {"fn main() {\\n    let s = sizeof(Pair<int(1));\\n}",
+                           "fn main() {\\n    let t = typeof(Pair<int(1));\\n}"};
+    for (int i = 0; i < 2; i++)
+    {
+        char req[512];
+        snprintf(req, sizeof(req),
+                 "{\"jsonrpc\": \"2.0\", \"method\": \"textDocument/didOpen\", \"params\": "
+                 "{\"textDocument\": {\"uri\": \"file:///tmp/test_sizeof_unclosed_%d.zc\", "
+                 "\"languageId\": \"zenc\", \"version\": 1, \"text\": \"%s\"}}}",
+                 i, texts[i]);
+        send_request(req);
+        usleep(100000);
+        snprintf(req, sizeof(req),
+                 "{\"jsonrpc\": \"2.0\", \"id\": %d, \"method\": \"textDocument/documentSymbol\", "
+                 "\"params\": {\"textDocument\": {\"uri\": "
+                 "\"file:///tmp/test_sizeof_unclosed_%d.zc\"}}}",
+                 641 + i, i);
+        send_request(req);
+        char *resp = wait_for_response(641 + i);
+        if (!resp)
+        {
+            fail("The server must still answer after a sizeof or typeof of an unclosed generic");
+        }
+        free(resp);
+    }
+    printf("PASS: test_sizeof_unclosed_generic_keeps_server_alive\n");
+}
+
 static void test_generic_impls_keep_server_alive(void)
 {
     printf("Running test_generic_impls_keep_server_alive...\n");
@@ -5365,6 +5399,7 @@ int main(void)
     test_position_off_the_line_keeps_server_alive();
     test_unfinished_import_keeps_server_alive();
     test_unclosed_vector_literal_keeps_server_alive();
+    test_sizeof_unclosed_generic_keeps_server_alive();
     test_fstring_interpolation_lookup();
     test_hover_parameters();
     test_method_reference();
