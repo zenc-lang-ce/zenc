@@ -1765,6 +1765,12 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
         zpanic_with_hints(t, msg, hints);
         return NULL;
     }
+    // A branch that reported an error returns NULL (`sizeof(Pair<int(1))`); with fault tolerance
+    // (the LSP) the parse goes on, so what follows is not applied to it.
+    if (!node)
+    {
+        return NULL;
+    }
 
     while (1)
     {
