@@ -398,11 +398,19 @@ static ASTNode *written_variable(ASTNode *place, int *through_pointer)
 
 int tc_held_depth(Type *t)
 {
-    while (t && t->kind == TYPE_POINTER && t->inner)
+    if (!t || t->kind != TYPE_POINTER || !t->inner)
     {
-        t = t->inner;
+        return t ? t->lifetime_depth : 0;
     }
-    return t ? t->lifetime_depth : 0;
+    int deepest = 0;
+    for (t = t->inner; t; t = t->kind == TYPE_POINTER ? t->inner : NULL)
+    {
+        if (t->lifetime_depth > deepest)
+        {
+            deepest = t->lifetime_depth;
+        }
+    }
+    return deepest;
 }
 
 // `t`, or a copy of it, that points at least as deep as `depth`, and so does what it points to

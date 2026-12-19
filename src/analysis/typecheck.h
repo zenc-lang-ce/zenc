@@ -193,8 +193,8 @@ void tc_keeps_as_deep(TypeChecker *tc, ASTNode *holder, int depth);
  */
 Type *tc_as_deep_as(Type *t, Type *value);
 /**
- * @brief How deep the values reached through `t` point: the depth of what it points to, through
- *        every pointer, or of `t` itself when it is not a pointer.
+ * @brief How deep the values reached through `t` point: the deepest of the levels below its own,
+ *        as a value may be read from any of them, or `t` itself when it is not a pointer.
  */
 int tc_held_depth(Type *t);
 void tc_error_with_hints(TypeChecker *tc, Token t, const char *msg, const char *const *hints);
