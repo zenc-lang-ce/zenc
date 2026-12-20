@@ -333,20 +333,6 @@ static void infer_unknown(Type *unknown, Type *known)
     }
 }
 
-// Where the values that the argument `arg`, given to a parameter written as a pointer, points to
-// point: for `&x` (a method's receiver, or an address taken), where `x` points; else where `arg`
-// points, as the values it reaches may point there too.
-static int held_depth(ASTNode *arg)
-{
-    if (arg->kind == NODE_EXPR_UNARY &&
-        (arg->unary.op == OP_ADDRESS || arg->unary.op == OP_ADDRESS_RVALUE) && arg->unary.operand &&
-        arg->unary.operand->type_info)
-    {
-        return arg->unary.operand->type_info->lifetime_depth;
-    }
-    return arg->type_info ? arg->type_info->lifetime_depth : 0;
-}
-
 // The deepest that an argument given to a parameter written as a type parameter (`val: T`)
 // points, or 0. The receiver of `value.method()` is parameter 0.
 static int type_param_args_depth(ASTNode *call, ASTNode *decl)
@@ -1112,7 +1098,8 @@ void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
                 ASTNode *receiver = node->call.callee->member.target;
                 if (receiver->type_info)
                 {
-                    target_depth = receiver->type_info->lifetime_depth;
+                    target_depth = returns_held ? tc_held_depth(receiver->type_info)
+                                                : receiver->type_info->lifetime_depth;
                     Type *receiver_type = get_inner_type(receiver->type_info);
                     int lives_at = tc_storage_depth(tc, receiver);
                     if (!returns_held && receiver_type->kind != TYPE_POINTER &&
@@ -1133,7 +1120,7 @@ void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
                     {
                         if (returns_held)
                         {
-                            target_depth = held_depth(a);
+                            target_depth = tc_held_depth(a->type_info);
                         }
                         else if (a->type_info)
                         {
@@ -1184,7 +1171,7 @@ void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
             }
             if (stored && kept > 0)
             {
-                tc_points_as_deep(tc, receiver, kept);
+                tc_keeps_as_deep(tc, receiver, kept);
             }
             if (given > node->type_info->lifetime_depth)
             {

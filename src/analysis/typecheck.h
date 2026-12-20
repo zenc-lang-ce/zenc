@@ -178,10 +178,25 @@ int tc_file_in_std(TypeChecker *tc, const char *file);
 int tc_storage_depth(TypeChecker *tc, ASTNode *place);
 int tc_check_stored_depth(TypeChecker *tc, int place_depth, Type *value, Token t);
 /**
- * @brief A value that points `depth` deep is stored in `place`: the variable it is part of (`v`
- *        of `v`, `v.f`, `v[i]`, not reached through a pointer) points at least as deep from then.
+ * @brief `value` is assigned to `place`: the variable it is read back from (`v` of `v`, `v.f`,
+ *        `v[i]`, `*v`) points at least as deep from then, and so does what it points to.
  */
-void tc_points_as_deep(TypeChecker *tc, ASTNode *place, int depth);
+void tc_points_as_deep(TypeChecker *tc, ASTNode *place, Type *value);
+/**
+ * @brief A method keeps a value that points `depth` deep in its receiver `holder`, or where
+ *        `holder` points: it is read back from the same variable.
+ */
+void tc_keeps_as_deep(TypeChecker *tc, ASTNode *holder, int depth);
+/**
+ * @brief `t`, or a copy of it, that points at least as deep as `value` does, level by level: a
+ *        pointer where that pointer points, and what it points to where that one's points.
+ */
+Type *tc_as_deep_as(Type *t, Type *value);
+/**
+ * @brief How deep the values reached through `t` point: the deepest of the levels below its own,
+ *        as a value may be read from any of them, or `t` itself when it is not a pointer.
+ */
+int tc_held_depth(Type *t);
 void tc_error_with_hints(TypeChecker *tc, Token t, const char *msg, const char *const *hints);
 
 /**

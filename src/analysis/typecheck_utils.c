@@ -362,32 +362,133 @@ static int tc_in_std(TypeChecker *tc, Token t)
     return tc_file_in_std(tc, t.file);
 }
 
-// The variable whose own storage an assignment to `place` writes: `v`, or `v` for a field or an
-// element of it, at any depth. NULL when the place is reached through a pointer (`*p`, `p.f`
-// with a pointer `p`), which writes where the pointer points.
-static ASTNode *written_variable(ASTNode *place)
+// The variable that a value stored in `place` is read back from: `v` for `v`, and for a field or
+// an element of it, at any depth. `*through_pointer` says whether the place is reached through a
+// pointer (`*v`, `v.f` with a pointer `v`): the value is then kept where the pointer points.
+static ASTNode *written_variable(ASTNode *place, int *through_pointer)
 {
-    while (place && (place->kind == NODE_EXPR_MEMBER || place->kind == NODE_EXPR_INDEX))
+    *through_pointer = 0;
+    while (place)
     {
-        ASTNode *holder =
-            place->kind == NODE_EXPR_MEMBER ? place->member.target : place->index.array;
-        if (!holder || is_pointer_type(holder->type_info))
+        ASTNode *holder = NULL;
+        if (place->kind == NODE_EXPR_MEMBER)
         {
-            return NULL;
+            holder = place->member.target;
+        }
+        else if (place->kind == NODE_EXPR_INDEX)
+        {
+            holder = place->index.array;
+        }
+        else if (place->kind == NODE_EXPR_UNARY && place->unary.op == OP_DEREF)
+        {
+            holder = place->unary.operand;
+        }
+        else
+        {
+            break;
+        }
+        if (holder && is_pointer_type(holder->type_info))
+        {
+            *through_pointer = 1;
         }
         place = holder;
     }
     return place && place->kind == NODE_EXPR_VAR ? place : NULL;
 }
 
-void tc_points_as_deep(TypeChecker *tc, ASTNode *place, int depth)
+int tc_held_depth(Type *t)
 {
-    ASTNode *written = written_variable(place);
-    ZenSymbol *var = written ? tc_lookup(tc, written->var_ref.name) : NULL;
-    if (var && var->type_info && depth > var->type_info->lifetime_depth)
+    if (!t || t->kind != TYPE_POINTER || !t->inner)
     {
-        var->type_info = type_clone(var->type_info);
-        var->type_info->lifetime_depth = depth;
+        return t ? t->lifetime_depth : 0;
+    }
+    int deepest = 0;
+    for (t = t->inner; t; t = t->kind == TYPE_POINTER ? t->inner : NULL)
+    {
+        if (t->lifetime_depth > deepest)
+        {
+            deepest = t->lifetime_depth;
+        }
+    }
+    return deepest;
+}
+
+// `t`, or a copy of it, that points at least as deep as `depth`, and so does what it points to
+// at every level. The copies leave the types they are made from as they are, which other places
+// share.
+static Type *as_deep(Type *t, int depth)
+{
+    Type *held = t->inner;
+    if (t->kind == TYPE_POINTER && held && held->kind != TYPE_UNKNOWN)
+    {
+        held = as_deep(held, depth);
+    }
+    if (t->lifetime_depth >= depth && held == t->inner)
+    {
+        return t;
+    }
+    Type *copy = type_clone(t);
+    copy->inner = held;
+    if (depth > copy->lifetime_depth)
+    {
+        copy->lifetime_depth = depth;
+    }
+    return copy;
+}
+
+Type *tc_as_deep_as(Type *t, Type *value)
+{
+    if (!t || !value)
+    {
+        return t;
+    }
+    if (t->kind != TYPE_POINTER || !t->inner || t->inner->kind == TYPE_UNKNOWN ||
+        value->kind != TYPE_POINTER || !value->inner)
+    {
+        return as_deep(t, value->lifetime_depth);
+    }
+    Type *held = tc_as_deep_as(t->inner, value->inner);
+    if (t->lifetime_depth >= value->lifetime_depth && held == t->inner)
+    {
+        return t;
+    }
+    Type *copy = type_clone(t);
+    copy->inner = held;
+    if (value->lifetime_depth > copy->lifetime_depth)
+    {
+        copy->lifetime_depth = value->lifetime_depth;
+    }
+    return copy;
+}
+
+void tc_keeps_as_deep(TypeChecker *tc, ASTNode *holder, int depth)
+{
+    int through_pointer;
+    ASTNode *written = written_variable(holder, &through_pointer);
+    ZenSymbol *var = written ? tc_lookup(tc, written->var_ref.name) : NULL;
+    if (var && var->type_info)
+    {
+        var->type_info = as_deep(var->type_info, depth);
+    }
+}
+
+void tc_points_as_deep(TypeChecker *tc, ASTNode *place, Type *value)
+{
+    int through_pointer;
+    ASTNode *written = written_variable(place, &through_pointer);
+    if (written && written == place)
+    {
+        ZenSymbol *var = tc_lookup(tc, written->var_ref.name);
+        if (var)
+        {
+            var->type_info = tc_as_deep_as(var->type_info, value);
+        }
+    }
+    else if (!through_pointer || value->lifetime_depth <= tc_storage_depth(tc, place))
+    {
+        // Through a pointer, a value that points deeper than the place lives is reported where it
+        // is stored, and not again where it is read back.
+        tc_keeps_as_deep(tc, place, value->lifetime_depth);
     }
 }
 
