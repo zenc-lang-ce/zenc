@@ -372,11 +372,13 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
             is_destructure = 1;
         }
 
-        ASTNode *guard = NULL;
-        if (lexer_peek(l).kind == TOK_IDENT && strncmp(lexer_peek(l).start, "if", 2) == 0)
+        if (lexer_peek(l).kind == TOK_IDENT && lexer_peek(l).len == 2 &&
+            strncmp(lexer_peek(l).start, "if", 2) == 0)
         {
-            lexer_next(l);
-            guard = parse_expression(ctx, l);
+            // A match arm has no guard. The condition is read, so the rest of the arm parses.
+            Token t = lexer_next(l);
+            zerror_at(t, "a match arm has no guard; write the condition in an `if` inside the arm");
+            parse_expression(ctx, l);
         }
 
         Token arrow = lexer_next(l);
@@ -615,7 +617,6 @@ ASTNode *parse_match_after_keyword(ParserContext *ctx, Lexer *l, Token start_tok
         c->match_case.binding_refs = binding_refs;
         c->match_case.binding_tokens = binding_tokens;
         c->match_case.is_destructuring = is_destructure;
-        c->match_case.guard = guard;
         c->match_case.body = body;
         c->match_case.is_default = is_default;
 
