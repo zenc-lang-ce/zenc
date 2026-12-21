@@ -97,3 +97,56 @@ test "Queue Ring Buffer (Advanced)" {
     
     q.free();
 }
+
+// The clone of `q` takes values and gives them back in order after `pops` pops,
+// until past the point where it has to grow.
+fn check_clone(q: Queue<int>*, first: int, pops: int) {
+    let count = (int)q.length();
+    let c = q.clone();
+    assert(c.cap == 0 || c.tail < c.cap, "tail should be a slot of the buffer after clone");
+    for (let i = 0; i < pops; i = i + 1) {
+        assert(c.pop().unwrap() == first + i, "the clone should start with the same values");
+    }
+    for (let i = 0; i < 20; i = i + 1) {
+        c.push(first + count + i);
+    }
+    for (let i = pops; i < count + 20; i = i + 1) {
+        assert(c.pop().unwrap() == first + i, "the clone should keep the order");
+    }
+    assert(c.is_empty(), "the clone should hold nothing else");
+    assert((int)q.length() == count, "the original should keep its values");
+}
+
+test "a clone of a full Queue pushes inside its buffer after a pop" {
+    let q = Queue<int>::new();
+    for (let i = 0; i < 8; i = i + 1) {
+        q.push(i);
+    }
+    assert(q.count == q.cap, "the queue should be full before the clone");
+    check_clone(&q, 0, 1);
+    check_clone(&q, 0, 0);
+}
+
+test "a clone of a full Queue that wraps around pushes inside its buffer" {
+    let q = Queue<int>::new();
+    for (let i = 0; i < 8; i = i + 1) {
+        q.push(i);
+    }
+    for (let i = 0; i < 3; i = i + 1) {
+        q.pop();
+        q.push(8 + i);
+    }
+    assert(q.count == q.cap && q.head == 3, "the queue should be full and wrap around before the clone");
+    check_clone(&q, 3, 1);
+    check_clone(&q, 3, 8);
+}
+
+test "a clone of a Queue that is not full or is empty takes values" {
+    let q = Queue<int>::new();
+    check_clone(&q, 0, 0);
+    q.push(0);
+    q.push(1);
+    check_clone(&q, 0, 2);
+    q.clear();
+    check_clone(&q, 0, 0);
+}
