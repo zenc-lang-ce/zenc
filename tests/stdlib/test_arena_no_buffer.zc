@@ -1,0 +1,122 @@
+// stdlib: an Arena without a buffer, because its memory could not be had or because it was freed,
+// has no room: it counts no bytes, and every allocation gives NULL. Allocations of an Arena with
+// a buffer succeed up to its last byte.
+import "std/mem.zc"
+import "std/arena.zc"
+
+struct Holder {
+    arena: Arena;
+    id: int;
+}
+
+// More than any machine can give, but not more than malloc accepts to be asked for.
+fn arena_out_of_memory() -> Arena {
+    return Arena::new(~(usize)0 / 2);
+}
+
+fn pass(a: Arena) -> Arena {
+    return a;
+}
+
+fn expect_no_room(a: Arena*) {
+    assert(a.bytes_used() == 0, "an arena without a buffer should have used no bytes");
+    assert(a.bytes_free() == 0, "an arena without a buffer should have no bytes free");
+    // Twice each: a first allocation must not make room for a second.
+    for (let i = 0; i < 2; i = i + 1) {
+        assert(a.alloc_bytes(16) == NULL, "alloc_bytes should give NULL without a buffer");
+        assert(a.alloc_bytes(1) == NULL, "alloc_bytes(1) should give NULL without a buffer");
+        assert(a.alloc<int>() == NULL, "alloc should give NULL without a buffer");
+        assert(a.alloc_n<u64>(3) == NULL, "alloc_n should give NULL without a buffer");
+        assert(a.dup_str("text") == NULL, "dup_str should give NULL without a buffer");
+        assert(a.dup_str("") == NULL, "dup_str(\"\") should give NULL without a buffer");
+    }
+    assert(a.save() == 0, "a mark of an arena without a buffer should be 0");
+}
+
+test "an arena whose memory could not be had has no room" {
+    let a = arena_out_of_memory();
+    expect_no_room(&a);
+    a.reset();
+    expect_no_room(&a);
+    a.free();
+    expect_no_room(&a);
+}
+
+test "a freed arena has no room" {
+    let a = Arena::new(4096);
+    a.alloc_n<int>(10);
+    a.free();
+    expect_no_room(&a);
+    a.free();
+    expect_no_room(&a);
+
+    let unused = Arena::new(64);
+    unused.free();
+    expect_no_room(&unused);
+}
+
+test "reset and restore do not bring back the room of a freed arena" {
+    let a = Arena::new(256);
+    a.alloc_bytes(8);
+    let early = a.save();
+    a.alloc_bytes(100);
+    let late = a.save();
+    a.free();
+
+    a.restore(late);
+    expect_no_room(&a);
+    a.restore(early);
+    expect_no_room(&a);
+    a.restore(0);
+    expect_no_room(&a);
+    a.reset();
+    expect_no_room(&a);
+}
+
+test "an arena without a buffer has no room after it moves" {
+    let a = arena_out_of_memory();
+    let b = pass(a);
+    expect_no_room(&b);
+
+    let h = Holder { arena: Arena::new(64), id: 1 };
+    h.arena.alloc<int>();
+    h.arena.free();
+    expect_no_room(&h.arena);
+    let k = h;
+    expect_no_room(&k.arena);
+}
+
+test "a variable whose arena has no buffer can take a new arena" {
+    let a = Arena::new(64);
+    a.free();
+    a = arena_out_of_memory();
+    expect_no_room(&a);
+    a = Arena::new(32);
+    assert(a.bytes_free() == 32, "a new arena should have all its bytes free");
+    let p = a.alloc_n<int>(8);
+    assert(p != NULL, "a new arena should give the memory it has");
+    for (let i = 0; i < 8; i = i + 1) {
+        p[i] = i;
+    }
+    assert(p[7] == 7, "the memory of a new arena should hold what is written");
+}
+
+test "an arena gives its last byte and no more" {
+    let exact = Arena::new(24);
+    let p = exact.alloc_n<u64>(3);
+    assert(p != NULL, "alloc_n should give a block as large as the arena");
+    p[2] = 9;
+    assert(exact.bytes_free() == 0, "a full arena should have no bytes free");
+    assert(exact.alloc_bytes(1) == NULL, "a full arena should give NULL");
+    assert(p[2] == 9, "a failed allocation should leave the blocks as they are");
+
+    let short_by_one = Arena::new(23);
+    assert(short_by_one.alloc_n<u64>(3) == NULL, "a block one byte too large should give NULL");
+    assert(short_by_one.bytes_used() == 0, "a failed allocation should use no bytes");
+    assert(short_by_one.alloc_bytes(17) != NULL, "a smaller block should still fit");
+    assert(short_by_one.alloc_bytes(1) == NULL, "bytes left only for alignment should give NULL");
+
+    let empty = Arena::new(0);
+    assert(empty.bytes_free() == 0, "an arena of 0 bytes should have no bytes free");
+    assert(empty.alloc_bytes(1) == NULL, "an arena of 0 bytes should give NULL");
+}
