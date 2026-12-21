@@ -1,0 +1,7 @@
+// ARGS: check
+// An unknown name in an operand of an overloaded operator is one error, not two.
+struct Sum { v: int; }
+impl Sum { fn add(self, other: Sum) -> Sum { return Sum { v: self.v + other.v }; } }
+fn f(c: bool, a: Sum, b: Sum) -> int { let s = (c ? a : b) + (c ? missing : a); return s.v; }
+fn g(c: bool, a: Sum, b: Sum) -> int { let s = (c ? missing2 : a) + b; return s.v; }
+fn main() -> int { let a = Sum { v: 1 }; return f(true, a, a) + g(true, a, a); }

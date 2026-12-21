@@ -175,12 +175,22 @@ static void keep_method_owner(ParserContext *ctx, ASTNode *callee, Type *target_
     }
 }
 
-// Builds the second argument of an operator overload call from its right operand.
-// When the overload takes a pointer, a value is passed by reference; a temporary (also
-// one written as `&make()`) is materialised and dropped after the call. An operand that
-// can never match a struct parameter (a C string, a number) is reported.
-static ASTNode *overload_rhs_argument(ParserContext *ctx, Token op_tok, OperatorKind op,
-                                      FuncSig *sig, ASTNode *rhs)
+ASTNode *operand_by_reference(ParserContext *ctx, ASTNode *operand)
+{
+    int is_rvalue = !expr_has_address(ctx, operand);
+    ASTNode *addr = ast_create(NODE_EXPR_UNARY);
+    addr->unary.op = is_rvalue ? OP_ADDRESS_RVALUE : OP_ADDRESS;
+    addr->unary.owns_temp = is_rvalue;
+    addr->unary.operand = operand;
+    if (operand->type_info)
+    {
+        addr->type_info = type_new_ptr(operand->type_info);
+    }
+    return addr;
+}
+
+ASTNode *overload_rhs_argument(ParserContext *ctx, Token op_tok, OperatorKind op, FuncSig *sig,
+                               ASTNode *rhs)
 {
     if (sig->total_args < 2 || !sig->arg_types[1])
     {
@@ -233,16 +243,7 @@ static ASTNode *overload_rhs_argument(ParserContext *ctx, Token op_tok, Operator
     }
 
     // Need pointer, have value
-    int is_rvalue = !expr_has_address(ctx, rhs);
-    ASTNode *addr = ast_create(NODE_EXPR_UNARY);
-    addr->unary.op = is_rvalue ? OP_ADDRESS_RVALUE : OP_ADDRESS;
-    addr->unary.owns_temp = is_rvalue;
-    addr->unary.operand = rhs;
-    if (rt)
-    {
-        addr->type_info = type_new_ptr(rt);
-    }
-    return addr;
+    return operand_by_reference(ctx, rhs);
 }
 
 // Skips the bracketed group that starts at `look`, up to past its closing bracket. Returns 0 at
@@ -1674,15 +1675,7 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
                     {
                         if (!is_lhs_ptr)
                         {
-                            // Value -> Pointer.
-                            int is_rvalue = !expr_has_address(ctx, lhs);
-
-                            ASTNode *addr = ast_create(NODE_EXPR_UNARY);
-                            addr->unary.op = is_rvalue ? OP_ADDRESS_RVALUE : OP_ADDRESS;
-                            addr->unary.owns_temp = is_rvalue;
-                            addr->unary.operand = lhs;
-                            addr->type_info = type_new_ptr(lt);
-                            arg1 = addr;
+                            arg1 = operand_by_reference(ctx, lhs);
                         }
                     }
                     else
