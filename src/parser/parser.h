@@ -1280,6 +1280,21 @@ Type *vector_type_of(ParserContext *ctx, Type *t);
  *        slice. NULL when there is none.
  */
 FuncSig *index_method(ParserContext *ctx, Type *t, const char *method);
+
+/**
+ * @brief The address of `operand`, for an operator overload that takes a pointer. A temporary is
+ *        materialised and dropped after the call.
+ */
+ASTNode *operand_by_reference(ParserContext *ctx, ASTNode *operand);
+/**
+ * @brief Builds the second argument of an operator overload call from its right operand.
+ *
+ * When the overload takes a pointer, a value is passed by reference; a temporary (also one
+ * written as `&make()`) is materialised and dropped after the call. An operand that can never
+ * match a struct parameter (a C string, a number) is reported.
+ */
+ASTNode *overload_rhs_argument(ParserContext *ctx, Token op_tok, OperatorKind op, FuncSig *sig,
+                               ASTNode *rhs);
 /**
  * @brief The vector type of the struct called `name`; NULL if it is not a `@vector` struct.
  */

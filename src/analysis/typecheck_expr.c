@@ -171,6 +171,93 @@ static void check_not_through_pointer_to_const(TypeChecker *tc, ASTNode *place)
     tc_error(tc, place->token, msg);
 }
 
+// `a < b`, `a + b` or `-a` on a struct with the operator's method is the call `A__lt(&a, b)`: the
+// node becomes the call. The parser does so where it knows the type; what is left is the copy of a
+// template, where it was `T`, and a value the parser has no type for. `==` and `!=` stay as they
+// are: codegen calls `eq` (emit_equality). `second` is NULL for a unary operator. Returns 0 when
+// the operator is not overloaded.
+static int rewrite_overloaded_operator(TypeChecker *tc, ASTNode *node, OperatorKind op,
+                                       ASTNode *first, ASTNode *second, int depth)
+{
+    const char *method = operator_method(op);
+    Type *type = method && first ? resolve_alias(first->type_info) : NULL;
+    if (!type || (type->kind != TYPE_STRUCT && type->kind != TYPE_ENUM) || op == OP_EQ ||
+        op == OP_NE)
+    {
+        return 0;
+    }
+    FuncSig *sig = find_method_sig(tc, first->type_info, method, NULL);
+    if (!sig)
+    {
+        return 0;
+    }
+
+    ASTNode *callee = ast_create(NODE_EXPR_VAR);
+    callee->token = node->token;
+    callee->var_ref.name = xstrdup(sig->name);
+
+    ASTNode *argument = NULL;
+    if (second)
+    {
+        if (!second->type_info)
+        {
+            check_node(tc, second, depth + 1);
+        }
+        argument = overload_rhs_argument(tc->pctx, node->token, op, sig, second);
+        argument->next = NULL;
+    }
+    if (sig->total_args > 0 && sig->arg_types[0] && sig->arg_types[0]->kind == TYPE_POINTER)
+    {
+        first = operand_by_reference(tc->pctx, first);
+    }
+    first->next = argument;
+    ASTNode *written = ast_turn_into(node, NODE_EXPR_CALL);
+    node->call.callee = callee;
+    node->call.args = first;
+    node->call.written = written;
+    node->type_info = sig->ret_type;
+    return 1;
+}
+
+// Checks the operands of an operator that is not an assignment; `second` is NULL for a unary one.
+// Returns 1 when the operator is overloaded: the node is then the call, checked.
+static int check_operands(TypeChecker *tc, ASTNode *node, OperatorKind op, ASTNode *first,
+                          ASTNode *second, int depth)
+{
+    // The type of the first operand decides. One without a type is checked first, to find it.
+    int had_type = first && first->type_info;
+    int errors = tc->pctx->compiler->error_count;
+    MoveState *moves = tc->pctx->move_state;
+    if (!had_type || (second && !second->type_info))
+    {
+        moves = move_state_clone(moves);
+    }
+    if (!had_type)
+    {
+        check_node(tc, first, depth + 1);
+    }
+    if (rewrite_overloaded_operator(tc, node, op, first, second, depth))
+    {
+        // The call checks the operands in order: undo the moves of the checks for a type. An
+        // operand with an error is not checked again, which would report it twice.
+        if (errors == tc->pctx->compiler->error_count)
+        {
+            tc->pctx->move_state = moves;
+            check_expr_call(tc, node, depth + 1);
+        }
+        return 1;
+    }
+    if (had_type)
+    {
+        check_node(tc, first, depth + 1);
+    }
+    if (second)
+    {
+        check_node(tc, second, depth + 1);
+    }
+    return 0;
+}
+
 void check_expr_unary(TypeChecker *tc, ASTNode *node, int depth)
 {
     // `&&label` (GNU C) is the address of a label, a void*: its operand names a label, not a value.
@@ -182,10 +269,13 @@ void check_expr_unary(TypeChecker *tc, ASTNode *node, int depth)
         return;
     }
 
-    check_node(tc, node->unary.operand, depth + 1);
+    OperatorKind unop = node->unary.op;
+    if (check_operands(tc, node, unop, node->unary.operand, NULL, depth))
+    {
+        return;
+    }
 
     Type *operand_type = node->unary.operand->type_info;
-    OperatorKind unop = node->unary.op;
 
     if (!operand_type)
     {
@@ -493,9 +583,12 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
     {
         int old_stmt_ctx = tc->is_stmt_context;
         tc->is_stmt_context = 0;
-        check_node(tc, node->binary.left, depth + 1);
-        check_node(tc, node->binary.right, depth + 1);
+        int is_call = check_operands(tc, node, binop, node->binary.left, node->binary.right, depth);
         tc->is_stmt_context = old_stmt_ctx;
+        if (is_call)
+        {
+            return;
+        }
 
         // Rule 13.2: Side effect collision detection for binary operators
         if (binop != OP_AND && binop != OP_OR)

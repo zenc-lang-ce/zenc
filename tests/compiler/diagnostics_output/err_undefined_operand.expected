@@ -1,0 +1,16 @@
+   Compiling tests/compiler/diagnostics_output/err_undefined_operand.zc...
+error: Undefined variable 'missing'
+  --> tests/compiler/diagnostics_output/err_undefined_operand.zc:5:67
+   |
+5  | fn f(c: bool, a: Sum, b: Sum) -> int { let s = (c ? a : b) + (c ? missing : a); return s.v; }
+   |                                                                   ^ here
+   |
+error: Undefined variable 'missing2'
+  --> tests/compiler/diagnostics_output/err_undefined_operand.zc:6:53
+   |
+6  | fn g(c: bool, a: Sum, b: Sum) -> int { let s = (c ? missing2 : a) + b; return s.v; }
+   |                                                     ^ here
+   |
+     error: semantic analysis found 2 errors
+       Check failed with 2 errors
+[exit 1]

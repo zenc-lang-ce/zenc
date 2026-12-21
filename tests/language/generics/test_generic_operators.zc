@@ -1,4 +1,71 @@
 // language/generics: generics: test_generic_operators
+import "std/sort.zc"
+
+let live_drops = 0;
+
+struct Ranked {
+  rank: int;
+}
+
+impl Ranked {
+  fn lt(self, other: Ranked) -> bool { return self.rank < other.rank; }
+  fn gt(self, other: Ranked) -> bool { return self.rank > other.rank; }
+  fn le(self, other: Ranked) -> bool { return self.rank <= other.rank; }
+  fn ge(self, other: Ranked) -> bool { return self.rank >= other.rank; }
+  fn add(self, other: Ranked) -> Ranked { return Ranked{rank: self.rank + other.rank}; }
+  fn neg(self) -> Ranked { return Ranked{rank: -self.rank}; }
+  fn not(self) -> bool { return self.rank == 0; }
+  fn bitnot(self) -> Ranked { return Ranked{rank: ~self.rank}; }
+}
+
+struct Owned {
+  id: int;
+}
+
+impl Owned {
+  fn add(self, other: Owned*) -> Owned { return Owned{id: self.id + other.id}; }
+}
+
+impl Drop for Owned {
+  fn drop(self) { live_drops = live_drops + 1; }
+}
+
+fn comparisons<T>(a: T, b: T) -> int {
+  return (a < b ? 1 : 0) + (a <= b ? 2 : 0) + (a > b ? 4 : 0) + (a >= b ? 8 : 0);
+}
+
+fn sum_twice<T>(a: T*, b: T*) -> T {
+  return *a + *b + *a;
+}
+
+fn opposite<T>(a: T) -> T {
+  return -a;
+}
+
+fn is_zero<T>(a: T) -> bool {
+  return !a;
+}
+
+fn complement_of_opposite<T>(a: T) -> T {
+  return ~(-a);
+}
+
+fn plus_assign<T>(a: T, b: T) -> T {
+  let total = a;
+  total += b;
+  return total;
+}
+
+fn pointer_less<T>(a: T*, b: T*) -> bool {
+  return a < b;
+}
+
+fn sum_owned() -> int {
+  let a = Owned{id: 1};
+  let b = Owned{id: 2};
+  let total = sum_twice<Owned>(&a, &b);
+  return total.id;
+}
 struct Foo<T> {
   value: T;
 }
@@ -24,4 +91,65 @@ test "generic neq" {
   let f5 = Foo<i32>{value: 10};
   let f6 = Foo<i32>{value: 10};
   assert(!(f5 != f6), "f5 != f6 should be false");
+}
+
+test "generic comparison and arithmetic call the methods of a struct" {
+  let one = Ranked{rank: 1};
+  let two = Ranked{rank: 2};
+  assert(comparisons<Ranked>(one, two) == 3, "1 and 2 should be less, and less or equal");
+  assert(comparisons<Ranked>(two, two) == 10, "2 and 2 should be less or equal, and greater or equal");
+  assert(comparisons<Ranked>(two, one) == 12, "2 and 1 should be greater, and greater or equal");
+  assert(comparisons<int>(1, 2) == 3, "integers should compare as in C");
+  assert(sum_twice<Ranked>(&one, &two).rank == 4, "1 + 2 + 1 should be 4");
+}
+
+test "generic unary operators call the methods of a struct" {
+  let three = Ranked{rank: 3};
+  let zero = Ranked{rank: 0};
+  assert(opposite<Ranked>(three).rank == -3, "the opposite of 3 should be -3");
+  assert(is_zero<Ranked>(zero), "0 should be zero");
+  assert(!is_zero<Ranked>(three), "3 should not be zero");
+  assert(complement_of_opposite<Ranked>(three).rank == 2, "~(-3) should be 2");
+  assert(opposite<int>(3) == -3, "integers should negate as in C");
+}
+
+test "generic compound assignment calls the method of a struct" {
+  assert(plus_assign<Ranked>(Ranked{rank: 1}, Ranked{rank: 2}).rank == 3, "1 += 2 should be 3");
+  assert(plus_assign<int>(1, 2) == 3, "integers should add as in C");
+}
+
+test "generic comparison of pointers compares addresses" {
+  let items: Ranked[2] = [Ranked{rank: 5}, Ranked{rank: 1}];
+  assert(pointer_less<Ranked>(&items[0], &items[1]), "the first element has the lower address");
+}
+
+test "sort of structs that overload the comparison" {
+  let items: Ranked[4] = [Ranked{rank: 3}, Ranked{rank: 1}, Ranked{rank: 4}, Ranked{rank: 2}];
+  sort<Ranked>(&items[0], 4);
+  for i in 0..4 {
+    assert(items[i].rank == i + 1, "ranks should be in increasing order");
+  }
+}
+
+test "generic arithmetic drops each value once" {
+  live_drops = 0;
+  assert(sum_owned() == 4, "1 + 2 + 1 should be 4");
+  assert(live_drops == 4, "a, b, the intermediate sum and the total should each drop once");
+}
+
+fn ranked_from(o: Owned) -> Ranked {
+  return Ranked{rank: o.id};
+}
+
+test "an operand of an overloaded operator moves its values once" {
+  let yes = true;
+  let a = Owned{id: 1};
+  let b = Owned{id: 2};
+  let left = (yes ? ranked_from(a) : ranked_from(b)) + Ranked{rank: 10};
+  assert(left.rank == 11, "left operand: a chosen call that takes a value should compile");
+
+  let c = Owned{id: 3};
+  let d = Owned{id: 4};
+  let right = Ranked{rank: 20} + (yes ? ranked_from(c) : ranked_from(d));
+  assert(right.rank == 23, "right operand: a chosen call that takes a value should compile");
 }

@@ -1,0 +1,26 @@
+// compiler/check_clean: `zc check` must accept this file with no errors.
+// An operator on `T` in a generic function is the call to the method of the struct that `T` is.
+// The C code had the operator itself on two structs, so it did not compile.
+import "std/sort.zc"
+
+struct Point {
+    x: f64;
+}
+
+impl Point {
+    fn lt(self, o: Point) -> bool { return self.x < o.x; }
+    fn gt(self, o: Point) -> bool { return self.x > o.x; }
+    fn add(self, o: Point) -> Point { return Point { x: self.x + o.x }; }
+    fn neg(self) -> Point { return Point { x: -self.x }; }
+}
+
+fn difference<T>(a: T, b: T) -> T {
+    return a + -b;
+}
+
+test "operators of a struct in a generic function" {
+    let a: Point[3] = [Point { x: 3.0 }, Point { x: 1.0 }, Point { x: 2.0 }];
+    sort(&a[0], 3);
+    assert(a[0].x == 1.0 && a[1].x == 2.0 && a[2].x == 3.0, "sort uses lt and gt");
+    assert(difference(a[2], a[0]).x == 2.0, "3 + -1 uses add and neg");
+}
