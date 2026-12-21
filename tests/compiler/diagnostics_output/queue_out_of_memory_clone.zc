@@ -1,0 +1,11 @@
+// ARGS: run -q
+// A clone of a Queue whose copy cannot be had stops the program with a message.
+// The Queue claims a capacity it does not hold, so that the copy is too large.
+import "std/queue.zc"
+fn main() {
+    let q = Queue<u8>::new();
+    q.push(1);
+    q.cap = (usize)1 << 62;
+    let c = q.clone();
+    c.push(2);
+}

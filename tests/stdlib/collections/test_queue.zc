@@ -2,6 +2,16 @@
 import "std/io.zc"
 import "std/queue.zc"
 
+test "a clone of an empty Queue allocates nothing" {
+    let q = Queue<int>::new();
+    q.push(1);
+    q.pop();
+    let c = q.clone();
+    assert(c.data == NULL && c.cap == 0, "the clone should have no buffer when the queue is empty");
+    c.push(2);
+    assert(c.pop().unwrap() == 2, "the clone should take values");
+}
+
 test "Queue Push/Pop" {
   println("Testing Queue Push/Pop");
   let queue = Queue<i32>::new();
