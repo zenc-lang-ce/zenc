@@ -99,6 +99,9 @@ impl Map<V> {
         self.keys = alloc_n<char*>(new_cap);
         self.vals = alloc_n<V>(new_cap);
         self.occupied = alloc_n<bool>(new_cap);
+        if (self.keys == NULL || self.vals == NULL || self.occupied == NULL) {
+            panic("Out of memory");
+        }
         // Manual zeroing as alloc_n doesn't zero in non-misra mode
         memset(self.keys, 0, new_cap * sizeof(char*));
         memset(self.vals, 0, new_cap * sizeof(V));
@@ -133,6 +136,7 @@ impl Map<V> {
     }
 
     /// Inserts or overwrites the value for `key`.
+    /// Panics with "Out of memory" when the memory cannot be had: it has no way to report it.
     fn put(self, key: char*, val: V) {
         if (self.len >= self.cap * 0.75) {
             let new_cap = self.cap * 2;
@@ -153,7 +157,7 @@ impl Map<V> {
         let key_len = strlen(key);
         let key_copy = alloc_n<char>(key_len + 1);
         if (key_copy == NULL) {
-            panic("Map::put: out of memory");
+            panic("Out of memory");
         }
         memcpy(key_copy, key, key_len + 1);
         self.keys[idx] = key_copy;
