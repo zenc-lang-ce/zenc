@@ -54,7 +54,8 @@ fn clone(self) -> Queue<T> {
     new_queue.data = alloc_n<T>(self.cap);
     new_queue.cap = self.cap;
     new_queue.head = 0;
-    new_queue.tail = self.count;
+    // As in push and pop, the slot after the last one is the first.
+    new_queue.tail = (self.count == self.cap) ? 0 : self.count;
     new_queue.count = self.count;
 
     if (self.count > 0) {
