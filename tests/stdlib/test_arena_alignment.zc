@@ -1,0 +1,139 @@
+// stdlib: Arena and StaticArena give each value an address aligned for its type, whatever was
+// allocated before it
+import "std/arena.zc"
+import "std/mem.zc"
+
+@align(16)
+struct Wide16 {
+    x: int;
+}
+
+@align(32)
+struct Wide32 {
+    x: int;
+}
+
+@align(64)
+struct Wide64 {
+    x: int;
+}
+
+// A C type that Zen C knows only by name.
+raw {
+    struct arena_test_point {
+        char tag;
+        double x;
+    };
+}
+extern struct arena_test_point;
+
+let _backing: [byte; 1024];
+
+// The address in _backing that is `offset` bytes after a multiple of 64.
+fn backing_at(offset: usize) -> byte* {
+    let start = (byte*)&_backing;
+    return start + ((64 - (usize)start % 64) % 64) + offset;
+}
+
+fn is_aligned(p: void*, align: usize) -> bool {
+    return p != NULL && (usize)p % align == 0;
+}
+
+test "Arena aligns values after any number of bytes" {
+    let a = Arena::new(1024);
+    for (let before: usize = 0; before < 70; before = before + 1) {
+        a.reset();
+        a.alloc_n<u8>(before);
+        let first = a.alloc<Wide16>();
+        assert(is_aligned(first, 16), "alloc<Wide16> should be aligned to 16");
+        first.x = 7;
+        a.alloc<u8>();
+        assert(is_aligned(a.alloc_n<Wide16>(3), 16), "alloc_n<Wide16> should be aligned to 16");
+        a.alloc<u8>();
+        assert(is_aligned(a.alloc<Wide32>(), 32), "alloc<Wide32> should be aligned to 32");
+        a.alloc<u8>();
+        assert(is_aligned(a.alloc_n<Wide64>(2), 64), "alloc_n<Wide64> should be aligned to 64");
+        assert(first.x == 7, "a later allocation should not overlap the first one");
+    }
+}
+
+test "StaticArena aligns the address, whatever the address of its buffer" {
+    for (let offset: usize = 0; offset < 64; offset = offset + 1) {
+        let a = StaticArena { data: backing_at(offset), capacity: 640, used: 0 };
+        assert(is_aligned(a.alloc<u64>(), sizeof(u64)), "alloc<u64> should be aligned to 8");
+        a.alloc<u8>();
+        assert(is_aligned(a.alloc<Wide16>(), 16), "alloc<Wide16> should be aligned to 16");
+        a.alloc<u8>();
+        assert(is_aligned(a.alloc_n<Wide16>(3), 16), "alloc_n<Wide16> should be aligned to 16");
+        a.alloc<u8>();
+        assert(is_aligned(a.alloc<Wide32>(), 32), "alloc<Wide32> should be aligned to 32");
+        a.alloc<u8>();
+        assert(is_aligned(a.alloc_n<Wide64>(2), 64), "alloc_n<Wide64> should be aligned to 64");
+    }
+}
+
+test "StaticArena::realloc aligns the block it moves to" {
+    let a = StaticArena { data: backing_at(0), capacity: 512, used: 0 };
+    let p = a.alloc_n<Wide16>(2);
+    p[0].x = 10;
+    p[1].x = 11;
+    a.alloc<u8>();
+
+    let q = a.realloc<Wide16>(p, 2, 4);
+    assert(q != p, "a block that is not the last should move to grow");
+    assert(is_aligned(q, 16), "realloc<Wide16> should be aligned to 16");
+    assert(q[0].x == 10 && q[1].x == 11, "the values should move with the block");
+    assert(a.realloc<Wide16>(q, 4, 6) == q, "the last block should grow in place");
+}
+
+// An arena over _backing, 8 bytes before a multiple of 64: a first Wide64 takes 8 + 64 bytes.
+fn wide64_fits(capacity: usize) -> bool {
+    let a = Arena { data: backing_at(56), capacity: capacity, used: 0 };
+    let p = a.alloc<Wide64>();
+    let used = a.bytes_used();
+    a.data = NULL; // the arena does not own _backing
+    if (p == NULL) {
+        assert(used == 0, "an allocation that fails should not use any bytes");
+        return false;
+    }
+    assert(p == (Wide64*)backing_at(64), "the value should be at the next multiple of 64");
+    assert(used == 72, "the bytes skipped to align the value should count as used");
+    return true;
+}
+
+test "the bytes skipped to align a value count against the capacity" {
+    assert(!wide64_fits(0), "an arena of 0 bytes should have no place for it");
+    assert(!wide64_fits(7), "7 bytes should not reach a multiple of 64");
+    assert(!wide64_fits(8), "8 bytes should be used up by the alignment");
+    assert(!wide64_fits(71), "71 bytes should be one too few");
+    assert(wide64_fits(72), "72 bytes should be just enough");
+}
+
+test "restore gives back the bytes skipped to align a value" {
+    let a = Arena::new(256);
+    a.alloc<u8>();
+    let mark = a.save();
+    let p = a.alloc<Wide64>();
+    a.restore(mark);
+    assert(a.bytes_used() == 1, "only the u8 should be left");
+    assert(a.alloc<Wide64>() == p, "the same allocation should get the same address");
+}
+
+test "a value aligned to 8 or less goes at the next multiple of 8" {
+    let a = Arena::new(256);
+    a.alloc<u8>();
+    a.alloc<u8>();
+    assert(a.bytes_used() == 9, "the second u8 should be at 8");
+    a.alloc<int>();
+    assert(a.bytes_used() == 20, "the int should be at 16");
+    a.alloc<f64>();
+    assert(a.bytes_used() == 32, "the f64 should be at 24");
+}
+
+test "a C struct defined in a raw block can be allocated" {
+    let a = Arena::new(256);
+    a.alloc<u8>();
+    let p = a.alloc<arena_test_point>();
+    assert(is_aligned(p, sizeof(f64)), "a struct with a double should be aligned to 8");
+    assert(a.bytes_used() == 8 + sizeof(arena_test_point), "it should be at offset 8");
+}

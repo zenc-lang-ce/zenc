@@ -1,0 +1,51 @@
+// stdlib: with the allocator of MISRA mode, a static arena, alloc, zalloc, alloc_n and realloc_n
+// give memory aligned for the type, and no more than that
+//> define: misra
+import "std/mem.zc"
+
+@align(16)
+struct Wide16 {
+    x: int;
+}
+
+@align(32)
+struct Wide32 {
+    x: int;
+}
+
+struct Pair {
+    a: u64;
+    b: u64;
+}
+
+fn is_aligned(p: void*, align: usize) -> bool {
+    return p != NULL && (usize)p % align == 0;
+}
+
+test "the static allocator aligns values for their type" {
+    alloc<u8>();
+    assert(is_aligned(alloc<Wide16>(), 16), "alloc<Wide16> should be aligned to 16");
+    alloc<u8>();
+    assert(is_aligned(zalloc<Wide16>(), 16), "zalloc<Wide16> should be aligned to 16");
+    alloc<u8>();
+    assert(is_aligned(alloc<Wide32>(), 32), "alloc<Wide32> should be aligned to 32");
+    alloc<u8>();
+    let p = alloc_n<Wide32>(3);
+    assert(is_aligned(p, 32), "alloc_n<Wide32> should be aligned to 32");
+    p[2].x = 7;
+    alloc<u8>();
+    let q = realloc_n<Wide32>(p, 3, 5);
+    assert(q != p, "a block that is not the last should move to grow");
+    assert(is_aligned(q, 32), "realloc_n<Wide32> should be aligned to 32");
+    assert(q[2].x == 7, "the values should move with the block");
+}
+
+test "the static allocator skips no more than 7 bytes for a type aligned to 8" {
+    let start = alloc<u64>();
+    let pair = alloc<Pair>();
+    let next = alloc<u64>();
+    let last = alloc<Pair>();
+    assert((usize)pair - (usize)start == 8, "a Pair should go right after a u64");
+    assert((usize)next - (usize)pair == 16, "a u64 should go right after a Pair");
+    assert((usize)last - (usize)next == 8, "a Pair should go right after the next u64");
+}
