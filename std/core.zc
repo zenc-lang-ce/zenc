@@ -21,6 +21,26 @@ include <stdarg.h>
     return size == 0 || n <= ~(usize)0 / size;
 }
 
+// The alignment of T. It is taken in C, inside a function, where a C type is complete even if a
+// `raw` block defines it.
+fn _z_align_of<T>() -> usize {
+    let _z_ptr: T* = NULL; // in C++, a local with the name of the struct T would hide it
+    let align: usize = 0;
+    raw {
+        align = __alignof__(*_z_ptr);
+    }
+    return align;
+}
+
+// How many bytes an arena leaves unused before its next block: up to an offset that is a multiple
+// of 8, and from there up to an address that is a multiple of `align`, a power of two. The offset
+// alone is not enough: the buffer `data` may be less aligned than `align`.
+@unused fn _z_arena_skip(data: void*, used: usize, align: usize) -> usize {
+    let skip = (8 - used % 8) % 8;
+    let address = (usize)data + used + skip;
+    return skip + (align - address % align) % align;
+}
+
 // Rune to string (UTF-8); used by string interpolation of rune values.
 @unused fn _z_str_rune(r: rune) -> char* {
     @thread_local static let buffer: char[5];

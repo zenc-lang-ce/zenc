@@ -13,18 +13,24 @@ impl Arena {
     }
 
     fn alloc_bytes(self, size: usize) -> void* {
-        let aligned = (self.used + 7) & ~7;
-        // `aligned + size` could wrap around past the capacity: compare with what is left.
-        if (aligned > self.capacity || size > self.capacity - aligned) {
+        return self._alloc_aligned(size, 8);
+    }
+
+    // `size` bytes at an address that is a multiple of `align`, a power of two.
+    fn _alloc_aligned(self, size: usize, align: usize) -> void* {
+        let skip = _z_arena_skip(self.data, self.used, align);
+        // `used + skip + size` could wrap around past the capacity: compare with what is left.
+        let left = self.capacity - self.used;
+        if (skip > left || size > left - skip) {
             return 0;
         }
-        let ptr: void* = (char*)self.data + aligned;
-        self.used = aligned + size;
+        let ptr: void* = (char*)self.data + self.used + skip;
+        self.used += skip + size;
         return ptr;
     }
 
     fn alloc<T>(self) -> T* {
-        let ptr: T* = (T*)self.alloc_bytes(sizeof(T));
+        let ptr: T* = (T*)self._alloc_aligned(sizeof(T), _z_align_of<T>());
         if (ptr != NULL) {
             memset(ptr, 0, sizeof(T));
         }
@@ -36,7 +42,7 @@ impl Arena {
             return NULL;
         }
         let size = sizeof(T) * count;
-        let ptr: T* = (T*)self.alloc_bytes(size);
+        let ptr: T* = (T*)self._alloc_aligned(size, _z_align_of<T>());
         if (ptr != NULL) {
             memset(ptr, 0, size);
         }

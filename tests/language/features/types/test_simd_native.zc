@@ -1,6 +1,7 @@
 // types: test_simd_native
 import "std/io.zc"
 import "std/simd.zc";
+import "std/arena.zc"
 
 fn main() {
     let a = f32x4{v: 1.0};
@@ -25,6 +26,20 @@ fn main() {
     let d0 = d[0];
     println(f"f32x4 multiplication result[0]: {d0} (expected 2.0)");
     assert(d0 == 2.0, "SIMD multiplication failed");
+    
+    // Test vectors in an arena, after bytes that leave it unaligned
+    let arena = Arena::new(1024);
+    arena.alloc<u8>();
+    let p4 = arena.alloc<f32x4>();
+    assert((usize)p4 % 16 == 0, "f32x4 in an arena should be aligned to 16");
+    *p4 = a;
+    arena.alloc<u8>();
+    let p8 = arena.alloc_n<f32x8>(2);
+    assert((usize)p8 % 32 == 0, "f32x8 in an arena should be aligned to 32");
+    p8[1] = f32x8{v: 5.0};
+    let e = *p4 + b;
+    let e0 = e[3];
+    assert(e0 == 3.0, "SIMD addition of a vector in an arena should work");
     
     println("PASS: SIMD verification successful");
 }
