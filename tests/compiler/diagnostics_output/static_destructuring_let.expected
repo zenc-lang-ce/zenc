@@ -1,0 +1,28 @@
+   Compiling tests/compiler/diagnostics_output/static_destructuring_let.zc...
+error: A destructuring 'let' cannot be static
+  --> tests/compiler/diagnostics_output/static_destructuring_let.zc:13:8
+   |
+13 | static let (g, h) = pair();
+   |        ^ here
+   |
+error: A destructuring 'let' cannot be static
+  --> tests/compiler/diagnostics_output/static_destructuring_let.zc:16:12
+   |
+16 |     static let (a, b) = pair();
+   |            ^ here
+   |
+error: A destructuring 'let' cannot be static
+  --> tests/compiler/diagnostics_output/static_destructuring_let.zc:17:26
+   |
+17 |     @thread_local static let (c, d) = pair();
+   |                          ^ here
+   |
+error: A destructuring 'let' cannot be static
+  --> tests/compiler/diagnostics_output/static_destructuring_let.zc:18:16
+   |
+18 |     static let Point { x, y } = Point { x: 1, y: 2 };
+   |                ^ here
+   |
+     error: semantic analysis found 4 errors
+       Check failed with 4 errors
+[exit 1]

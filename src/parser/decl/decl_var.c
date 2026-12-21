@@ -267,6 +267,25 @@ void parse_pending_global_values(ParserContext *ctx)
     ctx->current_filename = saved_filename;
 }
 
+void set_let_storage(ASTNode *decls, int is_static, int is_thread_local)
+{
+    for (ASTNode *d = decls; d; d = d->next)
+    {
+        if (d->kind == NODE_VAR_DECL)
+        {
+            d->var_decl.is_static = is_static;
+            d->var_decl.is_thread_local = is_thread_local;
+        }
+        else if (d->kind == NODE_DESTRUCT_VAR && (is_static || is_thread_local))
+        {
+            // Its variables are read from a value made at run time, which C cannot keep in
+            // a static: `static int a = _tmp.v0;` is not a constant.
+            zerror_at(d->token, "A destructuring 'let' cannot be %s",
+                      is_static ? "static" : "@thread_local");
+        }
+    }
+}
+
 ASTNode *parse_var_decl(ParserContext *ctx, Lexer *l, int is_export)
 {
     Token tk = lexer_next(l); // eat 'let'

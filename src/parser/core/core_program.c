@@ -18,16 +18,13 @@
 static void apply_global_attributes(ASTNode *decls, int is_static,
                                     const DeclarationAttributes *attrs)
 {
-    ASTNode *d = decls;
-    while (d)
+    set_let_storage(decls, is_static, attrs->is_thread_local);
+    for (ASTNode *d = decls; d; d = d->next)
     {
         if (d->kind == NODE_VAR_DECL)
         {
-            d->var_decl.is_static = is_static;
-            d->var_decl.is_thread_local = attrs->is_thread_local;
             d->cfg_condition = attrs->cfg_condition;
         }
-        d = d->next;
     }
 }
 

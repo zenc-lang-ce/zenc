@@ -1,0 +1,20 @@
+// ARGS: check
+// A destructuring `let` cannot be static or @thread_local: its variables are read from a value
+// made at run time. Each form is reported, in a function and at the top level.
+fn pair() -> (int, int) {
+    return (1, 2);
+}
+
+struct Point {
+    x: int;
+    y: int;
+}
+
+static let (g, h) = pair();
+
+fn main() {
+    static let (a, b) = pair();
+    @thread_local static let (c, d) = pair();
+    static let Point { x, y } = Point { x: 1, y: 2 };
+    printf("%d %d %d %d %d %d %d %d\n", g, h, a, b, c, d, x, y);
+}
