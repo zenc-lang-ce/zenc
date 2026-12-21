@@ -1,0 +1,11 @@
+// ARGS: run -q
+// A Map whose table cannot grow stops the program with a message, instead of
+// clearing NULL. It claims to be full at a size whose double cannot be had.
+import "std/map.zc"
+fn main() {
+    let m = Map<u8>::new();
+    m.put("a", 1);
+    m.len = (usize)1 << 62;
+    m.cap = m.len;
+    m.put("b", 2);
+}

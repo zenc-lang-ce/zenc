@@ -23,6 +23,8 @@ self.len = 0;
 self.cap = 0;
 }
 
+/// Returns a copy with the same items.
+/// Panics with "Out of memory" when the memory cannot be had.
 fn clone(self) -> Stack<T> {
     if (self.len == 0) {
         return Stack<T>::new();
@@ -31,21 +33,27 @@ fn clone(self) -> Stack<T> {
     new_stack.len = self.len;
     new_stack.cap = self.cap;
     new_stack.data = alloc_n<T>(new_stack.cap);
+    if (new_stack.data == NULL) {
+        panic("Out of memory");
+    }
     memcpy(new_stack.data, self.data, sizeof(T) * new_stack.len);
     return new_stack;
 }
 
 /// Pushes a value onto the stack.
+/// Panics with "Out of memory" when the memory cannot be had: it has no way to
+/// report it.
 fn push(self, value: T) {
-    if (!self.data) {
-        self.cap = 8;
-        self.data = alloc_n<T>(self.cap);
+    if (self.len == self.cap) {
+        let new_cap = (self.cap == 0) ? 8 : self.cap * 2;
+        // `realloc_n` gives NULL and leaves the old block as it is.
+        let data = realloc_n<T>(self.data, self.cap, new_cap);
+        if (data == NULL) {
+            panic("Out of memory");
+        }
+        self.data = data;
+        self.cap = new_cap;
     }
-if (self.len == self.cap) {
-    let old_cap = self.cap;
-    self.cap = self.cap * 2;
-    self.data = realloc_n<T>(self.data, old_cap, self.cap);
-}
 self.data[self.len] = value;
 self.len = self.len + 1;
 }

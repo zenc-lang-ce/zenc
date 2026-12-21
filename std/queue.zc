@@ -30,6 +30,9 @@ self.count = 0;
 fn _grow(self) {
     let new_cap = (self.cap == 0) ? 8 : self.cap * 2;
     let new_data: T* = alloc_n<T>(new_cap);
+    if (new_data == NULL) {
+        panic("Out of memory");
+    }
 
     if (self.count > 0) {
         if (self.tail > self.head) {
@@ -49,9 +52,17 @@ self.head = 0;
 self.tail = self.count;
 }
 
+/// Returns a copy with the same items.
+/// Panics with "Out of memory" when the memory cannot be had.
 fn clone(self) -> Queue<T> {
+    if (self.count == 0) {
+        return Queue<T>::new();
+    }
     let new_queue = Queue<T>::new();
     new_queue.data = alloc_n<T>(self.cap);
+    if (new_queue.data == NULL) {
+        panic("Out of memory");
+    }
     new_queue.cap = self.cap;
     new_queue.head = 0;
     new_queue.tail = self.count;
@@ -72,6 +83,9 @@ fn clone(self) -> Queue<T> {
 return new_queue;
 }
 
+/// Adds a value at the end of the queue.
+/// Panics with "Out of memory" when the memory cannot be had: it has no way to
+/// report it.
 fn push(self, value: T) {
     if (self.count == self.cap) {
         self._grow();

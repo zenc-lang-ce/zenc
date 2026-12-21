@@ -28,6 +28,9 @@ impl Set<T> {
         self.data = alloc_n<T>(new_cap);
         self.occupied = alloc_n<bool>(new_cap);
         self.deleted = alloc_n<bool>(new_cap);
+        if (self.data == NULL || self.occupied == NULL || self.deleted == NULL) {
+            panic("Out of memory");
+        }
         memset(self.data, 0, new_cap * sizeof(T));
         memset(self.occupied, 0, new_cap * sizeof(bool));
         memset(self.deleted, 0, new_cap * sizeof(bool));
@@ -45,6 +48,7 @@ impl Set<T> {
     }
 
     /// Inserts a value; returns whether it was new.
+    /// Panics with "Out of memory" when the memory cannot be had: it has no way to report it.
     fn add(self, val: T) -> bool {
         if (self.contains(val)) {
             return false;

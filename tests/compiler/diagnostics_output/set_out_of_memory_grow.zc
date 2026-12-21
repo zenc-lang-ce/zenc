@@ -1,0 +1,11 @@
+// ARGS: run -q
+// A Set whose table cannot grow stops the program with a message, instead of
+// clearing NULL. `add` searches the table before it grows it, so a Set cannot
+// claim a size it does not hold: the table is asked to grow directly.
+import "std/set.zc"
+fn main() {
+    let s = Set<u8>::new();
+    s.add(1);
+    s._resize((usize)1 << 62);
+    s.add(2);
+}

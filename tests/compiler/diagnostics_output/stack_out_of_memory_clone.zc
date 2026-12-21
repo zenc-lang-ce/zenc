@@ -1,0 +1,11 @@
+// ARGS: run -q
+// A clone of a Stack whose copy cannot be had stops the program with a message.
+// The Stack claims a capacity it does not hold, so that the copy is too large.
+import "std/stack.zc"
+fn main() {
+    let s = Stack<u8>::new();
+    s.push(1);
+    s.cap = (usize)1 << 62;
+    let c = s.clone();
+    c.push(2);
+}

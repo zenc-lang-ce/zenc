@@ -1,0 +1,11 @@
+// ARGS: run -q
+// A Queue that cannot grow stops the program with a message, instead of copying
+// into NULL. It claims to be full at a size whose double cannot be had.
+import "std/queue.zc"
+fn main() {
+    let q = Queue<u8>::new();
+    q.push(1);
+    q.count = (usize)1 << 62;
+    q.cap = q.count;
+    q.push(2);
+}

@@ -1,0 +1,11 @@
+// ARGS: run -q
+// A Stack that cannot grow stops the program with a message, instead of storing
+// NULL over its buffer. It claims to be full at a size whose double cannot be had.
+import "std/stack.zc"
+fn main() {
+    let s = Stack<u8>::new();
+    s.push(1);
+    s.len = (usize)1 << 62;
+    s.cap = s.len;
+    s.push(2);
+}
