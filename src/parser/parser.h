@@ -1358,6 +1358,12 @@ ASTNode *parse_import(ParserContext *ctx, Lexer *l, int is_re_export, int is_ski
 ASTNode *parse_def(ParserContext *ctx, Lexer *l, int is_export);
 ASTNode *parse_test(ParserContext *ctx, Lexer *l);
 ASTNode *parse_var_decl(ParserContext *ctx, Lexer *l, int is_export);
+/**
+ * @brief Gives every variable that the `let` of `decls` declares (`static let a = 0, b = 0;`) the
+ *        storage of `static` and `@thread_local`, not only the first one. A destructuring `let`
+ *        is reported: it cannot have that storage.
+ */
+void set_let_storage(ASTNode *decls, int is_static, int is_thread_local);
 ASTNode *parse_type_alias(ParserContext *ctx, Lexer *l, int is_opaque, int is_export);
 int parse_and_convert_args(ParserContext *ctx, Lexer *l, ASTNode ***default_values, int *count,
                            Type ***arg_types, char ***param_names, Token **param_tokens,

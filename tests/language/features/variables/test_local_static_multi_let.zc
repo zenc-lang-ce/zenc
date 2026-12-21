@@ -1,0 +1,35 @@
+// language/features/variables: static and @thread_local static in a function go to every
+// variable of a multi-let, as on top-level variables (test_global_attributes.zc).
+
+import "std/thread.zc"
+
+fn count() -> int {
+    static let a = 0, b = 0, c: int = 0;
+    a += 1;
+    b += 1;
+    c += 1;
+    return a * 100 + b * 10 + c;
+}
+
+fn thread_count() -> int {
+    @thread_local static let first = 0, second = 0;
+    first += 1;
+    second += 1;
+    return first * 10 + second;
+}
+
+test "static_local_multi_let" {
+    count();
+    expect_eq(count(), 222, "every variable of a static multi-let should keep its value");
+}
+
+test "thread_local_static_local_multi_let" {
+    thread_count();
+    expect_eq(thread_count(), 22, "every variable of a @thread_local static multi-let should keep its value");
+    let th = Thread::spawn(fn() {
+        // A thread of its own starts from the initializers, for the second variable too.
+        thread_count();
+    }).unwrap();
+    th.join();
+    expect_eq(thread_count(), 33, "another thread should not change the variables of this one");
+}
