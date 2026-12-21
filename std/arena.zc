@@ -9,7 +9,8 @@ struct Arena {
 impl Arena {
     fn new(cap: usize) -> Arena {
         let ptr = malloc(cap);
-        return Arena { data: ptr, capacity: cap, used: 0 };
+        // Without a buffer there is no room, so that the allocations give NULL.
+        return Arena { data: ptr, capacity: ptr == NULL ? 0 : cap, used: 0 };
     }
 
     fn alloc_bytes(self, size: usize) -> void* {
@@ -78,6 +79,8 @@ impl Arena {
         if (self.data != NULL) {
             free(self.data);
             self.data = NULL;
+            self.capacity = 0;
+            self.used = 0;
         }
     }
 }
