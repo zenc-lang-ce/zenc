@@ -1,0 +1,47 @@
+// compiler/check_clean: `zc check` must accept this file with no errors.
+// An element read through a pointer chosen by a ternary, an `if` or a `match` has the
+// pointer's element type, for a `let` that takes it: the parser does not know the type of
+// the choice, and gave such an element `int`, so a float was truncated.
+
+struct Holder {
+    a: f64*;
+    b: f64*;
+}
+
+struct Point {
+    x: f64;
+    y: f64;
+}
+
+fn diff(h: Holder*, c: bool) -> f64 {
+    let x = c ? h.a : h.b;
+    let d = x[1] - x[0];
+    return d;
+}
+
+test "index of a chosen pointer" {
+    let v: f64[2] = [1.0, 3.5];
+    let h = Holder { a: &v[0], b: &v[0] };
+    let c = true;
+    let k = 1;
+    let p: f64* = &v[0];
+    let q: f64* = &v[1];
+    let by_if = if c { p } else { q };
+    let by_match = match k { 1 => p, _ => q };
+    let points: Point[2] = [Point { x: 1.5, y: 2.5 }, Point { x: 3.5, y: 4.5 }];
+    let chosen = c ? &points[0] : &points[1];
+    let s: string = "hi";
+    let t: string = "yo";
+    let text = c ? s : t;
+
+    let from_if = by_if[1] + 0.25;
+    let from_match = by_match[1] * 2.0;
+    let element = (c ? p : q)[1];
+    let letter = text[1];
+    assert(diff(&h, true) == 2.5, "ternary: x[1] - x[0] is an f64");
+    assert(from_if == 3.75, "if: by_if[1] is an f64");
+    assert(from_match == 7.0, "match: by_match[1] is an f64");
+    assert(element == 3.5, "(c ? p : q)[1] is an f64");
+    assert(chosen[1].y == 4.5, "the element of a chosen struct pointer");
+    assert(letter == 'i', "text[1] is a char");
+}

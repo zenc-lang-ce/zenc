@@ -1165,10 +1165,6 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
                 {
                     node->type_info = lhs->type_info->inner;
                 }
-                if (!node->type_info)
-                {
-                    node->type_info = type_new(TYPE_I32);
-                }
 
                 lhs = node;
             }

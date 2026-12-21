@@ -1897,10 +1897,6 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
                 {
                     idx_node->type_info = vector_type_of(ctx, arr_type)->inner;
                 }
-                else
-                {
-                    idx_node->type_info = type_new(TYPE_I32);
-                }
                 node = idx_node;
             }
         }
