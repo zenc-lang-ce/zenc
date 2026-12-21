@@ -23,21 +23,26 @@ impl StaticArena {
     }
 
     fn alloc_bytes(self, size: usize) -> void* {
-        // Simple 8-byte alignment
-        let aligned = (self.used + 7) & ~7;
-        // `aligned + size` could wrap around past the capacity: compare with what is left.
-        if (aligned > self.capacity || size > self.capacity - aligned) {
+        return self._alloc_aligned(size, 8);
+    }
+
+    // `size` bytes at an address that is a multiple of `align`, a power of two.
+    fn _alloc_aligned(self, size: usize, align: usize) -> void* {
+        let skip = _z_arena_skip(self.data, self.used, align);
+        // `used + skip + size` could wrap around past the capacity: compare with what is left.
+        let left = self.capacity - self.used;
+        if (skip > left || size > left - skip) {
             // In MISRA mode, we panic on exhaustion rather than returning NULL
             // to ensure deterministic failure.
             panic("MISRA Static Arena exhausted!");
         }
-        let ptr: void* = (byte*)self.data + aligned;
-        self.used = aligned + size;
+        let ptr: void* = (byte*)self.data + self.used + skip;
+        self.used += skip + size;
         return ptr;
     }
 
     fn alloc<T>(self) -> T* {
-        let ptr: T* = (T*)self.alloc_bytes(sizeof(T));
+        let ptr: T* = (T*)self._alloc_aligned(sizeof(T), _z_align_of<T>());
         if (ptr != NULL) {
             memset(ptr, 0, sizeof(T));
         }
@@ -49,7 +54,7 @@ impl StaticArena {
             panic("MISRA Static Arena exhausted!");
         }
         let size = sizeof(T) * count;
-        let ptr: T* = (T*)self.alloc_bytes(size);
+        let ptr: T* = (T*)self._alloc_aligned(size, _z_align_of<T>());
         if (ptr != NULL) {
             memset(ptr, 0, size);
         }
@@ -60,11 +65,15 @@ impl StaticArena {
         if (!_z_count_fits(new_count, sizeof(T))) {
             panic("MISRA Static Arena exhausted!");
         }
-        let new_size = sizeof(T) * new_count;
-        let old_size = sizeof(T) * old_count;
+        return (T*)self._realloc_aligned((void*)old_ptr, sizeof(T) * old_count,
+                                         sizeof(T) * new_count, _z_align_of<T>());
+    }
 
+    // `realloc` in bytes: a block that moves gets an address that is a multiple of `align`.
+    fn _realloc_aligned(self, old_ptr: void*, old_size: usize, new_size: usize,
+                        align: usize) -> void* {
         // The last allocation is resized in place. It is the block that ends at
-        // `used` (`alloc_bytes` sets `used` to its end), so it starts at
+        // `used` (`_alloc_aligned` sets `used` to its end), so it starts at
         // `used - old_size`; a block larger than `used` is not one of the arena's.
         if (old_size <= self.used) {
             let start = self.used - old_size;
@@ -81,7 +90,7 @@ impl StaticArena {
         }
 
         // Otherwise, allocate new space and copy
-        let new_ptr = (T*)self.alloc_bytes(new_size);
+        let new_ptr = self._alloc_aligned(new_size, align);
         if (old_ptr != NULL && old_size > 0) {
             memcpy(new_ptr, old_ptr, old_size);
         }
@@ -104,18 +113,19 @@ fn _z_get_std_arena() -> StaticArena* {
 // These avoid the 'StringPtr' mangling bug in generic functions with @cfg attributes.
 
 @cfg(misra)
-fn _z_internal_alloc_bytes(size: usize) -> void* {
-    return _z_get_std_arena().alloc_bytes(size);
+fn _z_internal_alloc_bytes(size: usize, align: usize) -> void* {
+    return _z_get_std_arena()._alloc_aligned(size, align);
 }
 
 @cfg(not(misra))
-fn _z_internal_alloc_bytes(size: usize) -> void* {
+fn _z_internal_alloc_bytes(size: usize, align: usize) -> void* {
+    (void)align;
     return calloc(1, size);
 }
 
 @cfg(misra)
-fn _z_internal_zalloc_bytes(size: usize) -> void* {
-    let ptr = _z_get_std_arena().alloc_bytes(size);
+fn _z_internal_zalloc_bytes(size: usize, align: usize) -> void* {
+    let ptr = _z_internal_alloc_bytes(size, align);
     if (ptr != NULL) {
         memset(ptr, 0, size);
     }
@@ -123,19 +133,21 @@ fn _z_internal_zalloc_bytes(size: usize) -> void* {
 }
 
 @cfg(not(misra))
-fn _z_internal_zalloc_bytes(size: usize) -> void* {
+fn _z_internal_zalloc_bytes(size: usize, align: usize) -> void* {
+    (void)align;
     return calloc(1, size);
 }
 
 @cfg(misra)
-fn _z_internal_realloc_bytes(ptr: void*, old_size: usize, new_size: usize) -> void* {
-    // In StaticArena, realloc needs the original type/count, but we can approximate
-    // if we treat it as an array of bytes.
-    return _z_get_std_arena().realloc<byte>((byte*)ptr, old_size, new_size);
+fn _z_internal_realloc_bytes(ptr: void*, old_size: usize, new_size: usize,
+                             align: usize) -> void* {
+    return _z_get_std_arena()._realloc_aligned(ptr, old_size, new_size, align);
 }
 
 @cfg(not(misra))
-fn _z_internal_realloc_bytes(ptr: void*, old_size: usize, new_size: usize) -> void* {
+fn _z_internal_realloc_bytes(ptr: void*, old_size: usize, new_size: usize,
+                             align: usize) -> void* {
+    (void)align;
     let new_ptr = realloc(ptr, new_size);
     if (new_ptr != NULL && new_size > old_size) {
         memset((char*)new_ptr + old_size, 0, new_size - old_size);
@@ -160,11 +172,11 @@ fn _z_internal_free(ptr: void*) {
 // These are NOT attribute-guarded to avoid compiler template bugs.
 
 fn alloc<T>() -> T* {
-    return (T*)_z_internal_alloc_bytes(sizeof(T));
+    return (T*)_z_internal_alloc_bytes(sizeof(T), _z_align_of<T>());
 }
 
 fn zalloc<T>() -> T* {
-    return (T*)_z_internal_zalloc_bytes(sizeof(T));
+    return (T*)_z_internal_zalloc_bytes(sizeof(T), _z_align_of<T>());
 }
 
 // NULL, as for memory that cannot be had, when `n` values of T do not fit in a usize.
@@ -172,14 +184,15 @@ fn alloc_n<T>(n: usize) -> T* {
     if (!_z_count_fits(n, sizeof(T))) {
         return NULL;
     }
-    return (T*)_z_internal_alloc_bytes(sizeof(T) * n);
+    return (T*)_z_internal_alloc_bytes(sizeof(T) * n, _z_align_of<T>());
 }
 
 fn realloc_n<T>(ptr: T*, old_n: usize, new_n: usize) -> T* {
     if (!_z_count_fits(new_n, sizeof(T))) {
         return NULL;
     }
-    return (T*)_z_internal_realloc_bytes((void*)ptr, sizeof(T) * old_n, sizeof(T) * new_n);
+    return (T*)_z_internal_realloc_bytes((void*)ptr, sizeof(T) * old_n, sizeof(T) * new_n,
+                                         _z_align_of<T>());
 }
 
 fn dealloc<T>(ptr: T*) {
@@ -189,11 +202,11 @@ fn dealloc<T>(ptr: T*) {
 // --- Raw Byte API for C Interop ---
 
 fn alloc_bytes(size: usize) -> void* {
-    return _z_internal_alloc_bytes(size);
+    return _z_internal_alloc_bytes(size, 8);
 }
 
 fn zalloc_bytes(size: usize) -> void* {
-    return _z_internal_zalloc_bytes(size);
+    return _z_internal_zalloc_bytes(size, 8);
 }
 
 // --- Box and Traits ---
