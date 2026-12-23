@@ -288,6 +288,115 @@ char *instantiate_function(ParserContext *ctx, FunctionInstance instance, Token 
     return mangled;
 }
 
+// The type a value gives the template's parameter `param`, for a struct literal's field or a
+// function's parameter of the type `field`: the value's type for a `T` field, its element for
+// `[T]`, its target for `T*`.
+Type *generic_arg_from_value(Type *field, Type *value, const char *param)
+{
+    Type *given = NULL;
+    if (field && value && type_is_generic_param(field, param))
+    {
+        given = value;
+    }
+    else if (field && value && (field->kind == TYPE_ARRAY || field->kind == TYPE_POINTER) &&
+             value->kind == field->kind && type_is_generic_param(field->inner, param))
+    {
+        given = value->inner;
+    }
+    if (given && given->lifetime_depth != 0)
+    {
+        // Where this value points is not part of the type every use of the instance shares.
+        given = type_clone(given);
+        given->lifetime_depth = 0;
+    }
+    return given;
+}
+
+int instantiate_generic_call(ParserContext *ctx, ASTNode *call)
+{
+    ASTNode *callee = call->call.callee;
+    GenericFuncTemplate *tpl = find_func_template(ctx, callee->var_ref.name);
+    if (!tpl || !tpl->func_node || tpl->generic_param_count != 1 || !tpl->func_node->func.arg_types)
+    {
+        return 0;
+    }
+
+    Type *inferred = NULL;
+    ASTNode *arg = call->call.args;
+    for (int i = 0; i < tpl->func_node->func.count && arg && !inferred; i++, arg = arg->next)
+    {
+        Type *actual = arg->type_info;
+        if (!actual && arg->kind == NODE_EXPR_VAR)
+        {
+            actual = find_symbol_type_info(ctx, arg->var_ref.name);
+        }
+        inferred = generic_arg_from_value(tpl->func_node->func.arg_types[i], actual,
+                                          tpl->generic_params[0]);
+    }
+    if (!inferred)
+    {
+        return 0;
+    }
+
+    FunctionInstance instance = {callee->var_ref.name, xmalloc(sizeof(Type *)), 1};
+    instance.args[0] = inferred;
+    char *mangled = instantiate_function(ctx, instance, call->token);
+    if (!mangled)
+    {
+        return 0;
+    }
+    // The callee is the instance from here on.
+    callee->var_ref.name = mangled;
+    callee->var_ref.instance = instance;
+    FuncSig *sig = find_func(ctx, mangled);
+    if (sig)
+    {
+        call->definition_token = sig->decl_token;
+        call->type_info = sig->ret_type ? sig->ret_type : type_new(TYPE_VOID);
+    }
+    return 1;
+}
+
+int instantiate_struct_literal(ParserContext *ctx, ASTNode *literal, Token token)
+{
+    GenericTemplate *tpl = find_generic_template(ctx, literal->struct_init.struct_name);
+    if (!tpl || !tpl->struct_node || tpl->struct_node->kind != NODE_STRUCT ||
+        tpl->struct_node->strct.generic_param_count == 0)
+    {
+        return 0;
+    }
+
+    Type *inferred = NULL;
+    for (ASTNode *init = literal->struct_init.fields; init && !inferred; init = init->next)
+    {
+        ASTNode *field = tpl->struct_node->strct.fields;
+        while (field && !(field->kind == NODE_FIELD && field->field.name && init->var_decl.name &&
+                          strcmp(field->field.name, init->var_decl.name) == 0))
+        {
+            field = field->next;
+        }
+        if (field && init->var_decl.init_expr)
+        {
+            inferred = generic_arg_from_value(field->type_info, init->var_decl.init_expr->type_info,
+                                              tpl->struct_node->strct.generic_params[0]);
+        }
+    }
+    if (!inferred)
+    {
+        return 0;
+    }
+
+    Type *instance = type_new(TYPE_STRUCT);
+    instance->name = literal->struct_init.struct_name;
+    instance->args = xmalloc(sizeof(Type *));
+    instance->args[0] = inferred;
+    instance->count = 1;
+    instantiate_type(ctx, instance, token);
+    literal->type_info = instance;
+    literal->struct_init.struct_name = type_def_name(instance);
+    return 1;
+}
+
 void register_template(ParserContext *ctx, const char *name, ASTNode *node)
 {
     GenericTemplate *t = xcalloc(1, sizeof(GenericTemplate));

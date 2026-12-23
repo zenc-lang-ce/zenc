@@ -415,7 +415,9 @@ static void copy_children_replacing(ParserContext *ctx, ASTNode *new_node, ASTNo
         }
         else
         {
-            new_node->struct_init.struct_name = type_def_name(literal_type);
+            // Without a type, it names a template (`Box{val: x}`) the typechecker will instantiate.
+            new_node->struct_init.struct_name =
+                literal_type ? type_def_name(literal_type) : n->struct_init.struct_name;
             ASTNode *h = NULL, *t = NULL, *curr = n->struct_init.fields;
             while (curr)
             {
