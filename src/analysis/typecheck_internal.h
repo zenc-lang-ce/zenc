@@ -20,6 +20,11 @@ typedef struct
     int count;
 } SymbolSet;
 
+/**
+ * @brief Makes a call of a generic function, or a literal of a generic struct, one of the instance
+ * its values give when the parser had no type for them (`same(c ? 1.5 : 2.5)`).
+ */
+void resolve_generic_use(TypeChecker *tc, ASTNode *node, int depth);
 int is_expression_invariant(TypeChecker *tc, ASTNode *node, int *val);
 
 // Main dispatch + program-level (defined in typecheck.c)
