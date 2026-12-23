@@ -790,6 +790,10 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
                     node->type_info->lifetime_depth = node->index.array->type_info->lifetime_depth;
                 }
             }
+            else if (pointee_of(t)) // A `string`: its characters.
+            {
+                node->type_info = type_clone(pointee_of(t));
+            }
         }
 
         // Validate index is integer

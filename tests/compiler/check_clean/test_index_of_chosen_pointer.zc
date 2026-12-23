@@ -45,3 +45,32 @@ test "index of a chosen pointer" {
     assert(chosen[1].y == 4.5, "the element of a chosen struct pointer");
     assert(letter == 'i', "text[1] is a char");
 }
+
+struct IndexCell<T> {
+    val: T;
+}
+
+fn same<T>(x: T) -> T {
+    return x;
+}
+
+test "a generic takes the type of the element" {
+    let word = "hello";
+    let c = same(word[1]);
+    assert(c == 'e', "an element of a string");
+    assert(sizeof(c) == 1, "it is a char");
+    let l = IndexCell{val: word[1]};
+    assert(l.val == 'e', "in a struct literal");
+
+    let counts: int[2] = [3, 4];
+    let n: int* = &counts[0];
+    let numbers: f64[2] = [3.5, 4.5];
+    let p: f64* = &numbers[0];
+    let yes = true;
+    assert(same((yes ? n : n)[1]) == 4, "an element of a chosen int*");
+    assert(same((yes ? p : p)[1]) == 4.5, "of a chosen f64*");
+    let q = if yes { p } else { p };
+    assert(same(q[1]) == 4.5, "chosen by an if");
+    let m = match 1 { 1 => p, _ => p };
+    assert(same(m[1]) == 4.5, "chosen by a match");
+}
