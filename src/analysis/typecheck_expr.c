@@ -1795,6 +1795,8 @@ void check_struct_init(TypeChecker *tc, ASTNode *node, int depth)
     }
     RECURSION_GUARD_TOKEN(tc->pctx, node->token, );
 
+    resolve_generic_use(tc, node, depth);
+
     // MISRA: Mark struct type as used
     mark_type_as_used(tc, node->type_info);
     if (tc->pctx->config->misra_mode)

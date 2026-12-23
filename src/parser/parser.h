@@ -1632,6 +1632,16 @@ char *function_instance_name(FunctionInstance instance);
  * @return Its C name, or NULL if `instance.name` is not a generic function.
  */
 char *instantiate_function(ParserContext *ctx, FunctionInstance instance, Token token);
+/** @brief The type `value` gives the generic parameter `param` of a field or parameter `field`. */
+Type *generic_arg_from_value(Type *field, Type *value, const char *param);
+/**
+ * @brief Makes a call of a generic function without type arguments (`same(x)`) a call of the
+ * instance its arguments' types give.
+ * @return Whether it did: not if no argument with a type gives the parameter one.
+ */
+int instantiate_generic_call(ParserContext *ctx, ASTNode *call);
+/** @brief The same for a literal of a generic struct: `Box{val: 5}` is a `Box<int>`. */
+int instantiate_struct_literal(ParserContext *ctx, ASTNode *literal, Token token);
 /** @brief The generic struct or enum template named `name`, or NULL. */
 GenericTemplate *find_generic_template(ParserContext *ctx, const char *name);
 /**

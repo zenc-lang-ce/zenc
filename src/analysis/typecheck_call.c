@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "drop_traits.h"
 #include "typecheck_internal.h"
 #include "../utils/utils.h"
 #include <ctype.h>
@@ -724,8 +725,81 @@ static int receiver_storage_depth(TypeChecker *tc, ASTNode *receiver)
     return tc_storage_depth(tc, receiver);
 }
 
+// Checks `value` for its type alone, to infer a generic parameter from it: the caller checks it
+// again, against the instance, and that check reports and moves.
+static void check_for_type(TypeChecker *tc, ASTNode *value, int depth)
+{
+    if (!value || value->kind == NODE_LAMBDA) // A lambda waits for the type of its parameter.
+    {
+        return;
+    }
+    MoveState *before = tc->pctx->move_state;
+    int prev_rechecking = tc->rechecking;
+    int prev_unreachable = tc->is_unreachable;
+    tc->pctx->move_state = before ? move_state_clone(before) : NULL;
+    tc->rechecking = 1;
+    check_node(tc, value, depth + 1);
+    tc->rechecking = prev_rechecking;
+    tc->is_unreachable = prev_unreachable;
+    if (tc->pctx->move_state)
+    {
+        move_state_free(tc->pctx->move_state);
+    }
+    tc->pctx->move_state = before;
+}
+
+void resolve_generic_use(TypeChecker *tc, ASTNode *node, int depth)
+{
+    ParserContext *ctx = tc->pctx;
+    int is_call = node->kind == NODE_EXPR_CALL;
+    if (is_call)
+    {
+        ASTNode *callee = node->call.callee;
+        if (!callee || callee->kind != NODE_EXPR_VAR || tc_lookup(tc, callee->var_ref.name) ||
+            find_func(ctx, callee->var_ref.name) || !find_func_template(ctx, callee->var_ref.name))
+        {
+            return;
+        }
+        for (ASTNode *arg = node->call.args; arg; arg = arg->next)
+        {
+            check_for_type(tc, arg, depth);
+        }
+    }
+    else
+    {
+        if (node->type_info || !find_generic_template(ctx, node->struct_init.struct_name))
+        {
+            return;
+        }
+        for (ASTNode *field = node->struct_init.fields; field; field = field->next)
+        {
+            check_for_type(tc, field->var_decl.init_expr, depth);
+        }
+    }
+
+    // Every declaration has been read: the types the instance names are made at once.
+    ASTNode *structs_before = ctx->instantiated_structs;
+    int prev_read = ctx->declarations_read;
+    ctx->declarations_read = 1;
+    if (is_call)
+    {
+        instantiate_generic_call(ctx, node);
+    }
+    else
+    {
+        instantiate_struct_literal(ctx, node, node->token);
+    }
+    ctx->declarations_read = prev_read;
+    if (ctx->instantiated_structs != structs_before)
+    {
+        propagate_drop_traits(ctx);
+    }
+}
+
 void check_expr_call(TypeChecker *tc, ASTNode *node, int depth)
 {
+    resolve_generic_use(tc, node, depth);
+
     int prev_callee = tc->is_callee;
     tc->is_callee = node->call.callee && node->call.callee->kind == NODE_EXPR_VAR;
     check_node(tc, node->call.callee, depth + 1);
