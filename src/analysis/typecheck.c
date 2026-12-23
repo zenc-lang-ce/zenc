@@ -151,6 +151,20 @@ void resolve_member_method(TypeChecker *tc, ASTNode *member, int replaces_field)
     }
 }
 
+// The type of the expression a branch of an `if` ends with, or NULL.
+static Type *branch_value_type(ASTNode *branch)
+{
+    if (branch && branch->kind == NODE_BLOCK)
+    {
+        branch = branch->block.statements;
+        while (branch && branch->next)
+        {
+            branch = branch->next;
+        }
+    }
+    return branch ? branch->type_info : NULL;
+}
+
 // Type of the `index`-th of `count` bindings of a match case, read from the
 // payload of the variant the pattern names. NULL when it cannot be told (not an
 // enum, unknown variant, unresolved generic): the caller keeps UNSAFE_ANY.
@@ -515,6 +529,14 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         }
 
         tc->is_unreachable = then_unreachable && else_unreachable;
+
+        // Used as a value, it has the type both branches end with.
+        Type *then_type = branch_value_type(node->if_stmt.then_body);
+        Type *else_type = branch_value_type(node->if_stmt.else_body);
+        if (then_type && else_type && type_eq(then_type, else_type))
+        {
+            node->type_info = then_type;
+        }
         break;
     }
     case NODE_MATCH:

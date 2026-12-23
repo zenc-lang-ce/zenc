@@ -1,0 +1,84 @@
+// compiler/check_clean: the parameter of a generic comes from a value whose type only the
+// typechecker knows, as that of a ternary.
+
+struct Cell<T> {
+    val: T;
+}
+
+impl Cell<T> {
+    fn of(v: T) -> Cell<T> {
+        let yes = true;
+        return Cell{val: yes ? v : v};
+    }
+}
+
+struct Counted {
+    drops: int*;
+}
+
+impl Drop for Counted {
+    fn drop(self) {
+        *self.drops += 1;
+    }
+}
+
+fn same<T>(x: T) -> T {
+    return x;
+}
+
+fn first<T>(p: T*) -> T {
+    return p[0];
+}
+
+fn second<T>(x: T, y: T) -> T {
+    let yes = false;
+    return same(yes ? x : y);
+}
+
+fn hold<T>(x: T) -> Cell<T> {
+    return Cell<T>{val: x};
+}
+
+test "a generic call takes the type of a chosen value" {
+    let yes = true;
+    assert(same(yes ? 1.5 : 2.5) == 1.5, "a ternary");
+    let a = if yes { 1.5 } else { 2.5 };
+    assert(same(a) == 1.5, "a variable from an if");
+    assert(same(same(yes ? 4.5 : 1.0)) == 4.5, "a call in a call");
+    let numbers: f64[2] = [3.5, 4.5];
+    let p: f64* = &numbers[0];
+    assert(first(yes ? p : p) == 3.5, "T from a T*");
+    assert(second(yes ? 0.5 : 0.0, 9.25) == 9.25, "in the body of an instance");
+}
+
+test "a generic struct takes the type of a chosen value" {
+    let yes = true;
+    let c = Cell{val: yes ? 6.5 : 1.0};
+    assert(c.val == 6.5, "a literal");
+    assert(Cell<f64>::of(1.75).val == 1.75, "in an impl");
+    assert(hold(yes ? 2.5 : 0.0).val == 2.5, "a struct only the instance names");
+}
+
+test "a value held in a new instance is dropped once" {
+    let drops = 0;
+    {
+        let yes = true;
+        let h = hold(if yes { Counted{drops: &drops} } else { Counted{drops: &drops} });
+        assert(h.val.drops == &drops, "held");
+        assert(drops == 0, "not dropped yet");
+    }
+    assert(drops == 1, "dropped once");
+}
+
+let shared = 5;
+
+fn chosen_global(yes: bool) -> int* {
+    return same(yes ? &shared : &shared);
+}
+
+test "an instance made for a local's address serves others" {
+    let n = 3;
+    let yes = true;
+    assert(*same(yes ? &n : &n) == 3, "a local");
+    assert(*chosen_global(true) == 5, "a global, returned");
+}
