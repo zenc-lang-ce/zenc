@@ -1804,12 +1804,14 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
                 if (type_eq(lhs->type_info, rhs->type_info) ||
                     check_opaque_alias_compat(ctx, lhs->type_info, rhs->type_info))
                 {
-                    // type_eq takes any two integers as equal: the result is the one C
-                    // computes in.
-                    bin->type_info =
-                        (is_integer_type(lhs->type_info) && is_integer_type(rhs->type_info))
-                            ? integer_operation_type(lhs, rhs)
-                            : lhs->type_info;
+                    // Two numbers pass, of any types: the result is the one C computes in. An
+                    // assignment has the type of its place.
+                    int is_arithmetic = operator_class(bin->binary.op) == OPERATOR_ARITHMETIC;
+                    int integers =
+                        is_integer_type(lhs->type_info) && is_integer_type(rhs->type_info);
+                    bin->type_info = is_arithmetic ? arithmetic_operation_type(lhs, rhs)
+                                     : integers    ? integer_operation_type(lhs, rhs)
+                                                   : lhs->type_info;
                 }
                 else
                 {
@@ -1878,67 +1880,20 @@ static ASTNode *parse_expr_prec_impl(ParserContext *ctx, Lexer *l, Precedence mi
 
                         if (!is_null_assign)
                         {
-                            // Check for arithmetic promotion (Int * Float, etc)
-                            int lhs_is_num = is_integer_type(lhs->type_info) ||
-                                             lhs->type_info->kind == TYPE_F32 ||
-                                             lhs->type_info->kind == TYPE_F64;
-                            int rhs_is_num = is_integer_type(rhs->type_info) ||
-                                             rhs->type_info->kind == TYPE_F32 ||
-                                             rhs->type_info->kind == TYPE_F64;
+                            char msg[MAX_SHORT_MSG_LEN];
+                            snprintf(msg, sizeof(msg),
+                                     "Type mismatch in binary operation '%s'", /* safe */
+                                     operator_spelling(bin->binary.op));
 
-                            int valid_arith = 0;
-                            if (lhs_is_num && rhs_is_num)
-                            {
-                                if (bin->binary.op == OP_ADD || bin->binary.op == OP_SUB ||
-                                    bin->binary.op == OP_MUL || bin->binary.op == OP_DIV)
-                                {
-                                    valid_arith = 1;
-                                    // Result is the float type if one is float
-                                    if (lhs->type_info->kind == TYPE_F64 ||
-                                        rhs->type_info->kind == TYPE_F64)
-                                    {
-                                        bin->type_info = lhs->type_info->kind == TYPE_F64
-                                                             ? lhs->type_info
-                                                             : rhs->type_info;
-                                    }
-                                    else if (lhs->type_info->kind == TYPE_F32 ||
-                                             rhs->type_info->kind == TYPE_F32)
-                                    {
-                                        // Pick the float type. If both float, pick lhs.
-                                        if (lhs->type_info->kind == TYPE_F32)
-                                        {
-                                            bin->type_info = lhs->type_info;
-                                        }
-                                        else
-                                        {
-                                            bin->type_info = rhs->type_info;
-                                        }
-                                    }
-                                    else
-                                    {
-                                        bin->type_info = integer_operation_type(lhs, rhs);
-                                    }
-                                }
-                            }
+                            char suggestion[MAX_MANGLED_NAME_LEN];
+                            snprintf(suggestion, sizeof(suggestion),
+                                     "Left operand has type '%s', right operand has type '%s'\n "
+                                     "  = "
+                                     "note: Consider casting one operand to match the other",
+                                     zen_c_type_spelling(ctx, lhs->type_info),
+                                     zen_c_type_spelling(ctx, rhs->type_info));
 
-                            if (!valid_arith)
-                            {
-                                char msg[MAX_SHORT_MSG_LEN];
-                                snprintf(msg, sizeof(msg),
-                                         "Type mismatch in binary operation '%s'", /* safe */
-                                         operator_spelling(bin->binary.op));
-
-                                char suggestion[MAX_MANGLED_NAME_LEN];
-                                snprintf(
-                                    suggestion, sizeof(suggestion),
-                                    "Left operand has type '%s', right operand has type '%s'\n "
-                                    "  = "
-                                    "note: Consider casting one operand to match the other",
-                                    zen_c_type_spelling(ctx, lhs->type_info),
-                                    zen_c_type_spelling(ctx, rhs->type_info));
-
-                                zpanic_with_suggestion(op, msg, suggestion);
-                            }
+                            zpanic_with_suggestion(op, msg, suggestion);
                         }
                     }
                 }

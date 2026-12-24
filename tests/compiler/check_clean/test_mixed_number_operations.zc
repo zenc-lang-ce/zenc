@@ -1,0 +1,77 @@
+// An operation on numbers has the type C computes in, whichever side the float is on: the
+// integer on the left made the result an integer, and the value lost its fraction.
+
+alias Meters = f32;
+opaque alias Seconds = f64;
+
+struct Sample {
+    count: int;
+    scale: f64;
+}
+
+fn same<T>(x: T) -> T {
+    return x;
+}
+
+test "an integer with a float is a float, on either side" {
+    let len: f32 = 4.0;
+    let wide: f64 = 4.0;
+    let n = 1;
+    let byte: u8 = 1;
+    let size: usize = 1;
+    let a = 1 / len;
+    let b = n / len;
+    let c = byte / wide;
+    let d = size / wide;
+    let e = n + 1.5;
+    let f = n * 0.5f;
+    let g = len / n;
+    assert(a == 0.25, "a literal by an f32");
+    assert(sizeof(a) == 4, "it is an f32");
+    assert(b == 0.25, "an int by an f32");
+    assert(c == 0.25, "a u8 by an f64");
+    assert(sizeof(c) == 8, "it is an f64");
+    assert(d == 0.25, "a usize by an f64");
+    assert(e == 2.5, "an int and a float literal");
+    assert(f == 0.5, "an int and an f32 literal");
+    assert(g == 4.0, "a float by an int");
+}
+
+test "an f32 with an f64 is an f64" {
+    let single: f32 = 1.0;
+    let tiny: f64 = 0.000000001;
+    let sum = single + tiny;
+    assert(sum > 1.0, "the f64 keeps its digits");
+    assert(sizeof(sum) == 8, "it is an f64");
+    let half = single * 0.5;
+    assert(sizeof(half) == 4, "a constant without a suffix adapts to the f32");
+    let less = single * -(0.5 + 0.25);
+    assert(sizeof(less) == 4, "so does an expression of them");
+}
+
+test "in what takes the type of the operation" {
+    let s = Sample{count: 1, scale: 4.0};
+    let ratio = s.count / s.scale;
+    assert(ratio == 0.25, "fields");
+    assert(same(1 / s.scale) == 0.25, "the argument of a generic");
+    let m: Meters = 4.0;
+    let per = 1 / m;
+    assert(per == 0.25, "an alias");
+    let t: Seconds = 4.0;
+    let rate = 1 / t;
+    assert(rate == 0.25, "an opaque alias, in its file");
+    let nested = (1 + s.count) / (2 * s.scale);
+    assert(nested == 0.25, "nested operations");
+}
+
+test "a ternary of an integer and a float" {
+    let len: f32 = 1.5;
+    let yes = true;
+    let a = yes ? len : 0;
+    let b = yes ? 0 : len;
+    let c: f32 = !yes ? 0 : len;
+    assert(a == 1.5, "the float first");
+    assert(b == 0.0, "the integer first");
+    assert(sizeof(b) == 4, "it is an f32");
+    assert(c == 1.5, "with its type written");
+}

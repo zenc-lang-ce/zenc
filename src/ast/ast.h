@@ -993,6 +993,17 @@ Type *common_integer_type(Type *a, Type *b);
  * literal without a suffix (`b & 15` with a u8 `b` is a u8), common_integer_type otherwise.
  */
 Type *integer_operation_type(struct ASTNode *left, struct ASTNode *right);
+/**
+ * @brief Whether `node` is made only of literals without a suffix, under operators, and `target`
+ * can hold it: it then takes that type.
+ */
+int is_untyped_constant(struct ASTNode *node, Type *target);
+/**
+ * @brief The type of an arithmetic operation on two operands, the one C computes in: with a float
+ * operand, that float type (an `f64` over an `f32`), on either side; integer_operation_type for
+ * two integers. An `f32` with a constant without a suffix on its right (`x * 0.5`) is an `f32`.
+ */
+Type *arithmetic_operation_type(struct ASTNode *left, struct ASTNode *right);
 int is_signed_type(Type *t);
 int is_boolean_type(Type *t);
 int is_float_type(Type *t);
