@@ -126,24 +126,17 @@ ASTNode *parse_primary(ParserContext *ctx, Lexer *l)
     return parse_primary_impl(ctx, l);
 }
 
-// The type a struct literal's field gives the template's parameter `param`: the value's
-// type for a `T` field, its element for `[T]`, its target for `T*`.
-static Type *generic_arg_from_value(Type *field, Type *value, const char *param)
+// Whether a value of the struct literal has no type until the typechecker gives it one.
+static int has_untyped_field(ASTNode *literal)
 {
-    if (!field || !value)
+    for (ASTNode *field = literal->struct_init.fields; field; field = field->next)
     {
-        return NULL;
+        if (field->var_decl.init_expr && !field->var_decl.init_expr->type_info)
+        {
+            return 1;
+        }
     }
-    if (type_is_generic_param(field, param))
-    {
-        return value;
-    }
-    if ((field->kind == TYPE_ARRAY || field->kind == TYPE_POINTER) && value->kind == field->kind &&
-        type_is_generic_param(field->inner, param))
-    {
-        return value->inner;
-    }
-    return NULL;
+    return 0;
 }
 
 // Whether `.` comes next and, with what follows it, names a variant of the enum `name`, as
@@ -1038,36 +1031,19 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
                     }
                 }
 
-                // `Box{val: 5}` names the instance its fields give the parameter: `Box<int>`.
-                GenericTemplate *gtpl = generic_type ? NULL : find_generic_template(ctx, acc);
-                if (gtpl && gtpl->struct_node && gtpl->struct_node->kind == NODE_STRUCT &&
-                    gtpl->struct_node->strct.generic_param_count > 0)
+                // `Box{val: 5}` names the instance its fields give the parameter: `Box<int>`. If a
+                // field has no type yet, this is left to the typechecker, and the literal has no
+                // type. In an impl of `Box<T>`, `Box{...}` can also be the impl's own type.
+                node->struct_init.struct_name = acc;
+                if (!generic_type)
                 {
-                    const char *param = gtpl->struct_node->strct.generic_params[0];
-                    Type *inferred = NULL;
-                    for (ASTNode *init = head; init && !inferred; init = init->next)
+                    int in_own_impl = ctx->current_impl_target && ctx->current_impl_target->name &&
+                                      strcmp(ctx->current_impl_target->name, acc) == 0;
+                    if (instantiate_struct_literal(ctx, node, lexer_peek(l)) ||
+                        (!in_own_impl && find_generic_template(ctx, acc) &&
+                         has_untyped_field(node)))
                     {
-                        ASTNode *field = gtpl->struct_node->strct.fields;
-                        while (field && !(field->kind == NODE_FIELD && field->field.name &&
-                                          init->var_decl.name &&
-                                          strcmp(field->field.name, init->var_decl.name) == 0))
-                        {
-                            field = field->next;
-                        }
-                        if (field && init->var_decl.init_expr)
-                        {
-                            inferred = generic_arg_from_value(
-                                field->type_info, init->var_decl.init_expr->type_info, param);
-                        }
-                    }
-                    if (inferred)
-                    {
-                        generic_type = type_new(TYPE_STRUCT);
-                        generic_type->name = acc;
-                        generic_type->args = xmalloc(sizeof(Type *));
-                        generic_type->args[0] = inferred;
-                        generic_type->count = 1;
-                        instantiate_type(ctx, generic_type, lexer_peek(l));
+                        return node;
                     }
                 }
 
@@ -1295,88 +1271,8 @@ ASTNode *parse_primary_impl(ParserContext *ctx, Lexer *l)
             node->call.count = args_provided;
             node->definition_token = member_declaration;
 
-            GenericFuncTemplate *tpl = find_func_template(ctx, acc);
-            if (tpl && tpl->func_node && args_provided > 0 && head)
-            {
-                Type *inferred_type = NULL;
-                ASTNode *func_node = tpl->func_node;
-                char *gen_param = tpl->generic_param_count == 1 ? tpl->generic_params[0] : NULL;
-
-                if (func_node->func.arg_types && gen_param)
-                {
-                    ASTNode *actual_arg = head;
-                    for (int i = 0; i < func_node->func.count && actual_arg; i++)
-                    {
-                        Type *formal = func_node->func.arg_types[i];
-                        if (!formal)
-                        {
-                            actual_arg = actual_arg->next;
-                            continue;
-                        }
-
-                        Type *actual_type = actual_arg->type_info;
-                        if (!actual_type && actual_arg->kind == NODE_EXPR_VAR)
-                        {
-                            actual_type = find_symbol_type_info(ctx, actual_arg->var_ref.name);
-                        }
-                        if (!actual_type)
-                        {
-                            actual_arg = actual_arg->next;
-                            continue;
-                        }
-
-                        if (type_is_generic_param(formal, gen_param))
-                        {
-                            inferred_type = actual_type;
-                            break;
-                        }
-
-                        if (formal->kind == TYPE_ARRAY &&
-                            type_is_generic_param(formal->inner, gen_param))
-                        {
-                            if (actual_type->kind == TYPE_ARRAY && actual_type->inner)
-                            {
-                                inferred_type = actual_type->inner;
-                            }
-                            break;
-                        }
-
-                        if (formal->kind == TYPE_POINTER &&
-                            type_is_generic_param(formal->inner, gen_param))
-                        {
-                            if (actual_type->kind == TYPE_POINTER && actual_type->inner)
-                            {
-                                inferred_type = actual_type->inner;
-                            }
-                            break;
-                        }
-
-                        actual_arg = actual_arg->next;
-                    }
-                }
-
-                if (inferred_type)
-                {
-                    FunctionInstance inferred = {acc, xmalloc(sizeof(Type *)), 1};
-                    inferred.args[0] = inferred_type;
-                    char *mangled = instantiate_function(ctx, inferred, t);
-                    if (mangled)
-                    {
-                        // Rewrite the callee to point to the instantiated function
-                        callee->var_ref.name = mangled;
-                        callee->var_ref.instance = inferred;
-
-                        // Update type info from the newly registered FuncSig
-                        FuncSig *inst_sig = find_func(ctx, mangled);
-                        if (inst_sig)
-                        {
-                            node->definition_token = inst_sig->decl_token;
-                            node->type_info =
-                                inst_sig->ret_type ? inst_sig->ret_type : type_new(TYPE_VOID);
-                        }
-                    }
-                }
-            }
+            // An argument without a type yet leaves this to the typechecker.
+            instantiate_generic_call(ctx, node);
             // Fall through to Postfix
         }
         else

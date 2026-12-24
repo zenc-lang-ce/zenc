@@ -151,6 +151,41 @@ void resolve_member_method(TypeChecker *tc, ASTNode *member, int replaces_field)
     }
 }
 
+// What a branch of an `if` or an arm of a `match` ends with, or NULL.
+static ASTNode *branch_value(ASTNode *branch)
+{
+    if (branch && branch->kind == NODE_BLOCK)
+    {
+        branch = branch->block.statements;
+        while (branch && branch->next)
+        {
+            branch = branch->next;
+        }
+    }
+    return branch;
+}
+
+static int is_number(Type *t)
+{
+    Type *resolved = resolve_alias(t);
+    return is_integer_type(resolved) || is_float_type(resolved);
+}
+
+// The type of a value that is either `a` or `b`: for two numbers the one C computes in, as for
+// the branches of a ternary, and otherwise the type both have. NULL when they have none in common.
+static Type *either_value_type(ASTNode *a, ASTNode *b)
+{
+    if (!a || !b || !a->type_info || !b->type_info)
+    {
+        return NULL;
+    }
+    if (is_number(a->type_info) && is_number(b->type_info))
+    {
+        return arithmetic_operation_type(a, b);
+    }
+    return type_eq(a->type_info, b->type_info) ? a->type_info : NULL;
+}
+
 // Type of the `index`-th of `count` bindings of a match case, read from the
 // payload of the variant the pattern names. NULL when it cannot be told (not an
 // enum, unknown variant, unresolved generic): the caller keeps UNSAFE_ANY.
@@ -515,6 +550,14 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
         }
 
         tc->is_unreachable = then_unreachable && else_unreachable;
+
+        // Used as a value, it has the type of the values its branches end with.
+        Type *value_type = either_value_type(branch_value(node->if_stmt.then_body),
+                                             branch_value(node->if_stmt.else_body));
+        if (value_type)
+        {
+            node->type_info = value_type;
+        }
         break;
     }
     case NODE_MATCH:
@@ -655,16 +698,27 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
 
             tc->is_unreachable = all_unreachable;
         }
-        // Used as a value, a match has the type of its first arm that gives one (an arm can
-        // also leave with `return`, or be a block of statements).
-        for (ASTNode *mcase = node->match_stmt.cases; mcase && !node->type_info;
-             mcase = mcase->next)
+        // Used as a value, a match has the type of the values of its arms (an arm can also leave
+        // with `return`, or be a block of statements), or of the first when they have none in
+        // common.
+        if (!node->type_info)
         {
-            Type *arm = mcase->match_case.body ? mcase->match_case.body->type_info : NULL;
-            if (arm && arm->kind != TYPE_VOID && arm->kind != TYPE_UNKNOWN)
+            ASTNode *value = NULL;
+            for (ASTNode *mcase = node->match_stmt.cases; mcase; mcase = mcase->next)
             {
-                node->type_info = arm;
+                ASTNode *arm = branch_value(mcase->match_case.body);
+                if (!arm || !arm->type_info || arm->type_info->kind == TYPE_VOID ||
+                    arm->type_info->kind == TYPE_UNKNOWN)
+                {
+                    continue;
+                }
+                if (!value || (either_value_type(value, arm) == arm->type_info &&
+                               value->type_info != arm->type_info))
+                {
+                    value = arm;
+                }
             }
+            node->type_info = value ? value->type_info : NULL;
         }
         break;
     case NODE_STRUCT:
@@ -1103,14 +1157,16 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
             Type *t2 = node->ternary.false_expr->type_info;
             if (t1 && t2)
             {
-                // The type of both branches: for integers, the one C computes in. The other
+                // The type of both branches: for numbers, the one C computes in. The other
                 // branch must convert to it (check_type_compatibility reports it if not).
                 Type *result =
-                    (is_integer_type(t1) && is_integer_type(t2))
-                        ? integer_operation_type(node->ternary.true_expr, node->ternary.false_expr)
-                        : t1;
-                Type *other = (result == t1) ? t2 : t1;
-                if (check_type_compatibility(tc, result, other, node->token, NULL, 0))
+                    arithmetic_operation_type(node->ternary.true_expr, node->ternary.false_expr);
+                ASTNode *other =
+                    (result == t1) ? node->ternary.false_expr : node->ternary.true_expr;
+                // A number is checked with its value: the `0` of `c ? x : 0` is exact in any float.
+                Type *number = resolve_alias(result);
+                ASTNode *value = (is_integer_type(number) || is_float_type(number)) ? other : NULL;
+                if (check_type_compatibility(tc, result, other->type_info, node->token, value, 0))
                 {
                     node->type_info = result;
                 }

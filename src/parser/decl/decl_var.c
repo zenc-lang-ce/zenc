@@ -107,12 +107,6 @@ static ASTNode *read_var_value(ParserContext *ctx, Lexer *l, char **type_io, Typ
             zpanic_at(init->token, "Slice Node has NO Type Info!");
             return NULL;
         }
-        else if (init->kind == NODE_EXPR_STRUCT_INIT)
-        {
-            type = xstrdup(init->struct_init.struct_name);
-            type_obj = type_new(TYPE_STRUCT);
-            type_obj->name = xstrdup(type);
-        }
     }
     *type_io = type;
     *type_obj_io = type_obj;

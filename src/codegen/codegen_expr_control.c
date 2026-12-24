@@ -44,9 +44,12 @@ void handle_if_expr(ParserContext *ctx, ASTNode *node)
     }
 
     // By its type when it is known: __typeof__ of a string literal is an array, not assignable
-    if (then_result && has_c_spelling(then_result->type_info))
+    Type *value_type = has_c_spelling(node->type_info) ? node->type_info
+                       : then_result                   ? then_result->type_info
+                                                       : NULL;
+    if (has_c_spelling(value_type))
     {
-        emit_c_decl(ctx, then_result->type_info, "_ifval");
+        emit_c_decl(ctx, value_type, "_ifval");
         EMIT(ctx, "; ");
     }
     else if (then_result)
