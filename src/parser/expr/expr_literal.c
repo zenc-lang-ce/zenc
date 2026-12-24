@@ -6,6 +6,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <stdio.h>
+#include <float.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -613,6 +614,13 @@ ASTNode *parse_float_literal(Token t)
         if (strcmp(endptr, "f") == 0 || strcmp(endptr, "F") == 0)
         {
             node->type_info->kind = TYPE_F32;
+            // The f32 nearest to what is written, not to its f64. One too large for an f32 stays
+            // as written: C makes it infinity.
+            float nearest = strtof(s, NULL);
+            if (nearest <= FLT_MAX)
+            {
+                node->literal.float_val = (double)nearest;
+            }
         }
     }
 

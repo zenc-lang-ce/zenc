@@ -71,12 +71,14 @@ static void codegen_literal_expr(ParserContext *ctx, ASTNode *node)
     else if (node->literal.kind == LITERAL_FLOAT)
     {
         char buf[64];
-        snprintf(buf, sizeof(buf), "%.17g", node->literal.float_val);
+        // An f32 (`0.1f`) is written as one: without its suffix, C computes in double.
+        int is_f32 = node->type_info && node->type_info->kind == TYPE_F32;
+        snprintf(buf, sizeof(buf), is_f32 ? "%.9g" : "%.17g", node->literal.float_val);
         if (!strchr(buf, '.') && !strchr(buf, 'e') && !strchr(buf, 'E'))
         {
             strcat(buf, ".0");
         }
-        EMIT(ctx, "%s", buf);
+        EMIT(ctx, is_f32 ? "%sf" : "%s", buf);
     }
     else if (node->literal.kind == LITERAL_BOOL)
     {
