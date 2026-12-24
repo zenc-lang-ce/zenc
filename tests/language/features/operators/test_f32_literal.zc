@@ -1,0 +1,34 @@
+// A literal with the suffix `f` is an f32 in the operation it is in, as in C: it was written
+// without the suffix, so an operation of f32 values was computed in double.
+
+def TENTH = 0.1f;
+def SUM = 0.1f + 0.2f;
+
+fn scale(x: f32) -> f32 {
+    return x * 0.1f + 0.3f;
+}
+
+fn scale_with_casts(x: f32) -> f32 {
+    return x * (f32)0.1 + (f32)0.3;
+}
+
+test "an operation of f32 literals is computed in f32" {
+    let different = 0;
+    for i in 1..1000 {
+        let x = (f32)i * 0.37f;
+        if scale(x) != scale_with_casts(x) {
+            different += 1;
+        }
+    }
+    assert(different == 0, "0.1f is (f32)0.1");
+}
+
+test "the value of an f32 literal is that of an f32" {
+    let as_double: f64 = 0.1f;
+    let tenth: f32 = 0.1;
+    assert(as_double != 0.1, "0.1f is not the f64 0.1");
+    assert(as_double == (f64)tenth, "it is the f32 nearest to 0.1");
+    assert((f64)TENTH == (f64)tenth, "a constant");
+    assert((f64)SUM == (f64)(tenth + (f32)0.2), "a constant of an operation");
+    assert(16777217.0f == 16777216.0f, "an f32 has 24 bits");
+}
