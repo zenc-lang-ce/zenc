@@ -775,19 +775,8 @@ void check_expr_binary(TypeChecker *tc, ASTNode *node, int depth)
                 // Result type: Only infer if not already set by context
                 if (!node->type_info)
                 {
-                    if (is_float_type(left_type) || is_float_type(right_type))
-                    {
-                        node->type_info = type_new(TYPE_F64);
-                    }
-                    else if (is_integer_type(left_type) && is_integer_type(right_type))
-                    {
-                        node->type_info =
-                            integer_operation_type(node->binary.left, node->binary.right);
-                    }
-                    else
-                    {
-                        node->type_info = left_type;
-                    }
+                    node->type_info =
+                        arithmetic_operation_type(node->binary.left, node->binary.right);
                 }
             }
         }
@@ -1065,47 +1054,6 @@ static void view_array_as_slice(ASTNode *node, Type *slice)
     ASTNode *array = ast_turn_into(node, NODE_EXPR_CAST);
     node->cast.expr = array;
     node->type_info = slice;
-}
-
-// Whether the operator `op` makes a constant that a `target` can hold: arithmetic for any number,
-// bitwise operators and shifts for an integer.
-static int is_constant_operator(OperatorKind op, Type *target)
-{
-    OperatorClass c = operator_class(op);
-    if (c == OPERATOR_ARITHMETIC)
-    {
-        return 1;
-    }
-    return (c == OPERATOR_BITWISE || c == OPERATOR_SHIFT) && is_integer_type(target);
-}
-
-// Whether `node` is made only of untyped literals (`5`, `0.5`) under arithmetic and bitwise
-// operators, and `target` can hold it: an integer literal any integer or float type, a float
-// literal any float type.
-static int is_untyped_constant(ASTNode *node, Type *target)
-{
-    switch (node->kind)
-    {
-    case NODE_EXPR_LITERAL:
-        if (!node->literal.is_untyped)
-        {
-            return 0;
-        }
-        if (node->literal.kind == LITERAL_INT)
-        {
-            return is_integer_type(target) || is_float_type(target);
-        }
-        return node->literal.kind == LITERAL_FLOAT && is_float_type(target);
-    case NODE_EXPR_UNARY:
-        return is_constant_operator(node->unary.op, target) &&
-               is_untyped_constant(node->unary.operand, target);
-    case NODE_EXPR_BINARY:
-        return is_constant_operator(node->binary.op, target) &&
-               is_untyped_constant(node->binary.left, target) &&
-               is_untyped_constant(node->binary.right, target);
-    default:
-        return 0;
-    }
 }
 
 // The array literal `literal` takes its type from `expected`, the type it was found to fit: the

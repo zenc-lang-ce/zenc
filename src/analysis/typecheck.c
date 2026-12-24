@@ -1103,14 +1103,16 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
             Type *t2 = node->ternary.false_expr->type_info;
             if (t1 && t2)
             {
-                // The type of both branches: for integers, the one C computes in. The other
+                // The type of both branches: for numbers, the one C computes in. The other
                 // branch must convert to it (check_type_compatibility reports it if not).
                 Type *result =
-                    (is_integer_type(t1) && is_integer_type(t2))
-                        ? integer_operation_type(node->ternary.true_expr, node->ternary.false_expr)
-                        : t1;
-                Type *other = (result == t1) ? t2 : t1;
-                if (check_type_compatibility(tc, result, other, node->token, NULL, 0))
+                    arithmetic_operation_type(node->ternary.true_expr, node->ternary.false_expr);
+                ASTNode *other =
+                    (result == t1) ? node->ternary.false_expr : node->ternary.true_expr;
+                // A number is checked with its value: the `0` of `c ? x : 0` is exact in any float.
+                Type *number = resolve_alias(result);
+                ASTNode *value = (is_integer_type(number) || is_float_type(number)) ? other : NULL;
+                if (check_type_compatibility(tc, result, other->type_info, node->token, value, 0))
                 {
                     node->type_info = result;
                 }
