@@ -899,6 +899,72 @@ Type *integer_operation_type(ASTNode *left, ASTNode *right)
     return common_integer_type(left->type_info, right->type_info);
 }
 
+// Whether the operator `op` makes a constant that a `target` can hold: arithmetic for any number,
+// bitwise operators and shifts for an integer.
+static int is_constant_operator(OperatorKind op, Type *target)
+{
+    OperatorClass c = operator_class(op);
+    if (c == OPERATOR_ARITHMETIC)
+    {
+        return 1;
+    }
+    return (c == OPERATOR_BITWISE || c == OPERATOR_SHIFT) && is_integer_type(target);
+}
+
+// Whether `node` is made only of untyped literals (`5`, `0.5`) under arithmetic and bitwise
+// operators, and `target` can hold it: an integer literal any integer or float type, a float
+// literal any float type.
+int is_untyped_constant(ASTNode *node, Type *target)
+{
+    switch (node->kind)
+    {
+    case NODE_EXPR_LITERAL:
+        if (!node->literal.is_untyped)
+        {
+            return 0;
+        }
+        if (node->literal.kind == LITERAL_INT)
+        {
+            return is_integer_type(target) || is_float_type(target);
+        }
+        return node->literal.kind == LITERAL_FLOAT && is_float_type(target);
+    case NODE_EXPR_UNARY:
+        return is_constant_operator(node->unary.op, target) &&
+               is_untyped_constant(node->unary.operand, target);
+    case NODE_EXPR_BINARY:
+        return is_constant_operator(node->binary.op, target) &&
+               is_untyped_constant(node->binary.left, target) &&
+               is_untyped_constant(node->binary.right, target);
+    default:
+        return 0;
+    }
+}
+
+Type *arithmetic_operation_type(ASTNode *left, ASTNode *right)
+{
+    Type *left_number = resolve_alias(left->type_info);
+    Type *right_number = resolve_alias(right->type_info);
+    int left_float = is_float_type(left_number);
+    int right_float = is_float_type(right_number);
+    if ((!left_float && !is_integer_type(left_number)) ||
+        (!right_float && !is_integer_type(right_number)))
+    {
+        return left->type_info; // Not two numbers: a vector, an unknown type.
+    }
+    if (!left_float && !right_float)
+    {
+        return integer_operation_type(left, right);
+    }
+    if (!left_float)
+    {
+        return right->type_info;
+    }
+    // `x * 0.5` of an f32 is an f32: a constant without a suffix adapts to it.
+    int widens = left_number->kind == TYPE_F32 && right_number->kind == TYPE_F64 &&
+                 !is_untyped_constant(right, left->type_info);
+    return widens ? right->type_info : left->type_info;
+}
+
 int is_signed_type(Type *t)
 {
     const IntegerKind *facts = integer_facts(t);
