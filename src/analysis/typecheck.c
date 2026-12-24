@@ -151,8 +151,8 @@ void resolve_member_method(TypeChecker *tc, ASTNode *member, int replaces_field)
     }
 }
 
-// The type of the expression a branch of an `if` ends with, or NULL.
-static Type *branch_value_type(ASTNode *branch)
+// What a branch of an `if` or an arm of a `match` ends with, or NULL.
+static ASTNode *branch_value(ASTNode *branch)
 {
     if (branch && branch->kind == NODE_BLOCK)
     {
@@ -162,7 +162,28 @@ static Type *branch_value_type(ASTNode *branch)
             branch = branch->next;
         }
     }
-    return branch ? branch->type_info : NULL;
+    return branch;
+}
+
+static int is_number(Type *t)
+{
+    Type *resolved = resolve_alias(t);
+    return is_integer_type(resolved) || is_float_type(resolved);
+}
+
+// The type of a value that is either `a` or `b`: for two numbers the one C computes in, as for
+// the branches of a ternary, and otherwise the type both have. NULL when they have none in common.
+static Type *either_value_type(ASTNode *a, ASTNode *b)
+{
+    if (!a || !b || !a->type_info || !b->type_info)
+    {
+        return NULL;
+    }
+    if (is_number(a->type_info) && is_number(b->type_info))
+    {
+        return arithmetic_operation_type(a, b);
+    }
+    return type_eq(a->type_info, b->type_info) ? a->type_info : NULL;
 }
 
 // Type of the `index`-th of `count` bindings of a match case, read from the
@@ -530,12 +551,12 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
 
         tc->is_unreachable = then_unreachable && else_unreachable;
 
-        // Used as a value, it has the type both branches end with.
-        Type *then_type = branch_value_type(node->if_stmt.then_body);
-        Type *else_type = branch_value_type(node->if_stmt.else_body);
-        if (then_type && else_type && type_eq(then_type, else_type))
+        // Used as a value, it has the type of the values its branches end with.
+        Type *value_type = either_value_type(branch_value(node->if_stmt.then_body),
+                                             branch_value(node->if_stmt.else_body));
+        if (value_type)
         {
-            node->type_info = then_type;
+            node->type_info = value_type;
         }
         break;
     }
@@ -677,16 +698,27 @@ void check_node(TypeChecker *tc, ASTNode *node, int depth)
 
             tc->is_unreachable = all_unreachable;
         }
-        // Used as a value, a match has the type of its first arm that gives one (an arm can
-        // also leave with `return`, or be a block of statements).
-        for (ASTNode *mcase = node->match_stmt.cases; mcase && !node->type_info;
-             mcase = mcase->next)
+        // Used as a value, a match has the type of the values of its arms (an arm can also leave
+        // with `return`, or be a block of statements), or of the first when they have none in
+        // common.
+        if (!node->type_info)
         {
-            Type *arm = mcase->match_case.body ? mcase->match_case.body->type_info : NULL;
-            if (arm && arm->kind != TYPE_VOID && arm->kind != TYPE_UNKNOWN)
+            ASTNode *value = NULL;
+            for (ASTNode *mcase = node->match_stmt.cases; mcase; mcase = mcase->next)
             {
-                node->type_info = arm;
+                ASTNode *arm = branch_value(mcase->match_case.body);
+                if (!arm || !arm->type_info || arm->type_info->kind == TYPE_VOID ||
+                    arm->type_info->kind == TYPE_UNKNOWN)
+                {
+                    continue;
+                }
+                if (!value || (either_value_type(value, arm) == arm->type_info &&
+                               value->type_info != arm->type_info))
+                {
+                    value = arm;
+                }
             }
+            node->type_info = value ? value->type_info : NULL;
         }
         break;
     case NODE_STRUCT:

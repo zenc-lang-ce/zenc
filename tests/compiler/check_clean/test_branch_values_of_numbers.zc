@@ -1,0 +1,84 @@
+// An `if` and a `match` used as values have the type C computes in for the numbers they end
+// with, as a ternary has. They had that of the first branch, and the value of another was cut
+// to it: `if c { 1 } else { x }` of an f32 was an int.
+
+struct Point {
+    x: f32;
+}
+
+enum Reading {
+    Count(int),
+    Level(f32),
+}
+
+fn same<T>(x: T) -> T {
+    return x;
+}
+
+fn pick(first: bool, x: f32) -> f32 {
+    return if first { 1 } else { x };
+}
+
+test "an if of an integer and a float" {
+    let x: f32 = 1.5;
+    let no = false;
+    let a = if no { 1 } else { x };
+    let b = if !no { x } else { 1 };
+    let c: f32 = if no { 1 } else { x };
+    let d = if no { 1 } else if no { 2 } else { x };
+    let e = if no {
+        let two = 2;
+        two
+    } else {
+        x
+    };
+    assert(a == 1.5, "the integer first");
+    assert(sizeof(a) == 4, "it is an f32");
+    assert(b == 1.5, "the float first");
+    assert(c == 1.5, "with its type written");
+    assert(d == 1.5, "an else if");
+    assert(e == 1.5, "a branch of statements");
+}
+
+test "numbers of two widths" {
+    let no = false;
+    let big: i64 = 5000000000;
+    let single: f32 = 1.5;
+    let wide: f64 = 0.1;
+    let a = if no { 1 } else { big };
+    let b = if no { single } else { wide };
+    let c = match 2 { 1 => single, _ => wide };
+    assert(a == 5000000000, "an i64");
+    assert(b == 0.1, "an f64");
+    assert(c == 0.1, "in a match");
+}
+
+test "a match of an integer and a float" {
+    let x: f32 = 1.5;
+    let k = 3;
+    let a = match k { 1 => 1, 3 => x, _ => 0 };
+    let b: f32 = match k { 1 => 1, _ => x };
+    let c = match Reading::Level(2.5) { Reading::Count(n) => n, Reading::Level(l) => l };
+    assert(a == 1.5, "a float between integers");
+    assert(b == 1.5, "with its type written");
+    assert(c == 2.5, "payloads of an enum");
+}
+
+test "wherever a value goes" {
+    let x: f32 = 1.5;
+    let no = false;
+    let k = 3;
+    let p = Point{x: if no { 1 } else { x }};
+    let two: f32[2] = [if no { 1 } else { x }, match k { 1 => 1, _ => x }];
+    let set: f32 = 0.0;
+    set = if no { 1 } else { x };
+    let sum = (if no { 1 } else { x }) + 1.0;
+    let nested = if no { 1 } else { match k { 1 => if no { 1 } else { 2 }, _ => x } };
+    assert(p.x == 1.5, "a field");
+    assert(two[0] == 1.5 && two[1] == 1.5, "elements of an array");
+    assert(set == 1.5, "an assignment");
+    assert(sum == 2.5, "an operand");
+    assert(nested == 1.5, "one in another");
+    assert(pick(no, x) == 1.5, "a return");
+    assert(same(if no { 1 } else { x }) == 1.5, "the argument of a generic");
+}
